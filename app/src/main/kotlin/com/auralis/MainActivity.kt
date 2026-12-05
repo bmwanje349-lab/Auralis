@@ -2445,7 +2445,7 @@ class MainActivity : Activity() {
         val lyricsText = uiText("Looking up lyrics…", 14f, cMuted).apply {
             setPadding(0, dp(13), 0, 0)
             setLineSpacing(dp(5).toFloat(), 1f)
-            textIsSelectable = true
+            isTextSelectable = true
         }
         body.addView(lyricsText, matchWrap())
         card.addView(body, FrameLayout.LayoutParams(
