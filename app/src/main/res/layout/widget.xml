@@ -1,0 +1,22 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:gravity="center_vertical"
+    android:orientation="horizontal" android:padding="10dp">
+    <ImageView android:id="@+id/widget_art" android:layout_width="52dp" android:layout_height="52dp"
+        android:scaleType="centerCrop" android:src="@mipmap/ic_launcher" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:layout_marginStart="12dp" android:layout_marginEnd="6dp" android:orientation="vertical">
+        <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textColor="@color/widget_text" android:textSize="14sp"
+            android:textStyle="bold" android:text="Auralis" />
+        <TextView android:id="@+id/widget_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textColor="@color/widget_muted" android:textSize="12sp"
+            android:text="Tap play to listen" />
+    </LinearLayout>
+    <ImageView android:id="@+id/widget_previous" android:layout_width="44dp" android:layout_height="44dp"
+        android:padding="11dp" android:src="@drawable/ic_previous" android:contentDescription="Previous" />
+    <ImageView android:id="@+id/widget_play" android:layout_width="44dp" android:layout_height="44dp"
+        android:padding="8dp" android:src="@drawable/ic_play" android:contentDescription="Play or pause" />
+    <ImageView android:id="@+id/widget_next" android:layout_width="44dp" android:layout_height="44dp"
+        android:padding="11dp" android:src="@drawable/ic_next" android:contentDescription="Next" />
+</LinearLayout>

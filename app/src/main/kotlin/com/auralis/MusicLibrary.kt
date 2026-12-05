@@ -3,9 +3,14 @@ package com.auralis
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
 
 internal data class MusicTrack(
     val id: Long,
@@ -15,67 +20,187 @@ internal data class MusicTrack(
     val album: String,
     val albumId: Long,
     val durationMs: Long,
-    val dateAddedSeconds: Long
+    val dateAddedSeconds: Long,
+    val path: String = "",
+    val genre: String = "",
+    val trackNumber: Int = 0,
+    val year: Int = 0,
+    val sizeBytes: Long = 0L,
+    val mime: String = ""
 ) {
-    val albumArtUri: Uri?
-        get() = if (albumId > 0L) Uri.parse("content://media/external/audio/albumart/$albumId") else null
-    val durationLabel: String
-        get() {
-            val total = (durationMs / 1000L).coerceAtLeast(0L)
-            return "%d:%02d".format(total / 60L, total % 60L)
+    val folderPath: String get() = path.substringBeforeLast('/', "")
+    val folderName: String get() = folderPath.substringAfterLast('/').ifBlank { "Storage" }
+}
+
+internal fun formatTime(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val h = total / 3600L
+    return if (h > 0) "%d:%02d:%02d".format(h, total / 60 % 60, total % 60)
+    else "%d:%02d".format(total / 60, total % 60)
+}
+
+internal fun songCount(n: Int): String = if (n == 1) "1 song" else "$n songs"
+
+/** A named group of songs: an album, artist, folder or genre. */
+internal class TrackGroup(val key: String, val name: String, val subtitle: String, val tracks: List<MusicTrack>) {
+    val cover: MusicTrack? get() = tracks.firstOrNull()
+    val durationMs: Long get() = tracks.sumOf { it.durationMs }
+}
+
+/** What the library screens show, built once per scan. */
+internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrack>) {
+    val byId: Map<Long, MusicTrack> = all.associateBy { it.id }
+    val byUri: Map<Uri, MusicTrack> = all.associateBy { it.uri }
+
+    val albums: List<TrackGroup> by lazy {
+        tracks.groupBy { if (it.albumId > 0) "${it.albumId}" else it.album }.map { (key, list) ->
+            val sorted = list.sortedWith(compareBy({ it.trackNumber }, { it.title.lowercase() }))
+            val artists = list.map { it.artist }.distinct()
+            TrackGroup(key, list[0].album, if (artists.size == 1) artists[0] else "Various artists", sorted)
+        }.sortedBy { it.name.lowercase() }
+    }
+    val artists: List<TrackGroup> by lazy {
+        tracks.groupBy { it.artist }.map { (name, list) ->
+            val albums = list.map { it.album }.distinct().size
+            TrackGroup(name, name, "${songCount(list.size)} · $albums ${if (albums == 1) "album" else "albums"}",
+                list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() })))
+        }.sortedBy { it.name.lowercase() }
+    }
+    val folders: List<TrackGroup> by lazy {
+        tracks.groupBy { it.folderPath }.map { (path, list) ->
+            TrackGroup(path, list[0].folderName, songCount(list.size), list.sortedBy { it.path.lowercase() })
+        }.sortedBy { it.name.lowercase() }
+    }
+    /** Every folder that holds audio, including hidden ones, for the folder filter in Settings. */
+    val allFolders: List<Pair<String, Int>> by lazy {
+        all.groupBy { it.folderPath }.map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
+    }
+    val genres: List<TrackGroup> by lazy {
+        tracks.filter { it.genre.isNotBlank() }.groupBy { it.genre }.map { (name, list) ->
+            TrackGroup(name, name, songCount(list.size), list.sortedBy { it.title.lowercase() })
+        }.sortedBy { it.name.lowercase() }
+    }
+    val recentlyAdded: List<MusicTrack> by lazy { tracks.sortedByDescending { it.dateAddedSeconds } }
+}
+
+/** Which songs the listener wants to see. */
+internal class LibraryFilter(context: Context) {
+    private val prefs = context.getSharedPreferences("auralis.filter", Context.MODE_PRIVATE)
+    var minSeconds: Int
+        get() = prefs.getInt("min_seconds", 30)
+        set(v) = prefs.edit().putInt("min_seconds", v).apply()
+    var hiddenFolders: Set<String>
+        get() = prefs.getStringSet("hidden", emptySet())?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("hidden", v).apply()
+
+    fun apply(all: List<MusicTrack>): List<MusicTrack> {
+        val min = minSeconds * 1000L
+        val hidden = hiddenFolders
+        return all.filter { (it.durationMs <= 0L || it.durationMs >= min) && it.folderPath !in hidden }
+    }
+}
+
+/** The scanned library, shared by every screen. */
+internal object Library {
+    @Volatile var data = LibraryData(emptyList(), emptyList())
+        private set
+    @Volatile var scanned = false
+        private set
+    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-scan").apply { isDaemon = true } }
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Rescans in the background; [done] gets true when the visible library changed. */
+    fun refresh(context: Context, done: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        executor.execute {
+            val result = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
+            if (result == null) {
+                main.post { done(false) }
+            } else {
+                val visible = LibraryFilter(app).apply(result)
+                val changed = !scanned || visible != data.tracks || result != data.all
+                if (changed) data = LibraryData(result, visible)
+                scanned = true
+                main.post { done(changed) }
+            }
         }
+    }
 }
 
 internal object MediaLibraryRepository {
     fun load(context: Context): List<MusicTrack> {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DATE_ADDED
+        val projection = mutableListOf(
+            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR, MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.MIME_TYPE
         )
+        if (Build.VERSION.SDK_INT >= 30) projection.add("genre")
+        val genres = if (Build.VERSION.SDK_INT >= 30) emptyMap() else legacyGenres(context)
         val result = ArrayList<MusicTrack>()
         context.contentResolver.query(
-            collection,
-            projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
-            null,
+            collection, projection.toTypedArray(), "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
+        )?.use { c ->
+            fun col(name: String) = c.getColumnIndex(name)
+            val id = col(MediaStore.Audio.Media._ID)
+            val title = col(MediaStore.Audio.Media.TITLE)
+            val artist = col(MediaStore.Audio.Media.ARTIST)
+            val album = col(MediaStore.Audio.Media.ALBUM)
+            val albumId = col(MediaStore.Audio.Media.ALBUM_ID)
+            val duration = col(MediaStore.Audio.Media.DURATION)
+            val added = col(MediaStore.Audio.Media.DATE_ADDED)
+            val data = col(MediaStore.Audio.Media.DATA)
+            val number = col(MediaStore.Audio.Media.TRACK)
+            val year = col(MediaStore.Audio.Media.YEAR)
+            val size = col(MediaStore.Audio.Media.SIZE)
+            val mime = col(MediaStore.Audio.Media.MIME_TYPE)
+            val genre = col("genre")
+            fun text(i: Int): String = if (i < 0) "" else c.getString(i)?.takeIf { it != "<unknown>" } ?: ""
+            while (c.moveToNext()) {
+                val key = c.getLong(id)
                 result.add(MusicTrack(
-                    id = id,
-                    uri = ContentUris.withAppendedId(collection, id),
-                    title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Unknown title",
-                    artist = cursor.getString(artistCol)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown artist",
-                    album = cursor.getString(albumCol)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown album",
-                    albumId = cursor.getLong(albumIdCol),
-                    durationMs = cursor.getLong(durationCol).coerceAtLeast(0L),
-                    dateAddedSeconds = cursor.getLong(addedCol).coerceAtLeast(0L)
+                    id = key,
+                    uri = ContentUris.withAppendedId(collection, key),
+                    title = text(title).ifBlank { text(data).substringAfterLast('/').ifBlank { "Unknown title" } },
+                    artist = text(artist).ifBlank { "Unknown artist" },
+                    album = text(album).ifBlank { "Unknown album" },
+                    albumId = c.getLong(albumId),
+                    durationMs = c.getLong(duration).coerceAtLeast(0L),
+                    dateAddedSeconds = c.getLong(added).coerceAtLeast(0L),
+                    path = text(data),
+                    genre = if (Build.VERSION.SDK_INT >= 30) text(genre) else genres[key].orEmpty(),
+                    trackNumber = if (number < 0) 0 else c.getInt(number),
+                    year = if (year < 0) 0 else c.getInt(year),
+                    sizeBytes = if (size < 0) 0L else c.getLong(size),
+                    mime = text(mime)
                 ))
             }
-        }
+        } ?: throw IllegalStateException("The media library is unavailable")
         return result
     }
+
+    private fun legacyGenres(context: Context): Map<Long, String> = runCatching {
+        val map = HashMap<Long, String>()
+        context.contentResolver.query(MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME), null, null, null)?.use { genres ->
+            while (genres.moveToNext()) {
+                val name = genres.getString(1) ?: continue
+                val members = MediaStore.Audio.Genres.Members.getContentUri("external", genres.getLong(0))
+                context.contentResolver.query(members, arrayOf(MediaStore.Audio.Genres.Members.AUDIO_ID), null, null, null)
+                    ?.use { while (it.moveToNext()) map[it.getLong(0)] = name }
+            }
+        }
+        map
+    }.getOrDefault(HashMap())
 }
 
 /** Local favourites and user playlists; all metadata stays on the device. */
 internal class PlaylistStore(context: Context) {
     private val prefs = context.getSharedPreferences("auralis.library", Context.MODE_PRIVATE)
 
-    fun favourites(): Set<Long> = prefs.getStringSet(KEY_FAVOURITES, mutableSetOf<String>())
+    fun favourites(): Set<Long> = prefs.getStringSet(KEY_FAVOURITES, emptySet())
         .orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
 
     fun isFavourite(id: Long): Boolean = id in favourites()
@@ -83,104 +208,122 @@ internal class PlaylistStore(context: Context) {
     fun toggleFavourite(id: Long): Boolean {
         val values = favourites().toMutableSet()
         val nowFavourite = if (values.remove(id)) false else { values.add(id); true }
-        prefs.edit().putStringSet(KEY_FAVOURITES, values.map { it.toString() }.toSet()).apply()
+        setFavourites(values)
         return nowFavourite
     }
 
-    fun playlists(): List<String> {
-        val objectValue = playlistObject()
-        return buildList {
-            val keys = objectValue.keys()
-            while (keys.hasNext()) add(keys.next())
-        }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    fun addFavourites(ids: Collection<Long>) = setFavourites(favourites() + ids)
+
+    private fun setFavourites(values: Set<Long>) {
+        prefs.edit().putStringSet(KEY_FAVOURITES, values.map { it.toString() }.toSet()).apply()
     }
+
+    fun playlists(): List<String> = playlistObject().keys().asSequence().toList()
+        .sortedWith(String.CASE_INSENSITIVE_ORDER)
 
     fun createPlaylist(name: String): Boolean {
         val clean = name.trim().take(48)
         if (clean.isBlank()) return false
-        val objectValue = playlistObject()
-        if (objectValue.has(clean)) return false
-        objectValue.put(clean, JSONArray())
-        savePlaylists(objectValue)
+        val o = playlistObject()
+        if (o.has(clean)) return false
+        o.put(clean, JSONArray())
+        savePlaylists(o)
         return true
     }
 
-    fun addToPlaylist(name: String, trackId: Long): Boolean {
-        val objectValue = playlistObject()
-        val array = objectValue.optJSONArray(name) ?: return false
-        for (i in 0 until array.length()) if (array.optLong(i, -1L) == trackId) return false
-        array.put(trackId)
-        savePlaylists(objectValue)
+    fun renamePlaylist(from: String, to: String): Boolean {
+        val clean = to.trim().take(48)
+        val o = playlistObject()
+        val array = o.optJSONArray(from) ?: return false
+        if (clean.isBlank() || o.has(clean)) return false
+        o.remove(from)
+        o.put(clean, array)
+        savePlaylists(o)
         return true
+    }
+
+    /** Adds the songs that are not already in the playlist; returns how many were added. */
+    fun addToPlaylist(name: String, ids: List<Long>): Int {
+        val current = trackIds(name)
+        val fresh = ids.distinct().filter { it !in current }
+        if (!playlistObject().has(name)) return 0
+        setTracks(name, current + fresh)
+        return fresh.size
+    }
+
+    fun setTracks(name: String, ids: List<Long>) {
+        val o = playlistObject()
+        o.put(name, JSONArray().also { a -> ids.forEach { a.put(it) } })
+        savePlaylists(o)
     }
 
     fun trackIds(name: String): List<Long> {
-        if (name == FAVOURITES_NAME) return favourites().toList()
         val array = playlistObject().optJSONArray(name) ?: return emptyList()
-        return buildList { for (i in 0 until array.length()) add(array.optLong(i, -1L)) }.filter { it >= 0L }
+        return (0 until array.length()).map { array.optLong(it, -1L) }.filter { it >= 0L }
     }
 
-    fun removeFromPlaylist(name: String, trackId: Long): Boolean {
-        if (name == FAVOURITES_NAME) {
-            if (!isFavourite(trackId)) return false
-            toggleFavourite(trackId)
-            return true
-        }
-        val objectValue = playlistObject()
-        val array = objectValue.optJSONArray(name) ?: return false
-        val kept = JSONArray()
-        var removed = false
-        for (i in 0 until array.length()) {
-            val value = array.optLong(i, -1L)
-            if (value == trackId) removed = true else kept.put(value)
-        }
-        if (removed) {
-            objectValue.put(name, kept)
-            savePlaylists(objectValue)
-        }
-        return removed
-    }
+    fun removeFromPlaylist(name: String, trackId: Long) = setTracks(name, trackIds(name).filter { it != trackId })
 
-    fun deletePlaylist(name: String): Boolean {
-        val objectValue = playlistObject()
-        if (!objectValue.has(name)) return false
-        objectValue.remove(name)
-        savePlaylists(objectValue)
-        return true
+    fun deletePlaylist(name: String) {
+        val o = playlistObject()
+        o.remove(name)
+        savePlaylists(o)
     }
 
     private fun playlistObject(): JSONObject = runCatching {
         JSONObject(prefs.getString(KEY_PLAYLISTS, "{}") ?: "{}")
     }.getOrDefault(JSONObject())
 
-    private fun savePlaylists(value: JSONObject) {
-        prefs.edit().putString(KEY_PLAYLISTS, value.toString()).apply()
-    }
+    private fun savePlaylists(value: JSONObject) = prefs.edit().putString(KEY_PLAYLISTS, value.toString()).apply()
 
-    companion object {
-        const val FAVOURITES_NAME = "Favourites"
-        private const val KEY_FAVOURITES = "favourites"
-        private const val KEY_PLAYLISTS = "playlists"
+    private companion object {
+        const val KEY_FAVOURITES = "favourites"
+        const val KEY_PLAYLISTS = "playlists"
     }
 }
 
-/** Most-recently-played track URIs, newest first. */
+/** What has been listened to: most-recent first, plus play counts. */
 internal object PlayHistory {
     private const val PREFS = "auralis.history"
     private const val KEY = "recent"
-    private const val LIMIT = 40
+    private const val COUNTS = "counts"
+    private const val LIMIT = 100
 
     fun record(context: Context, uri: Uri) {
         val value = uri.toString()
         val list = recent(context).toMutableList()
         list.remove(value)
         list.add(0, value)
+        val counts = counts(context)
+        counts.put(value, counts.optInt(value, 0) + 1)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY, JSONArray(list.take(LIMIT)).toString()).apply()
+            .putString(KEY, JSONArray(list.take(LIMIT)).toString()).putString(COUNTS, counts.toString()).apply()
     }
 
     fun recent(context: Context): List<String> = runCatching {
         val array = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]")
         List(array.length()) { array.getString(it) }
     }.getOrDefault(emptyList())
+
+    private fun counts(context: Context): JSONObject = runCatching {
+        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(COUNTS, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    fun recentTracks(context: Context, data: LibraryData): List<MusicTrack> =
+        recent(context).mapNotNull { data.byUri[Uri.parse(it)] }
+
+    fun mostPlayed(context: Context, data: LibraryData): List<MusicTrack> {
+        val counts = counts(context)
+        return data.tracks.map { it to counts.optInt(it.uri.toString(), 0) }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.take(LIMIT).map { it.first }
+    }
+
+    fun playCount(context: Context, uri: Uri): Int = counts(context).optInt(uri.toString(), 0)
+
+    fun clear(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
 }
+
+internal fun fileSizeLabel(bytes: Long): String = "%.1f MB".format(bytes / 1048576.0)
+
+internal fun shortFolder(path: String): String =
+    path.removePrefix("/storage/emulated/0/").ifBlank { File(path).name }

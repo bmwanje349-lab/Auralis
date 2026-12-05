@@ -1,0 +1,409 @@
+package com.auralis
+
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import kotlin.math.roundToInt
+
+/** Equalizer and effects. */
+internal class SoundScreen(app: MainActivity) : Screen(app) {
+    private var tab = 0
+    private lateinit var tabs: LinearLayout
+    private lateinit var body: LinearLayout
+    private var built = ""
+
+    override fun create(): View = app.column {
+        add(app.row {
+            setPadding(dp(20), dp(14), dp(10), dp(8))
+            add(app.text("Sound", 30f, Theme.c.text, 760), 0, WRAP, 1f)
+            add(app.iconButton(R.drawable.ic_reset, "Reset all sound settings") { confirmReset() }, dp(44), dp(44))
+        }, MATCH, dp(68))
+        tabs = app.row {
+            background = context.box(Theme.c.surface, 22, Theme.c.line)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        add(tabs, left = 20, right = 20, bottom = 4)
+        body = app.column { setPadding(dp(20), dp(8), dp(20), dp(24)) }
+        add(app.scroller(body), MATCH, 0, 1f)
+        refresh()
+    }
+
+    fun showTab(index: Int) {
+        tab = index
+        built = ""
+        refresh()
+    }
+
+    override fun refresh() {
+        if (!::body.isInitialized) return
+        val service = app.service
+        val state = "$tab|${System.identityHashCode(service)}"
+        if (state == built) return
+        built = state
+        tabs.removeAllViews()
+        arrayOf("Equalizer", "Effects").forEachIndexed { i, name ->
+            tabs.add(app.text(name, 14f, if (i == tab) Theme.c.onAccent else Theme.c.muted, 700, 1).apply {
+                gravity = Gravity.CENTER
+                pressable(if (i == tab) app.box(Theme.c.accent, 18) else null, 18) { showTab(i) }
+            }, 0, app.dp(38), 1f)
+        }
+        body.removeAllViews()
+        if (service == null) {
+            body.add(app.emptyState(R.drawable.ic_equalizer, "Starting the audio engine", "One moment."))
+            return
+        }
+        if (tab == 0) equalizer(service) else effects(service)
+    }
+
+    private fun rebuild() {
+        built = ""
+        refresh()
+    }
+
+    private fun card(build: LinearLayout.() -> Unit): LinearLayout = app.column {
+        background = context.box(Theme.c.surface, 24, Theme.c.line)
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        build()
+    }
+
+    private fun LinearLayout.switchRow(title: String, detail: String, toggle: ToggleView) {
+        add(app.row {
+            add(app.column {
+                add(app.text(title, 16f, Theme.c.text, 700))
+                if (detail.isNotEmpty()) add(app.text(detail, 12.5f, Theme.c.muted), top = 5)
+            }, 0, WRAP, 1f, right = 12)
+            add(toggle, WRAP, WRAP)
+        })
+    }
+
+    // Equalizer ---------------------------------------------------------
+
+    private fun equalizer(service: PlaybackService) {
+        val s = service.sound
+        lateinit var eq: EqView
+        lateinit var toggle: ToggleView
+        val presetBox = app.column()
+        val presets = service.soundStore.allPresets()
+
+        fun fillPresets() {
+            presetBox.removeAllViews()
+            val chips = ArrayList<View>()
+            var selected: View? = null
+            if (s.preset == SoundPresets.CUSTOM) app.chip("Custom", s.eqOn) {}.also { chips.add(it); selected = it }
+            for (p in presets) {
+                val isOn = s.eqOn && s.preset == p.name
+                val chip = app.chip(p.name, isOn) {
+                    s.preset = p.name
+                    s.gains = p.gains.copyOf()
+                    s.eqOn = true
+                    service.soundChanged(SoundPart.EQ)
+                    toggle.set(true)
+                    eq.active = true
+                    eq.setGains(s.gains)
+                    fillPresets()
+                }
+                if (p.userMade) chip.setOnLongClickListener {
+                    app.sheets.confirm("Delete “${p.name}”?", "This removes your saved equalizer preset.", "Delete") {
+                        service.soundStore.saveUserPreset(p.name, null)
+                        if (s.preset == p.name) s.preset = SoundPresets.CUSTOM
+                        rebuild()
+                    }
+                    true
+                }
+                if (isOn) selected = chip
+                chips.add(chip)
+            }
+            val strip = app.strip(0, 8, chips)
+            presetBox.addView(strip)
+            val target = selected
+            if (target != null) strip.post { strip.scrollTo((target.left - app.dp(60)).coerceAtLeast(0), 0) }
+        }
+
+        toggle = ToggleView(app, s.eqOn) { on ->
+            s.eqOn = on
+            service.soundChanged(SoundPart.EQ)
+            eq.active = on
+            fillPresets()
+        }
+        body.add(card { switchRow("Equalizer", "Your volume stays steady while you shape the sound", toggle) })
+        body.add(presetBox, top = 14)
+
+        fun touched() {
+            if (!s.eqOn) {
+                s.eqOn = true
+                toggle.set(true)
+                eq.active = true
+            }
+        }
+        eq = EqView(app, { band, db ->
+            touched()
+            s.gains[band] = db
+            val wasCustom = s.preset == SoundPresets.CUSTOM
+            s.preset = SoundPresets.CUSTOM
+            service.soundChanged(SoundPart.EQ)
+            if (!wasCustom) fillPresets()
+        }, {})
+        eq.setGains(s.gains)
+        eq.active = s.eqOn
+        fillPresets()
+        body.add(card {
+            setPadding(dp(6), dp(10), dp(6), dp(4))
+            add(eq)
+        }, top = 14)
+        body.add(app.text("Drag a dot or sweep across to draw a shape. Double-tap a dot to reset it.", 12f, Theme.c.muted)
+            .apply { gravity = Gravity.CENTER_HORIZONTAL }, top = 10)
+
+        fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
+            -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
+            { v -> if (v > 0) "+$v dB" else "$v dB" },
+            { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
+        body.add(card {
+            add(app.row {
+                gravity = Gravity.CENTER
+                space()
+                add(tone("Bass", s.bassTone) { s.bassTone = it }, dp(122), WRAP)
+                space()
+                add(tone("Treble", s.trebleTone) { s.trebleTone = it }, dp(122), WRAP)
+                space()
+            })
+        }, top = 14)
+
+        body.add(app.row {
+            add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, 0, dp(48), 1f, right = 5)
+            add(app.pillButton("Make flat", R.drawable.ic_reset, false) {
+                s.preset = SoundPresets.FLAT
+                s.gains = FloatArray(SoundPresets.BAND_COUNT)
+                s.bassTone = 0f
+                s.trebleTone = 0f
+                service.soundChanged(SoundPart.EQ)
+                rebuild()
+            }, 0, dp(48), 1f, left = 5)
+        }, top = 14)
+    }
+
+    private fun savePreset(service: PlaybackService) {
+        app.sheets.prompt("Save preset", "Preset name", "", "Save") { name ->
+            val clean = name.take(28)
+            when {
+                clean.isEmpty() -> false
+                SoundPresets.builtIn.any { it.name.equals(clean, true) } || clean.equals(SoundPresets.CUSTOM, true) -> {
+                    app.toast("That name is already used")
+                    false
+                }
+                else -> {
+                    service.soundStore.saveUserPreset(clean, service.sound.gains)
+                    service.sound.preset = clean
+                    service.sound.eqOn = true
+                    service.soundChanged(SoundPart.EQ)
+                    rebuild()
+                    true
+                }
+            }
+        }
+    }
+
+    // Effects ------------------------------------------------------------
+
+    private fun effects(service: PlaybackService) {
+        val s = service.sound
+
+        fun dial(title: String, on: Boolean, amount: Int, setOn: (Boolean) -> Unit, setAmount: (Int) -> Unit,
+                 part: SoundPart): LinearLayout {
+            lateinit var knob: KnobView
+            lateinit var toggle: ToggleView
+            toggle = ToggleView(app, on) { value ->
+                setOn(value)
+                knob.active = value
+                service.soundChanged(part)
+            }
+            knob = KnobView(app, 0, 100, amount, "Strength", { "$it%" }, { v ->
+                setAmount(v)
+                if (!toggle.checked) {
+                    toggle.set(true)
+                    setOn(true)
+                    knob.active = true
+                }
+                service.soundChanged(part)
+            })
+            knob.active = on
+            return card {
+                setPadding(dp(10), dp(16), dp(10), dp(14))
+                gravity = Gravity.CENTER_HORIZONTAL
+                add(app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                add(knob, dp(124), WRAP, top = 12)
+                add(toggle, WRAP, WRAP, top = 8)
+            }
+        }
+        body.add(app.row {
+            gravity = Gravity.TOP
+            add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS),
+                0, WRAP, 1f, right = 6)
+            add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE),
+                0, WRAP, 1f, left = 6)
+        })
+
+        // Volume boost
+        val boostLabel = app.text("", 14f, Theme.c.accent, 700)
+        fun boostText() { boostLabel.text = if (s.boostDb <= 0f) "Off" else "+%.1f dB".format(s.boostDb) }
+        boostText()
+        body.add(card {
+            add(app.row {
+                add(app.text("Volume boost", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(boostLabel, WRAP, WRAP)
+            })
+            add(app.text("Extra loudness for quiet songs, with peak protection built in.", 12.5f, Theme.c.muted), top = 5)
+            add(SliderView(app, 0, (SoundPresets.MAX_BOOST_DB * 2).toInt(), (s.boostDb * 2).roundToInt(), { v ->
+                s.boostDb = v / 2f
+                boostText()
+                service.soundChanged(SoundPart.OUTPUT)
+            }), top = 6)
+        }, top = 12)
+
+        // Room effect
+        body.add(card {
+            add(app.text("Room", 16f, Theme.c.text, 700))
+            add(app.text("Add a sense of space around the music.", 12.5f, Theme.c.muted), top = 5)
+            add(app.strip(0, 8, RoomPresets.names.mapIndexed { i, name ->
+                app.chip(name, s.room == i) {
+                    s.room = i
+                    service.soundChanged(SoundPart.ROOM)
+                    rebuild()
+                }
+            }), top = 12)
+            if (s.room > 0) {
+                val label = app.text("Amount ${s.roomAmount}%", 13f, Theme.c.muted, 600)
+                add(label, top = 12)
+                add(SliderView(app, 0, 100, s.roomAmount, { v ->
+                    s.roomAmount = v
+                    label.text = "Amount $v%"
+                    service.soundChanged(SoundPart.ROOM)
+                }), top = 2)
+            }
+        }, top = 12)
+
+        // Balance and mono
+        fun balanceText(v: Int) = when {
+            v == 0 -> "Centre"
+            v < 0 -> "Left ${-v}%"
+            else -> "Right $v%"
+        }
+        val balanceLabel = app.text(balanceText(s.balance), 14f, Theme.c.accent, 700)
+        body.add(card {
+            add(app.row {
+                add(app.text("Balance", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(balanceLabel, WRAP, WRAP)
+            })
+            add(SliderView(app, -100, 100, s.balance, { v ->
+                s.balance = v
+                balanceLabel.text = balanceText(v)
+                service.soundChanged(SoundPart.OUTPUT)
+            }), top = 4)
+            switchRow("Mono", "Play the same sound in both ears", ToggleView(app, s.mono) {
+                s.mono = it
+                service.soundChanged(SoundPart.OUTPUT)
+            })
+        }, top = 12)
+
+        // Levelling
+        body.add(card {
+            add(app.text("Volume levelling", 16f, Theme.c.text, 700))
+            add(app.text("Evens out loud and quiet songs, for files that carry loudness tags.", 12.5f, Theme.c.muted), top = 5)
+            add(app.strip(0, 8, arrayOf("Off", "Each song", "Whole albums").mapIndexed { i, name ->
+                app.chip(name, s.levelling == i) {
+                    s.levelling = i
+                    service.soundChanged(SoundPart.OUTPUT)
+                    rebuild()
+                }
+            }), top = 12)
+        }, top = 12)
+
+        // Parametric bands
+        body.add(card {
+            add(app.text("Fine tuning", 16f, Theme.c.text, 700))
+            add(app.text("Add your own parametric equalizer bands. They work while the equalizer is on.", 12.5f, Theme.c.muted), top = 5)
+            s.bands.forEachIndexed { i, band ->
+                add(app.row {
+                    add(app.column {
+                        add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
+                        add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
+                            12f, Theme.c.muted, 400, 1), top = 4)
+                    }, 0, WRAP, 1f)
+                    add(ToggleView(app, band.enabled) { on ->
+                        s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
+                        service.soundChanged(SoundPart.EQ)
+                        rebuild()
+                    }, WRAP, WRAP)
+                    add(app.iconButton(R.drawable.ic_delete, "Remove band", Theme.c.muted, 40, 20) {
+                        s.bands = s.bands.toMutableList().also { it.removeAt(i) }
+                        service.soundChanged(SoundPart.EQ)
+                        rebuild()
+                    }, dp(40), dp(40))
+                }, top = 12)
+            }
+            if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
+                add(app.pillButton("Add band", R.drawable.ic_add, false) { addBand(service) }, MATCH, dp(46), top = 14)
+            }
+        }, top = 12)
+    }
+
+    private fun addBand(service: PlaybackService) {
+        var type = 3
+        var channel = 0
+        app.sheets.show { close ->
+            setPadding(dp(22), 0, dp(22), dp(14))
+            add(app.text("New band", 19f, Theme.c.text, 760))
+            fun chooser(names: Array<String>, selected: () -> Int, set: (Int) -> Unit): LinearLayout {
+                val box = app.column()
+                fun fill() {
+                    box.removeAllViews()
+                    box.addView(app.strip(0, 8, names.mapIndexed { i, n -> app.chip(n, selected() == i) { set(i); fill() } }))
+                }
+                fill()
+                return box
+            }
+            add(chooser(BAND_TYPES, { type }, { type = it }), top = 14)
+            add(chooser(CHANNELS, { channel }, { channel = it }), top = 10)
+            val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            val frequency = app.inputField("Frequency in Hz", "1000", InputType.TYPE_CLASS_NUMBER)
+            val gain = app.inputField("Gain in dB (-15 to 15)", "3", number or InputType.TYPE_NUMBER_FLAG_SIGNED)
+            val q = app.inputField("Width (Q, 0.1 to 12)", "1.0", number)
+            fun field(label: String, view: View) {
+                add(app.text(label, 12.5f, Theme.c.muted, 600), top = 12)
+                add(view, top = 6)
+            }
+            field("Frequency (Hz)", frequency)
+            field("Gain (dB)", gain)
+            field("Width (Q)", q)
+            add(app.pillButton("Add band", null, true) {
+                val f = frequency.text.toString().toIntOrNull()
+                val g = gain.text.toString().toDoubleOrNull()
+                val w = q.text.toString().toDoubleOrNull()
+                if (f == null || f !in 20..20000) app.toast("Frequency must be 20 to 20000 Hz")
+                else if (g == null || g < -15.0 || g > 15.0) app.toast("Gain must be -15 to 15 dB")
+                else if (w == null || w < 0.1 || w > 12.0) app.toast("Q must be 0.1 to 12")
+                else {
+                    val s = service.sound
+                    s.bands = s.bands + ParametricBand(type, f, w, g, channel, true)
+                    s.eqOn = true
+                    service.soundChanged(SoundPart.EQ)
+                    close()
+                    rebuild()
+                }
+            }, MATCH, dp(48), top = 18)
+        }
+    }
+
+    private fun confirmReset() {
+        val service = app.service ?: return
+        app.sheets.confirm("Reset sound?", "Turns off every effect and puts the equalizer back to flat. Your saved presets stay.", "Reset") {
+            service.replaceSound(SoundState())
+            rebuild()
+        }
+    }
+
+    private companion object {
+        val BAND_TYPES = arrayOf("Low-pass", "High-pass", "Band-pass", "Peaking", "Low shelf", "High shelf")
+        val CHANNELS = arrayOf("Both", "Left", "Right")
+    }
+}

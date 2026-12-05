@@ -1,0 +1,147 @@
+package com.auralis
+
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import java.util.Calendar
+
+internal class HomeScreen(app: MainActivity) : Screen(app) {
+    private val body by lazy { app.column { setPadding(0, 0, 0, dp(20)) } }
+    private var signature = ""
+
+    override fun create(): View {
+        val view = app.scroller(body)
+        refresh()
+        return view
+    }
+
+    private fun greeting() = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        else -> "Good evening"
+    }
+
+    override fun refresh() {
+        val data = Library.data
+        val recent = PlayHistory.recentTracks(app, data).take(12)
+        val next = "${app.hasAudioPermission()}|${Library.scanned}|${System.identityHashCode(data)}|" +
+            "${recent.joinToString { it.id.toString() }}|${greeting()}"
+        if (next == signature) return
+        signature = next
+        body.removeAllViews()
+
+        body.add(app.row {
+            setPadding(dp(20), dp(14), dp(10), dp(4))
+            add(app.column {
+                add(app.text(greeting(), 13f, Theme.c.muted, 600))
+                add(app.text("Auralis", 30f, Theme.c.text, 760), top = 4)
+            }, 0, WRAP, 1f)
+            add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
+        })
+
+        if (!app.hasAudioPermission()) {
+            body.add(app.emptyState(R.drawable.ic_library, "Let's find your music",
+                "Auralis needs permission to see the audio files on this phone. Nothing leaves your device.",
+                "Allow access") { app.requestAudioPermission() })
+            body.add(app.pillButton("Open a single file", R.drawable.ic_folder, false) { app.openFile() }, WRAP, app.dp(48),
+                left = 20).let { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
+            return
+        }
+        if (!Library.scanned) {
+            body.add(app.emptyState(R.drawable.ic_note, "Looking for your music", "This only takes a moment."))
+            return
+        }
+        if (data.tracks.isEmpty()) {
+            body.add(app.emptyState(R.drawable.ic_note, "No music found yet",
+                "Copy songs to your phone, then scan again. Short clips can be shown from Settings.",
+                "Scan again") { app.rescan(true) })
+            return
+        }
+
+        body.add(app.row {
+            setPadding(dp(16), 0, dp(16), 0)
+            add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 12)
+            add(app.text("Songs, artists, albums", 14f, Theme.c.muted, 500, 1), 0, WRAP, 1f)
+            pressable(app.box(Theme.c.surface, 18, Theme.c.line), 18) { app.selectTab(MainActivity.TAB_SEARCH) }
+        }, MATCH, app.dp(52), left = 20, right = 20, top = 12)
+
+        body.add(hero(data), MATCH, app.dp(148), left = 20, right = 20, top = 16)
+
+        val favourites = app.playlists.favourites().count { it in data.byId }
+        body.add(app.row {
+            add(tile(SmartList.FAVOURITES, "Favourites", songCount(favourites)), 0, app.dp(112), 1f, right = 5)
+            add(tile(SmartList.MOST_PLAYED, "Most played", "Your top songs"), 0, app.dp(112), 1f, left = 5, right = 5)
+            add(tile(SmartList.RECENTLY_ADDED, "Just added", "Newest first"), 0, app.dp(112), 1f, left = 5)
+        }, left = 20, right = 20, top = 10)
+
+        if (recent.isNotEmpty()) {
+            body.add(app.sectionTitle("Jump back in", "See all") { app.openSmartList(SmartList.RECENTLY_PLAYED) })
+            body.add(app.strip(20, 12, recent.mapIndexed { i, t ->
+                app.coverCard(t, t.title, t.artist, 128, onLong = { app.trackMenu(t) }) { app.play(recent, i) }
+            }))
+        }
+
+        val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
+        body.add(app.sectionTitle("New in your library", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
+        body.add(app.strip(20, 14, albums.map { g ->
+            app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.ALBUM) }) {
+                app.openGroup(g, GroupKind.ALBUM)
+            }
+        }))
+
+        val artists = data.artists.sortedByDescending { it.tracks.size }.take(12)
+        body.add(app.sectionTitle("Your artists", "All artists") { app.openLibrary(LibraryScreen.ARTISTS) })
+        body.add(app.strip(20, 14, artists.map { g ->
+            app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true) { app.openGroup(g, GroupKind.ARTIST) }
+        }))
+    }
+
+    /** The big "just play something" card. */
+    private fun hero(data: LibraryData): View = FrameLayout(app).apply {
+        roundCorners(28)
+        val covers = data.tracks.distinctBy { it.albumId }.let { list ->
+            if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
+        }
+        addView(View(app).apply { background = app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
+            FrameLayout.LayoutParams(MATCH, MATCH))
+        // A little fan of covers from the listener's own music.
+        covers.reversed().forEachIndexed { i, track ->
+            val place = covers.size - 1 - i
+            addView(app.cover(track, 92, 16).apply {
+                rotation = -8f + place * 11f
+                alpha = 1f - place * 0.18f
+            }, FrameLayout.LayoutParams(app.dp(92), app.dp(92), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = app.dp(22 + place * 30)
+                topMargin = app.dp(place * 4)
+            })
+        }
+        addView(app.column {
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            add(app.text("Shuffle my music", 20f, Color.WHITE, 780, 2), dp(160), WRAP)
+            add(app.text(songCount(data.tracks.size), 13f, Color.argb(215, 255, 255, 255), 600, 1), top = 6)
+            space()
+            add(app.row {
+                setPadding(dp(14), 0, dp(18), 0)
+                background = context.box(Color.WHITE, 21)
+                add(app.icon(R.drawable.ic_play, Theme.c.accent), dp(18), dp(18), right = 7)
+                add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
+            }, WRAP, dp(42))
+        }, FrameLayout.LayoutParams(MATCH, MATCH))
+        contentDescription = "Shuffle all songs"
+        foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), null, app.box(Color.WHITE, 28))
+        setOnClickListener { app.shuffle(data.tracks) }
+    }
+
+    private fun tile(list: SmartList, title: String, detail: String): LinearLayout = app.column {
+        setPadding(dp(13), dp(13), dp(10), dp(13))
+        add(app.icon(list.icon, Color.WHITE), dp(24), dp(24))
+        space()
+        add(app.text(title, 13.5f, Color.WHITE, 780, 1))
+        add(app.text(detail, 11.5f, Color.argb(215, 255, 255, 255), 600, 1), top = 4)
+        pressable(app.gradient(list.from, list.to, 22), 22) { app.openSmartList(list) }
+    }
+}

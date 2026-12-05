@@ -30,7 +30,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
     fun setReverbEnabled(enabled: Boolean) = nativeSetReverbEnabled(handle, enabled)
     fun setReverbParameter(index: Int, value: Double) {
-        require(index in 0..6)
+        require(index in 0..2)
         nativeSetReverbParameter(handle, index, value.coerceIn(0.0, 1.0))
     }
     fun setEqBand(index: Int, enabled: Boolean, type: Int, frequencyHz: Int, q: Double, gainDb: Double, channel: Int = 0): Boolean =
@@ -38,6 +38,8 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     fun setReplayGain(type: Int, source: Int, defaultGainMb: Int, preampMb: Int) =
         nativeSetReplayGain(handle, type, source, defaultGainMb, preampMb)
     fun setMasterGainDb(db: Double) = nativeSetMasterGainDb(handle, db.coerceIn(-30.0, 30.0))
+    fun setEqVolumeMatch(enabled: Boolean) = nativeSetEqVolumeMatch(handle, enabled)
+    fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 12.0))
     fun setReplayGainMetadata(tags: ReplayGainTags) = nativeSetReplayGainMetadata(
         handle, tags.albumAvailable, tags.albumGainDb ?: 0.0, tags.albumPeakLinear ?: 0.0,
         tags.trackAvailable, tags.trackGainDb ?: 0.0, tags.trackPeakLinear ?: 0.0
@@ -78,6 +80,8 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
         @JvmStatic private external fun nativeSetReplayGain(handle: Long, type: Int, source: Int,
                                                             defaultGainMb: Int, preampMb: Int)
         @JvmStatic private external fun nativeSetMasterGainDb(handle: Long, db: Double)
+        @JvmStatic private external fun nativeSetEqVolumeMatch(handle: Long, enabled: Boolean)
+        @JvmStatic private external fun nativeSetVolumeBoostDb(handle: Long, db: Double)
         @JvmStatic private external fun nativeParseReplayGain(bytes: ByteArray, length: Int): DoubleArray?
         @JvmStatic private external fun nativeSetReplayGainMetadata(handle: Long,
             albumAvailable: Boolean, albumGainDb: Double, albumPeakLinear: Double,

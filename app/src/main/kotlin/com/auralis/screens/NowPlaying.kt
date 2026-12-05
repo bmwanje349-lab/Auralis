@@ -1,0 +1,525 @@
+package com.auralis
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.text.TextUtils
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.min
+
+/** Keeps its single child square and as large as the space allows. */
+private class SquareHolder(context: Context) : FrameLayout(context) {
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        val height = MeasureSpec.getSize(h)
+        setMeasuredDimension(width, height)
+        val side = min(width - dp(48), height - dp(16)).coerceAtLeast(0)
+        val spec = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) getChildAt(i).measure(spec, spec)
+    }
+}
+
+/** The full-screen player. */
+internal class NowPlaying(private val app: MainActivity) {
+    val view = FrameLayout(app)
+    var isOpen = false
+        private set
+    private var built = false
+    private var shownUri: Uri? = null
+    private var tint = 0
+    private var lyricsOpen = false
+    private var lyrics: Lyrics? = null
+    private var lyricLines = ArrayList<TextView>()
+    private var activeLine = -1
+    private var scrolledAt = 0L
+
+    private lateinit var column: LinearLayout
+    private lateinit var source: TextView
+    private lateinit var art: ImageView
+    private lateinit var artHolder: SquareHolder
+    private lateinit var lyricsBox: ScrollView
+    private lateinit var lyricsColumn: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var artist: TextView
+    private lateinit var heart: ImageView
+    private lateinit var spectrum: SpectrumView
+    private lateinit var seek: WaveSeekBar
+    private lateinit var position: TextView
+    private lateinit var duration: TextView
+    private lateinit var shuffle: ImageView
+    private lateinit var play: ImageView
+    private lateinit var repeat: ImageView
+    private lateinit var repeatBadge: TextView
+    private lateinit var lyricsButton: ImageView
+    private lateinit var timerLabel: TextView
+    private lateinit var timerButton: ImageView
+    private lateinit var speedButton: TextView
+
+    private var topInset = 0
+    private var bottomInset = 0
+
+    init {
+        view.visibility = View.GONE
+        view.isClickable = true
+    }
+
+    fun insets(top: Int, bottom: Int) {
+        topInset = top
+        bottomInset = bottom
+        if (built) column.setPadding(0, top, 0, bottom + app.dp(6))
+    }
+
+    fun open() {
+        if (app.service?.currentEntry() == null) return
+        if (!built) build()
+        if (isOpen) return
+        isOpen = true
+        view.animate().cancel()
+        view.visibility = View.VISIBLE
+        view.translationY = app.resources.displayMetrics.heightPixels.toFloat()
+        view.animate().translationY(0f).setDuration(300).setInterpolator(DecelerateInterpolator(2f)).start()
+        update()
+        tick()
+        startVisuals()
+    }
+
+    fun close() {
+        if (!isOpen) return
+        isOpen = false
+        stopVisuals()
+        view.animate().translationY(view.height.toFloat()).setDuration(220).withEndAction {
+            if (!isOpen) view.visibility = View.GONE
+            view.translationY = 0f
+        }.start()
+        app.nowPlayingClosed()
+    }
+
+    fun back(): Boolean {
+        if (!isOpen) return false
+        if (lyricsOpen) showLyrics(false) else close()
+        return true
+    }
+
+    fun startVisuals() {
+        if (isOpen && built && spectrum.visibility == View.VISIBLE) spectrum.start()
+    }
+
+    fun stopVisuals() {
+        if (built) spectrum.stop()
+    }
+
+    private fun build() {
+        built = true
+        column = app.column { setPadding(0, topInset, 0, bottomInset + dp(6)) }
+        view.addView(column, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        source = app.text("", 13f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        column.add(app.row {
+            setPadding(dp(8), dp(6), dp(8), dp(2))
+            add(app.iconButton(R.drawable.ic_down, "Close player") { close() }, dp(48), dp(48))
+            add(app.column {
+                add(app.text("NOW PLAYING", 10.5f, Theme.c.muted, 700, 1).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    letterSpacing = 0.14f
+                })
+                add(source, top = 4)
+            }, 0, WRAP, 1f)
+            add(app.iconButton(R.drawable.ic_more, "More options") { more() }, dp(48), dp(48))
+        })
+
+        art = ImageView(app).apply {
+            roundCorners(26)
+            elevation = app.dpf(18f)
+            contentDescription = "Album cover"
+        }
+        artHolder = SquareHolder(app).apply {
+            clipChildren = false
+            clipToPadding = false
+            addView(art, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+        }
+        lyricsColumn = app.column { setPadding(dp(28), dp(28), dp(28), dp(120)) }
+        lyricsBox = ScrollView(app).apply {
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(app.dp(48))
+            visibility = View.GONE
+            addView(lyricsColumn)
+            setOnTouchListener { _, _ -> scrolledAt = System.currentTimeMillis(); false }
+        }
+        val stage = FrameLayout(app).apply {
+            clipChildren = false
+            addView(artHolder, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(lyricsBox, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        column.clipChildren = false
+        column.add(stage, MATCH, 0, 1f)
+        artGestures()
+
+        title = app.text("", 22f, Theme.c.text, 760, 1).apply {
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = 2
+            isSingleLine = true
+            isSelected = true
+        }
+        artist = app.text("", 15f, Theme.c.muted, 500, 1)
+        heart = app.iconButton(R.drawable.ic_heart, "Favourite", Theme.c.text, 48, 26) {
+            app.service?.toggleCurrentFavourite()
+            heart.animate().scaleX(1.3f).scaleY(1.3f).setDuration(110).withEndAction {
+                heart.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }.start()
+            update()
+            app.listsChanged()
+        }
+        column.add(app.row {
+            add(app.column {
+                add(title)
+                add(artist, top = 7)
+                pressable(null, 10) { openArtist() }
+            }, 0, WRAP, 1f, right = 8)
+            add(heart, dp(48), dp(48))
+        }, left = 28, right = 16, top = 8)
+
+        spectrum = SpectrumView(app) { app.service }
+        column.add(spectrum, MATCH, app.dp(30), left = 28, right = 28, top = 10)
+
+        position = app.text("0:00", 12f, Theme.c.muted, 600, 1)
+        duration = app.text("0:00", 12f, Theme.c.muted, 600, 1)
+        seek = WaveSeekBar(app, { f ->
+            position.text = formatTime((f * (app.service?.playbackDurationMs() ?: 0L)).toLong())
+        }, { f ->
+            val service = app.service ?: return@WaveSeekBar
+            val total = service.playbackDurationMs()
+            if (total > 0L) service.seekTo((f * total).toLong())
+        })
+        column.add(seek, left = 24, right = 24, top = 4)
+        column.add(app.row {
+            add(position, WRAP, WRAP)
+            space()
+            add(duration, WRAP, WRAP)
+        }, left = 28, right = 28)
+
+        shuffle = app.iconButton(R.drawable.ic_shuffle, "Shuffle", Theme.c.text, 52, 24) {
+            val service = app.service ?: return@iconButton
+            service.setShuffle(!service.isShuffleEnabled())
+            app.toast(if (service.isShuffleEnabled()) "Shuffle on" else "Shuffle off")
+            update()
+        }
+        val previous = app.iconButton(R.drawable.ic_previous, "Previous", Theme.c.text, 60, 32) { app.service?.skipToPrevious() }
+        play = app.iconButton(R.drawable.ic_play, "Play", Color.WHITE, 76, 34, Theme.c.accent) { app.togglePlayback() }
+        play.elevation = app.dpf(6f)
+        play.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        val next = app.iconButton(R.drawable.ic_next, "Next", Theme.c.text, 60, 32) { app.service?.skipToNext() }
+        repeat = app.iconButton(R.drawable.ic_repeat, "Repeat", Theme.c.text, 52, 24) {
+            val service = app.service ?: return@iconButton
+            val mode = (service.getRepeatMode() + 1) % 3
+            service.setRepeatMode(mode)
+            app.toast(arrayOf("Repeat off", "Repeating the queue", "Repeating this song")[mode])
+            update()
+        }
+        repeatBadge = app.text("1", 9f, Theme.c.onAccent, 760, 1).apply { gravity = Gravity.CENTER }
+        val repeatBox = FrameLayout(app).apply {
+            addView(repeat, FrameLayout.LayoutParams(app.dp(52), app.dp(52)))
+            addView(repeatBadge, FrameLayout.LayoutParams(app.dp(14), app.dp(14), Gravity.END or Gravity.TOP).apply {
+                topMargin = app.dp(8)
+                marginEnd = app.dp(6)
+            })
+        }
+        column.add(app.row {
+            add(shuffle, dp(52), dp(52))
+            space()
+            add(previous, dp(60), dp(60))
+            space()
+            add(play, dp(76), dp(76))
+            space()
+            add(next, dp(60), dp(60))
+            space()
+            add(repeatBox, dp(52), dp(52))
+        }, left = 18, right = 18, top = 6)
+
+        lyricsButton = app.iconButton(R.drawable.ic_lyrics, "Lyrics", Theme.c.muted, 48, 23) { showLyrics(!lyricsOpen) }
+        timerButton = app.iconButton(R.drawable.ic_timer, "Sleep timer", Theme.c.muted, 48, 23) { app.sleepSheet() }
+        timerLabel = app.text("", 9.5f, Theme.c.muted, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        speedButton = app.text("1×", 14f, Theme.c.muted, 760, 1).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Playback speed"
+            pressable(null, 24) { app.speedSheet() }
+        }
+        val equalizer = app.iconButton(R.drawable.ic_equalizer, "Equalizer and effects", Theme.c.muted, 48, 23) {
+            close()
+            app.selectTab(MainActivity.TAB_SOUND)
+        }
+        val queue = app.iconButton(R.drawable.ic_queue, "Queue", Theme.c.muted, 48, 23) { app.queueSheet() }
+        val timerBox = FrameLayout(app).apply {
+            addView(timerButton, FrameLayout.LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER_HORIZONTAL))
+            addView(timerLabel, FrameLayout.LayoutParams(app.dp(48), WRAP, Gravity.BOTTOM))
+        }
+        column.add(app.row {
+            add(lyricsButton, dp(48), dp(48))
+            space()
+            add(timerBox, dp(48), dp(54))
+            space()
+            add(speedButton, dp(48), dp(48))
+            space()
+            add(equalizer, dp(48), dp(48))
+            space()
+            add(queue, dp(48), dp(48))
+        }, left = 26, right = 26, top = 4)
+        paint(Theme.c.accent)
+    }
+
+    private fun artGestures() {
+        var startX = 0f
+        var startY = 0f
+        var axis = 0
+        val taps = GestureDetector(app, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                showLyrics(true)
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val service = app.service ?: return true
+                val forward = e.x > artHolder.width / 2f
+                service.seekTo(service.playbackPositionMs() + if (forward) 10_000L else -10_000L)
+                app.toast(if (forward) "Forward 10 seconds" else "Back 10 seconds")
+                return true
+            }
+        })
+        artHolder.setOnTouchListener { _, e ->
+            taps.onTouchEvent(e)
+            val dx = e.rawX - startX
+            val dy = e.rawY - startY
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; axis = 0; art.animate().cancel() }
+                MotionEvent.ACTION_MOVE -> {
+                    if (axis == 0 && (abs(dx) > app.dp(12) || abs(dy) > app.dp(12))) axis = if (abs(dx) > abs(dy)) 1 else 2
+                    if (axis == 1) {
+                        art.translationX = dx
+                        art.rotation = dx / artHolder.width * 6f
+                    } else if (axis == 2 && dy > 0) view.translationY = dy
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val up = e.actionMasked == MotionEvent.ACTION_UP
+                    if (axis == 1 && up && abs(dx) > artHolder.width * 0.24f) {
+                        val direction = if (dx < 0) -1f else 1f
+                        art.animate().translationX(direction * artHolder.width).alpha(0f).setDuration(150).withEndAction {
+                            if (direction < 0) app.service?.skipToNext() else app.service?.skipToPrevious()
+                            art.translationX = -direction * artHolder.width * 0.5f
+                            art.rotation = 0f
+                            art.animate().translationX(0f).alpha(1f).setDuration(220).start()
+                        }.start()
+                    } else {
+                        art.animate().translationX(0f).rotation(0f).setDuration(180).start()
+                    }
+                    if (axis == 2) {
+                        if (up && dy > app.dp(130)) close()
+                        else view.animate().translationY(0f).setDuration(180).start()
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    private fun openArtist() {
+        val artistName = app.service?.currentEntry()?.artist ?: return
+        val group = Library.data.artists.firstOrNull { it.key == artistName } ?: return
+        close()
+        app.openGroup(group, GroupKind.ARTIST)
+    }
+
+    private fun more() {
+        val entry = app.service?.currentEntry() ?: return
+        val track = Library.data.byUri[entry.uri]
+        if (track != null) {
+            app.trackMenu(track, null, true)
+            return
+        }
+        app.sheets.menu(entry.title, entry.artist, null, listOf(
+            MenuItem(R.drawable.ic_lyrics, "Add lyrics") { app.lyricsSheet() },
+            MenuItem(R.drawable.ic_equalizer, "Equalizer and effects") { close(); app.selectTab(MainActivity.TAB_SOUND) }
+        ))
+    }
+
+    /** Colours the page from the cover. */
+    private fun paint(color: Int) {
+        tint = color
+        val strength = if (Theme.c.light) 0.34f else 0.46f
+        view.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(blend(Theme.c.bg, color, strength), blend(Theme.c.bg, color, strength * 0.34f), Theme.c.bg))
+        val bright = if (Theme.c.light) blend(color, Color.BLACK, 0.22f) else blend(color, Color.WHITE, 0.14f)
+        seek.color = bright
+        spectrum.color = bright
+        val deep = if (Theme.c.light) blend(color, Color.BLACK, 0.16f) else color
+        play.pressable(app.gradient(deep, blend(deep, Theme.c.accent2, 0.45f), 38), 38) { app.togglePlayback() }
+    }
+
+    fun update() {
+        if (!isOpen || !built) return
+        val service = app.service ?: return
+        val entry = service.currentEntry()
+        if (entry == null) {
+            close()
+            return
+        }
+        if (entry.uri != shownUri) {
+            shownUri = entry.uri
+            title.text = entry.title
+            title.isSelected = true
+            artist.text = if (entry.album.isBlank() || entry.album == "Unknown album") entry.artist
+                else "${entry.artist} · ${entry.album}"
+            Artwork.bind(art, entry.uri, entry.album, app.dp(360)) { bitmap ->
+                if (shownUri == entry.uri) {
+                    val found = if (bitmap != null) CoverArt.accentOf(bitmap) else 0
+                    paint(if (found != 0) found else Theme.c.accent)
+                }
+            }
+            seek.wave = null
+            seek.progress = 0f
+            if (app.prefs.waveform) Waveforms.load(app, entry.uri, entry.durationMs) { data ->
+                if (shownUri == entry.uri) seek.wave = data
+            }
+            lyrics = null
+            if (lyricsOpen) loadLyrics()
+        }
+        source.text = "${service.currentQueueIndex() + 1} of ${service.queueSize()}" +
+            if (service.isShuffleEnabled()) " · shuffled" else ""
+        val playing = service.isPlaying()
+        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.contentDescription = if (playing) "Pause" else "Play"
+        shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
+        shuffle.alpha = if (service.isShuffleEnabled()) 1f else 0.62f
+        val mode = service.getRepeatMode()
+        repeat.tint(if (mode != PlaybackService.REPEAT_OFF) Theme.c.accent else Theme.c.text)
+        repeat.alpha = if (mode != PlaybackService.REPEAT_OFF) 1f else 0.62f
+        repeatBadge.visibility = if (mode == PlaybackService.REPEAT_ONE) View.VISIBLE else View.GONE
+        repeatBadge.background = app.box(Theme.c.accent, 7)
+        val id = service.currentMediaId()
+        heart.visibility = if (id >= 0L) View.VISIBLE else View.INVISIBLE
+        val liked = id >= 0L && app.playlists.isFavourite(id)
+        heart.setImageResource(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
+        heart.tint(if (liked) Theme.c.accent else Theme.c.text)
+        val speed = service.playbackSpeed()
+        speedButton.text = speedLabel(speed)
+        speedButton.setTextColor(if (speed != 1.0f) Theme.c.accent else Theme.c.muted)
+        val tall = app.resources.configuration.screenHeightDp >= 660
+        spectrum.visibility = if (app.prefs.visualizer && tall && !lyricsOpen) View.VISIBLE else View.GONE
+        if (spectrum.visibility == View.VISIBLE) spectrum.start() else spectrum.stop()
+    }
+
+    fun tick() {
+        if (!isOpen || !built) return
+        val service = app.service ?: return
+        val total = service.playbackDurationMs()
+        val at = service.playbackPositionMs().coerceAtMost(if (total > 0L) total else Long.MAX_VALUE)
+        if (!seek.scrubbing) {
+            seek.progress = if (total > 0L) at.toFloat() / total else 0f
+            position.show(formatTime(at))
+        }
+        duration.show(if (total > 0L) formatTime(total) else "--:--")
+        val remaining = service.sleepTimerRemainingMs()
+        val sleeping = remaining > 0L || service.sleepsAtEndOfTrack()
+        timerLabel.show(when {
+            remaining > 0L -> formatTime(remaining)
+            service.sleepsAtEndOfTrack() -> "end"
+            else -> ""
+        })
+        timerLabel.setTextColor(Theme.c.accent)
+        timerButton.tint(if (sleeping) Theme.c.accent else Theme.c.muted)
+        if (lyricsOpen) followLyrics(at)
+    }
+
+    // Lyrics ---------------------------------------------------------------
+
+    fun showLyrics(show: Boolean) {
+        if (!built) return
+        lyricsOpen = show
+        lyricsBox.visibility = if (show) View.VISIBLE else View.GONE
+        artHolder.visibility = if (show) View.GONE else View.VISIBLE
+        lyricsButton.tint(if (show) Theme.c.accent else Theme.c.muted)
+        if (show) loadLyrics()
+        update()
+    }
+
+    /** Reads the lyrics again after the listener added or removed them. */
+    fun reloadLyrics() {
+        lyrics = null
+        if (isOpen && lyricsOpen) loadLyrics()
+    }
+
+    private fun loadLyrics() {
+        val entry = app.service?.currentEntry() ?: return
+        lyricsColumn.removeAllViews()
+        lyricsColumn.add(app.text("Looking for lyrics…", 16f, Theme.c.muted, 600))
+        LyricsStore.load(app, entry.uri, entry.title, entry.artist) { found ->
+            if (shownUri == entry.uri || app.service?.currentEntry()?.uri == entry.uri) {
+                lyrics = found
+                drawLyrics()
+            }
+        }
+    }
+
+    private fun drawLyrics() {
+        lyricsColumn.removeAllViews()
+        lyricLines.clear()
+        activeLine = -1
+        lyricsBox.scrollTo(0, 0)
+        val found = lyrics
+        if (found == null) {
+            lyricsColumn.add(app.emptyState(R.drawable.ic_lyrics, "No lyrics yet",
+                "Add an .lrc or text file, or paste the words yourself.", "Add lyrics") { app.lyricsSheet() })
+            lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46))
+            return
+        }
+        for (line in found.lines) {
+            val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
+                Theme.c.text, if (found.synced) 760 else 500)
+            if (found.synced) {
+                text.alpha = 0.38f
+                text.setPadding(0, app.dp(9), 0, app.dp(9))
+                text.pressable(null, 10) { app.service?.seekTo(line.timeMs) }
+            } else {
+                text.setPadding(0, app.dp(4), 0, app.dp(4))
+                text.setOnClickListener { showLyrics(false) }
+            }
+            lyricsColumn.add(text)
+            lyricLines.add(text)
+        }
+        lyricsColumn.add(app.pillButton("Change lyrics", R.drawable.ic_edit, false) { app.lyricsSheet() }, MATCH, app.dp(46), top = 22)
+    }
+
+    private fun followLyrics(at: Long) {
+        val found = lyrics ?: return
+        if (!found.synced) return
+        var index = -1
+        for (i in found.lines.indices) if (found.lines[i].timeMs <= at + 250) index = i else break
+        if (index == activeLine) return
+        lyricLines.getOrNull(activeLine)?.alpha = 0.38f
+        activeLine = index
+        val line = lyricLines.getOrNull(index) ?: return
+        line.alpha = 1f
+        // Leave the page alone for a moment after the listener scrolls it.
+        if (System.currentTimeMillis() - scrolledAt > 3_000L) {
+            lyricsBox.smoothScrollTo(0, (line.top - lyricsBox.height / 3).coerceAtLeast(0))
+        }
+    }
+}
+
+/** Sets the text only when it differs, so the page is not redrawn and announced several times a second. */
+private fun TextView.show(value: String) {
+    if (text.toString() != value) text = value
+}
+
+internal fun speedLabel(speed: Float): String =
+    "%.2f".format(java.util.Locale.US, speed).trimEnd('0').trimEnd('.') + "×"

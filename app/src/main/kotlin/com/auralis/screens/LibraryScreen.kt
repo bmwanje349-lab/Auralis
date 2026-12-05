@@ -1,0 +1,366 @@
+package com.auralis
+
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+internal class LibraryScreen(app: MainActivity) : Screen(app) {
+    companion object {
+        const val SONGS = 0
+        const val ALBUMS = 1
+        const val ARTISTS = 2
+        const val PLAYLISTS = 3
+        const val FOLDERS = 4
+        const val GENRES = 5
+        private val TABS = arrayOf("Songs", "Albums", "Artists", "Playlists", "Folders", "Genres")
+        private val SORTS = arrayOf("Title", "Artist", "Album", "Date added", "Longest first", "File name")
+    }
+
+    private var tab = app.prefs.libraryTab.coerceIn(0, TABS.lastIndex)
+    private lateinit var header: LinearLayout
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var selectionCount: TextView
+    private lateinit var chips: FrameLayout
+    private lateinit var content: FrameLayout
+    private lateinit var songCountLabel: TextView
+    private lateinit var sortLabel: TextView
+
+    private val songs: TrackAdapter by lazy {
+        TrackAdapter(app, onClick = { i -> app.play(songs.tracks, i) }, onMore = { app.trackMenu(it) },
+            onLong = { startSelecting(it) })
+    }
+    private val songList by lazy {
+        app.plainList().apply {
+            isFastScrollEnabled = true
+            addHeaderView(songsHeader(), null, false)
+            adapter = songs
+        }
+    }
+    private val songsPage by lazy { songList }
+    private val groups = GroupAdapter()
+    private val groupList by lazy { app.plainList().apply { adapter = groups; isFastScrollEnabled = true } }
+    private val albums = AlbumAdapter()
+    private val albumGrid by lazy {
+        GridView(app).apply {
+            val widthDp = app.resources.configuration.screenWidthDp
+            numColumns = (widthDp / 175).coerceIn(2, 5)
+            horizontalSpacing = app.dp(14)
+            verticalSpacing = app.dp(16)
+            setPadding(app.dp(20), app.dp(6), app.dp(20), app.dp(16))
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
+            selector = android.graphics.drawable.ColorDrawable(0)
+            adapter = albums
+        }
+    }
+    private val playlistColumn by lazy { app.column { setPadding(0, dp(4), 0, dp(16)) } }
+    private val playlistPage by lazy { app.scroller(playlistColumn) }
+
+    override fun create(): View = app.column {
+        header = app.row {
+            setPadding(dp(20), dp(14), dp(10), dp(8))
+            add(app.text("Library", 30f, Theme.c.text, 760), 0, WRAP, 1f)
+            add(app.iconButton(R.drawable.ic_folder, "Open a file") { app.openFile() }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_refresh, "Scan again") { app.rescan(true) }, dp(44), dp(44))
+        }
+        add(header, MATCH, dp(68))
+        selectionBar = app.row {
+            setPadding(dp(8), dp(14), dp(8), dp(8))
+            visibility = View.GONE
+            add(app.iconButton(R.drawable.ic_close, "Stop selecting") { stopSelecting() }, dp(44), dp(44))
+            selectionCount = app.text("", 16f, Theme.c.text, 760, 1)
+            add(selectionCount, 0, WRAP, 1f, left = 6)
+            add(app.iconButton(R.drawable.ic_select_all, "Select all") { selectAll() }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_play_next, "Play next") { useSelection { app.queueTracks(it, true) } }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_playlist_add, "Add to playlist") { useSelection { app.addToPlaylist(it) } }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_more, "More") { selectionMenu() }, dp(44), dp(44))
+        }
+        add(selectionBar, MATCH, dp(68))
+        chips = FrameLayout(app)
+        add(chips, bottom = 8)
+        content = FrameLayout(app)
+        add(content, MATCH, 0, 1f)
+        showTab(tab)
+    }
+
+    fun showTab(index: Int) {
+        tab = index
+        app.prefs.libraryTab = index
+        if (!::content.isInitialized) return
+        stopSelecting()
+        chips.removeAllViews()
+        val views = TABS.mapIndexed { i, name -> app.chip(name, i == tab) { showTab(i) } }
+        val strip = app.strip(20, 8, views)
+        chips.addView(strip)
+        strip.post { strip.scrollTo((views[tab].left - app.dp(40)).coerceAtLeast(0), 0) }
+        content.removeAllViews()
+        content.addView(when (tab) {
+            SONGS -> songsPage
+            ALBUMS -> albumGrid
+            PLAYLISTS -> playlistPage
+            else -> groupList
+        })
+        refresh()
+        if (tab == ARTISTS || tab == FOLDERS || tab == GENRES) groupList.setSelection(0)
+    }
+
+    override fun refresh() {
+        if (!::content.isInitialized) return
+        val data = Library.data
+        when (tab) {
+            SONGS -> {
+                val sort = app.prefs.songSort.coerceIn(0, SORTS.lastIndex)
+                val sorted = when (sort) {
+                    1 -> data.tracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+                    2 -> data.tracks.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }))
+                    3 -> data.recentlyAdded
+                    4 -> data.tracks.sortedByDescending { it.durationMs }
+                    5 -> data.tracks.sortedBy { it.path.substringAfterLast('/').lowercase() }
+                    else -> data.tracks.sortedBy { it.title.lowercase() }
+                }
+                songs.submit(sorted, when (sort) {
+                    0 -> { t -> t.title }
+                    1 -> { t -> t.artist }
+                    2 -> { t -> t.album }
+                    5 -> { t -> t.path.substringAfterLast('/') }
+                    else -> null
+                })
+                songList
+                songCountLabel.text = if (data.tracks.isEmpty()) emptyText() else songCount(data.tracks.size)
+                sortLabel.text = SORTS[sort]
+            }
+            ALBUMS -> albums.submit(data.albums)
+            ARTISTS -> groups.submit(data.artists, GroupKind.ARTIST)
+            FOLDERS -> groups.submit(data.folders, GroupKind.FOLDER)
+            GENRES -> groups.submit(data.genres, GroupKind.GENRE)
+            PLAYLISTS -> fillPlaylists()
+        }
+        updateEmpty()
+    }
+
+    private var emptyView: View? = null
+
+    private fun emptyText() = when {
+        !app.hasAudioPermission() -> "Allow access on the Home page to list your music"
+        !Library.scanned -> "Scanning…"
+        else -> "No songs found"
+    }
+
+    private fun updateEmpty() {
+        emptyView?.let { content.removeView(it) }
+        emptyView = null
+        val data = Library.data
+        val message = when (tab) {
+            ALBUMS -> if (data.albums.isEmpty()) "No albums yet" else null
+            ARTISTS -> if (data.artists.isEmpty()) "No artists yet" else null
+            FOLDERS -> if (data.folders.isEmpty()) "No folders yet" else null
+            GENRES -> if (data.genres.isEmpty()) "Songs with a genre tag will be grouped here" else null
+            else -> null
+        } ?: return
+        emptyView = app.emptyState(R.drawable.ic_library, message, if (tab == GENRES) "" else emptyText())
+        content.addView(emptyView)
+    }
+
+    override fun playbackChanged() {
+        if (::content.isInitialized && tab == SONGS) songs.notifyDataSetChanged()
+    }
+
+    private fun songsHeader(): View {
+        songCountLabel = app.text("", 13f, Theme.c.muted, 600, 2)
+        sortLabel = app.text("", 13f, Theme.c.text, 600, 1)
+        val bar = app.column {
+            layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
+            add(app.row {
+                add(app.pillButton("Play all", R.drawable.ic_play, false) {
+                    if (songs.tracks.isNotEmpty()) app.play(songs.tracks, 0, false)
+                }, 0, dp(48), 1f, right = 5)
+                add(app.pillButton("Shuffle", R.drawable.ic_shuffle, true) { app.shuffle(songs.tracks) }, 0, dp(48), 1f, left = 5)
+            }, left = 20, right = 20, top = 4)
+            add(app.row {
+                add(songCountLabel, 0, WRAP, 1f)
+                add(app.row {
+                    setPadding(dp(12), dp(8), dp(10), dp(8))
+                    add(app.icon(R.drawable.ic_sort, Theme.c.muted), dp(18), dp(18), right = 8)
+                    add(sortLabel, WRAP, WRAP)
+                    pressable(null, 12) { chooseSort() }
+                }, WRAP, WRAP)
+            }, left = 20, right = 8, top = 10, bottom = 2)
+        }
+        return bar
+    }
+
+    private fun chooseSort() {
+        app.sheets.menu("Sort songs", null, null, SORTS.mapIndexed { i, name ->
+            MenuItem(R.drawable.ic_sort, name, checked = app.prefs.songSort == i) {
+                app.prefs.songSort = i
+                refresh()
+                songList.setSelection(0)
+            }
+        })
+    }
+
+    // Multi-selection -----------------------------------------------------
+
+    private fun startSelecting(first: MusicTrack) {
+        if (songs.selection == null) songs.selection = LinkedHashSet()
+        songs.selection!!.add(first.id)
+        header.visibility = View.GONE
+        selectionBar.visibility = View.VISIBLE
+        songs.notifyDataSetChanged()
+        selectionChanged()
+    }
+
+    private fun stopSelecting() {
+        if (songs.selection == null) return
+        songs.selection = null
+        header.visibility = View.VISIBLE
+        selectionBar.visibility = View.GONE
+        songs.notifyDataSetChanged()
+    }
+
+    override fun selectionChanged() {
+        val chosen = songs.selection ?: return
+        if (chosen.isEmpty()) stopSelecting() else selectionCount.text = "${chosen.size} selected"
+    }
+
+    private fun selectAll() {
+        songs.selection?.addAll(songs.tracks.map { it.id })
+        songs.notifyDataSetChanged()
+        selectionChanged()
+    }
+
+    private fun useSelection(action: (List<MusicTrack>) -> Unit) {
+        val chosen = songs.selection?.mapNotNull { Library.data.byId[it] }.orEmpty()
+        stopSelecting()
+        if (chosen.isNotEmpty()) action(chosen)
+    }
+
+    private fun selectionMenu() {
+        val n = songs.selection?.size ?: return
+        app.sheets.menu(if (n == 1) "1 song" else "$n songs", null, null, listOf(
+            MenuItem(R.drawable.ic_play, "Play") { useSelection { app.play(it, 0, false) } },
+            MenuItem(R.drawable.ic_queue, "Add to queue") { useSelection { app.queueTracks(it, false) } },
+            MenuItem(R.drawable.ic_heart, "Add to favourites") { useSelection { app.favourite(it) } },
+            MenuItem(R.drawable.ic_share, "Share") { useSelection { app.share(it) } },
+            MenuItem(R.drawable.ic_delete, "Delete from phone", danger = true) { useSelection { app.deleteTracks(it) } }
+        ))
+    }
+
+    override fun back(): Boolean {
+        if (songs.selection == null) return false
+        stopSelecting()
+        return true
+    }
+
+    // Playlists -------------------------------------------------------------
+
+    private fun fillPlaylists() {
+        val data = Library.data
+        playlistColumn.removeAllViews()
+        playlistColumn.add(app.groupRow(app.iconTile(R.drawable.ic_add, Theme.c.accent,
+            blend(Theme.c.accent, 0xFF8B5CF6.toInt(), 0.45f), 14, 16), "New playlist", "Collect songs your way") {
+            app.newPlaylist(emptyList())
+        })
+        for (list in SmartList.values()) {
+            val n = list.tracks(app, data).size
+            playlistColumn.add(app.groupRow(app.iconTile(list.icon, list.from, list.to, 14, 16), list.title, songCount(n)) {
+                app.openSmartList(list)
+            })
+        }
+        val names = app.playlists.playlists()
+        if (names.isNotEmpty()) playlistColumn.add(app.sectionTitle("Your playlists"))
+        for (name in names) {
+            val tracks = app.playlists.trackIds(name).mapNotNull { data.byId[it] }
+            val cover = app.cover(tracks.firstOrNull(), 56, 14)
+            if (tracks.isEmpty()) Artwork.bind(cover, null, name, app.dp(56))
+            playlistColumn.add(app.groupRow(cover, name, songCount(tracks.size), { app.playlistMenu(name) }) {
+                app.openPlaylist(name)
+            })
+        }
+    }
+
+    // Adapters --------------------------------------------------------------
+
+    private inner class GroupAdapter : BaseAdapter(), android.widget.SectionIndexer {
+        private var items: List<TrackGroup> = emptyList()
+        private var kind = GroupKind.ARTIST
+        private var letters = emptyArray<String>()
+        private var starts = IntArray(0)
+
+        fun submit(next: List<TrackGroup>, nextKind: GroupKind) {
+            items = next
+            kind = nextKind
+            val found = LinkedHashMap<String, Int>()
+            if (next.size > 30) next.forEachIndexed { i, g ->
+                val ch = g.name.trim().firstOrNull()?.uppercaseChar()
+                found.getOrPut(if (ch != null && ch.isLetter()) ch.toString() else "#") { i }
+            }
+            letters = found.keys.toTypedArray()
+            starts = found.values.toIntArray()
+            notifyDataSetChanged()
+        }
+
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getSections(): Array<Any> = Array(letters.size) { letters[it] }
+        override fun getPositionForSection(section: Int) = if (starts.isEmpty()) 0 else starts[section.coerceIn(0, starts.lastIndex)]
+        override fun getSectionForPosition(position: Int) = starts.indexOfLast { it <= position }.coerceAtLeast(0)
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val g = items[position]
+            val cover: View = when (kind) {
+                GroupKind.ARTIST -> app.cover(g.cover, 56, 28)
+                GroupKind.ALBUM -> app.cover(g.cover, 56, 12)
+                GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
+                    .apply { tint(Theme.c.accent) }
+                GroupKind.GENRE -> ImageView(app).apply { roundCorners(14); setImageDrawable(PlaceholderCover(g.name, false)) }
+            }
+            val subtitle = if (kind == GroupKind.FOLDER) "${g.subtitle} · ${shortFolder(g.key)}" else g.subtitle
+            return app.groupRow(cover, g.name, subtitle) { app.openGroup(g, kind) }.apply {
+                layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
+                setOnLongClickListener { app.groupMenu(g, kind); true }
+            }
+        }
+    }
+
+    private inner class AlbumAdapter : BaseAdapter() {
+        private var items: List<TrackGroup> = emptyList()
+        fun submit(next: List<TrackGroup>) { items = next; notifyDataSetChanged() }
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val card = convertView as? AlbumCard ?: AlbumCard()
+            val g = items[position]
+            Artwork.bind(card.art, g.cover?.uri, g.name, app.dp(180))
+            card.title.text = g.name
+            card.subtitle.text = g.subtitle
+            card.pressable(null, 16) { app.openGroup(g, GroupKind.ALBUM) }
+            card.setOnLongClickListener { app.groupMenu(g, GroupKind.ALBUM); true }
+            return card
+        }
+    }
+
+    private inner class AlbumCard : LinearLayout(app) {
+        val art = SquareImage(app).apply { roundCorners(18) }
+        val title = app.text("", 14f, Theme.c.text, 600, 1)
+        val subtitle = app.text("", 12f, Theme.c.muted, 400, 1)
+
+        init {
+            orientation = VERTICAL
+            gravity = Gravity.START
+            add(art, MATCH, WRAP)
+            add(title, top = 10)
+            add(subtitle, top = 4, bottom = 4)
+        }
+    }
+}

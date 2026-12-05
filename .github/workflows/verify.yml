@@ -2,7 +2,7 @@ name: Auralis verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, redesign/auralis-2]
   pull_request:
   workflow_dispatch:
 
@@ -53,8 +53,8 @@ jobs:
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Verify Auralis version metadata
         run: |
-          grep -q "versionCode 14" auralis/app/build.gradle
-          grep -q "versionName '1.4.0'" auralis/app/build.gradle
+          grep -q "versionCode 20" auralis/app/build.gradle
+          grep -q "versionName '2.0.0'" auralis/app/build.gradle
       - name: Install Gradle distribution
         run: |
           curl --retry 3 --retry-delay 2 -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
@@ -62,31 +62,79 @@ jobs:
       - name: Assemble Android player
         run: |
           java -version
-          /tmp/gradle-8.7/bin/gradle --no-daemon -p auralis assembleDebug testDebugUnitTest
-
+          /tmp/gradle-8.7/bin/gradle --no-daemon -p auralis assembleDebug assembleRelease testDebugUnitTest
       - name: Verify APK and record build identity
         shell: bash
         run: |
           set -euo pipefail
           APK=auralis/app/build/outputs/apk/debug/app-debug.apk
+          RELEASE=auralis/app/build/outputs/apk/release/app-release-unsigned.apk
           test -s "$APK"
-          sha256sum "$APK" | tee auralis/AURALIS-SHA256SUMS.txt
+          test -s "$RELEASE"
+          sha256sum "$APK" "$RELEASE" | tee auralis/AURALIS-SHA256SUMS.txt
           cat > auralis/AURALIS-BUILD-INFO.txt <<INFO
-          Auralis 1.4.0 sound presets, saved sound settings, settings page
+          Auralis 2.0.0 new interface and player features
           Source: ${GITHUB_SHA}
-          Application ID: com.auralis
-          Version: 1.4.0 (versionCode 14)
-          Variant: debug
-          Build task: assembleDebug
-          Test task: testDebugUnitTest
+          Application ID: com.auralis.player
+          Version: 2.0.0 (versionCode 20)
+          Variants: debug, release (unsigned)
           INFO
-      - name: Upload verified debug APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: auralis-1.4.0-debug-${{ github.sha }}
+          name: auralis-2.0.0-${{ github.sha }}
           path: |
             auralis/app/build/outputs/apk/debug/app-debug.apk
+            auralis/app/build/outputs/apk/release/app-release-unsigned.apk
             auralis/AURALIS-BUILD-INFO.txt
             auralis/AURALIS-SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 30
+
+  emulator-screens:
+    needs: android-debug-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout this repository only
+        shell: bash
+        run: |
+          git init auralis
+          git -C auralis remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C auralis fetch --depth=1 origin "${GITHUB_SHA}"
+          git -C auralis checkout --detach FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: auralis-2.0.0-${{ github.sha }}
+          path: apk
+      - name: Allow hardware virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app on an emulator and photograph every screen
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update; sudo apt-get install -y ffmpeg; }
+          APK=$(find apk -name app-debug.apk | head -n 1)
+          bash auralis/.github/scripts/screenshots.sh "$APK" "$PWD/shots"
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auralis-screens-${{ github.sha }}
+          path: shots
           retention-days: 14
+      - name: Publish screenshots to a scratch branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          test -d shots || exit 0
+          cd shots
+          git init -q
+          git checkout -q -b ci-screenshots
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Screens for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots

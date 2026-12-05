@@ -4,12 +4,14 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One preset for the ten-band graphic equaliser; [gains] are dB for [SoundPresets.BAND_FREQUENCIES]. */
-internal class EqPreset(val name: String, val blurb: String, val gains: FloatArray)
+/** One curve for the ten-band equalizer; [gains] are dB for [SoundPresets.BAND_FREQUENCIES]. */
+internal class EqPreset(val name: String, val gains: FloatArray, val userMade: Boolean = false)
 
 internal object SoundPresets {
     const val BAND_COUNT = 10
     const val MAX_GAIN_DB = 12f
+    const val MAX_TONE_DB = 9f
+    const val MAX_BOOST_DB = 9f
     const val FLAT = "Flat"
     const val CUSTOM = "Custom"
 
@@ -25,37 +27,36 @@ internal object SoundPresets {
 
     fun bandQ(index: Int): Double = if (index == 0 || index == BAND_COUNT - 1) 0.7 else 1.3
 
-    val all: List<EqPreset> = listOf(
-        EqPreset(FLAT, "Untouched, exactly as recorded.",
-            floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
-        EqPreset("Bass boost", "A deeper, fuller low end.",
-            floatArrayOf(6f, 5f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f)),
-        EqPreset("Treble boost", "Crisper highs and more sparkle.",
-            floatArrayOf(0f, 0f, 0f, 0f, 0f, 1f, 2f, 4f, 5f, 6f)),
-        EqPreset("Vocal", "Voices and dialogue come forward.",
-            floatArrayOf(-2f, -2f, -1f, 1f, 3f, 4f, 3f, 1f, 0f, -1f)),
-        EqPreset("Rock", "Punchy lows and bright highs.",
-            floatArrayOf(5f, 4f, 3f, 1f, -1f, -1f, 1f, 3f, 4f, 5f)),
-        EqPreset("Pop", "Warm, lively and easy to enjoy.",
-            floatArrayOf(-1f, 1f, 3f, 4f, 3f, 0f, -1f, -1f, 1f, 2f)),
-        EqPreset("Hip-hop", "Heavy bass with clear vocals.",
-            floatArrayOf(6f, 5f, 2f, 3f, -1f, -1f, 1f, -1f, 2f, 3f)),
-        EqPreset("Electronic", "Big lows and shimmering highs.",
-            floatArrayOf(5f, 4f, 1f, 0f, -2f, 2f, 1f, 2f, 4f, 5f)),
-        EqPreset("Jazz", "Smooth, natural and open.",
-            floatArrayOf(3f, 2f, 1f, 2f, -2f, -2f, 0f, 1f, 2f, 3f)),
-        EqPreset("Classical", "Gentle and spacious.",
-            floatArrayOf(3f, 2f, 1f, 0f, -1f, -1f, 0f, 1f, 2f, 3f)),
-        EqPreset("Acoustic", "Natural strings and warm vocals.",
-            floatArrayOf(3f, 3f, 2f, 1f, 1f, 1f, 2f, 3f, 3f, 2f)),
-        EqPreset("Loudness", "Fuller sound at low volume.",
-            floatArrayOf(5f, 3f, 0f, 0f, -1f, 0f, 0f, 1f, 3f, 5f))
-    )
+    private fun preset(name: String, vararg g: Int) = EqPreset(name, FloatArray(BAND_COUNT) { g[it].toFloat() })
 
-    fun byName(name: String): EqPreset? = all.firstOrNull { it.name == name }
+    val builtIn: List<EqPreset> = listOf(
+        preset(FLAT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        preset("Bass lover", 6, 5, 4, 2, 0, 0, 0, 0, 0, 0),
+        preset("Bright", 0, 0, 0, 0, 0, 1, 2, 4, 5, 6),
+        preset("Vocal", -2, -2, -1, 1, 3, 4, 3, 1, 0, -1),
+        preset("Rock", 5, 4, 3, 1, -1, -1, 1, 3, 4, 5),
+        preset("Pop", -1, 1, 3, 4, 3, 0, -1, -1, 1, 2),
+        preset("Hip-hop", 6, 5, 2, 3, -1, -1, 1, -1, 2, 3),
+        preset("Afrobeat", 5, 5, 3, 0, -1, 1, 2, 3, 3, 3),
+        preset("Reggae", 3, 5, 3, 0, -2, 0, 2, 3, 2, 2),
+        preset("Electronic", 5, 4, 1, 0, -2, 2, 1, 2, 4, 5),
+        preset("Gospel", 3, 3, 2, 1, 2, 3, 3, 2, 2, 2),
+        preset("Jazz", 3, 2, 1, 2, -2, -2, 0, 1, 2, 3),
+        preset("Classical", 3, 2, 1, 0, -1, -1, 0, 1, 2, 3),
+        preset("Acoustic", 3, 3, 2, 1, 1, 1, 2, 3, 3, 2),
+        preset("Loudness", 5, 3, 0, 0, -1, 0, 0, 1, 3, 5),
+        preset("Podcast", -5, -3, -1, 1, 3, 4, 4, 2, 0, -2)
+    )
 }
 
-/** A user-defined parametric EQ band (band index is assigned from its position in the list). */
+/** Room effect choices: name, size, damping. Index 0 is off. */
+internal object RoomPresets {
+    val names = arrayOf("Off", "Room", "Studio", "Hall", "Arena")
+    val size = doubleArrayOf(0.0, 0.2, 0.4, 0.7, 1.0)
+    val damping = doubleArrayOf(0.5, 0.6, 0.45, 0.35, 0.25)
+}
+
+/** A user-defined parametric EQ band. */
 internal data class ParametricBand(
     val type: Int,
     val frequency: Int,
@@ -65,120 +66,158 @@ internal data class ParametricBand(
     val enabled: Boolean
 )
 
-/** Everything on the Sound page except the master preamp, which has its own preference. */
-internal class SoundSnapshot(
-    val stereoOn: Boolean,
-    val stereoWidth: Int,
-    val balanceOn: Boolean,
-    val balance: Int,
-    val mono: Boolean,
-    val reverbOn: Boolean,
-    val reverb: IntArray,
-    val limiterOn: Boolean,
-    val limiterPath: Int,
-    val replayMode: Int,
-    val replaySource: Int,
-    val replayDefault: Int,
-    val eqOn: Boolean,
-    val eqGains: FloatArray,
-    val eqPreset: String,
-    val bands: List<ParametricBand>,
-    val bassOn: Boolean = false,
-    val bassAmount: Int = 65
-)
+/** Every sound setting. Owned by the playback service so it applies even with no screen open. */
+internal class SoundState {
+    var eqOn = false
+    var preset = SoundPresets.FLAT
+    var gains = FloatArray(SoundPresets.BAND_COUNT)
+    var bassTone = 0f
+    var trebleTone = 0f
+    var bassOn = false
+    var bassAmount = 65
+    var wideOn = false
+    var wideAmount = 50
+    var boostDb = 0f
+    var room = 0
+    var roomAmount = 35
+    var balance = 0
+    var mono = false
+    var levelling = 0          // 0 off, 1 match songs, 2 match albums
+    var bands: List<ParametricBand> = emptyList()
 
-/** Remembers the listener's sound settings between launches. */
+    fun toJson(): JSONObject = JSONObject()
+        .put("eqOn", eqOn).put("eqPreset", preset)
+        .put("eqGains", JSONArray().also { a -> gains.forEach { a.put(it.toDouble()) } })
+        .put("bassTone", bassTone.toDouble()).put("trebleTone", trebleTone.toDouble())
+        .put("bassOn", bassOn).put("bassAmount", bassAmount)
+        .put("stereoOn", wideOn).put("stereoWidth", wideAmount)
+        .put("boostDb", boostDb.toDouble()).put("room", room).put("roomAmount", roomAmount)
+        .put("balanceValue", balance).put("mono", mono).put("levelling", levelling)
+        .put("bands", JSONArray().also { a ->
+            bands.forEach { b ->
+                a.put(JSONObject().put("type", b.type).put("frequency", b.frequency).put("q", b.q)
+                    .put("gainDb", b.gainDb).put("channel", b.channel).put("enabled", b.enabled))
+            }
+        })
+
+    companion object {
+        const val MAX_CUSTOM_BANDS = 16
+
+        fun fromJson(o: JSONObject) = SoundState().apply {
+            eqOn = o.optBoolean("eqOn", false)
+            preset = o.optString("eqPreset", SoundPresets.FLAT)
+            val g = o.optJSONArray("eqGains")
+            gains = FloatArray(SoundPresets.BAND_COUNT) {
+                (g?.optDouble(it, 0.0) ?: 0.0).toFloat().coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
+            }
+            bassTone = o.optDouble("bassTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_TONE_DB, SoundPresets.MAX_TONE_DB)
+            trebleTone = o.optDouble("trebleTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_TONE_DB, SoundPresets.MAX_TONE_DB)
+            bassOn = o.optBoolean("bassOn", false)
+            bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
+            wideOn = o.optBoolean("stereoOn", false)
+            wideAmount = o.optInt("stereoWidth", 50).coerceIn(0, 100)
+            boostDb = o.optDouble("boostDb", 0.0).toFloat().coerceIn(0f, SoundPresets.MAX_BOOST_DB)
+            room = o.optInt("room", 0).coerceIn(0, RoomPresets.names.lastIndex)
+            roomAmount = o.optInt("roomAmount", 35).coerceIn(0, 100)
+            balance = o.optInt("balanceValue", 0).coerceIn(-100, 100)
+            mono = o.optBoolean("mono", false)
+            levelling = o.optInt("levelling", 0).coerceIn(0, 2)
+            val b = o.optJSONArray("bands")
+            bands = (0 until (b?.length() ?: 0)).mapNotNull { i ->
+                val e = b?.optJSONObject(i) ?: return@mapNotNull null
+                ParametricBand(
+                    e.optInt("type", 3).coerceIn(0, 5), e.optInt("frequency", 1000).coerceIn(1, 24000),
+                    e.optDouble("q", 1.0).coerceIn(0.1, 12.0), e.optDouble("gainDb", 0.0).coerceIn(-15.0, 15.0),
+                    e.optInt("channel", 0).coerceIn(0, 2), e.optBoolean("enabled", true))
+            }.take(MAX_CUSTOM_BANDS)
+        }
+    }
+}
+
+/** Remembers the listener's sound settings and their own equalizer presets. */
 internal class SoundStore(context: Context) {
     private val prefs = context.getSharedPreferences("auralis.sound", Context.MODE_PRIVATE)
 
-    fun load(): SoundSnapshot? {
-        val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return null
-        return runCatching { parse(JSONObject(raw)) }.getOrNull()
-    }
+    fun load(): SoundState = runCatching {
+        SoundState.fromJson(JSONObject(prefs.getString(KEY_STATE, "{}") ?: "{}"))
+    }.getOrDefault(SoundState())
 
-    fun save(snapshot: SoundSnapshot) {
-        prefs.edit().putString(KEY_SNAPSHOT, toJson(snapshot).toString()).apply()
-    }
+    fun save(state: SoundState) = prefs.edit().putString(KEY_STATE, state.toJson().toString()).apply()
 
-    private fun toJson(s: SoundSnapshot): JSONObject = JSONObject().apply {
-        put("stereoOn", s.stereoOn)
-        put("stereoWidth", s.stereoWidth)
-        put("balanceOn", s.balanceOn)
-        put("balance", s.balance)
-        put("mono", s.mono)
-        put("reverbOn", s.reverbOn)
-        put("reverb", JSONArray().also { array -> s.reverb.forEach { array.put(it) } })
-        put("limiterOn", s.limiterOn)
-        put("limiterPath", s.limiterPath)
-        put("replayMode", s.replayMode)
-        put("replaySource", s.replaySource)
-        put("replayDefault", s.replayDefault)
-        put("eqOn", s.eqOn)
-        put("eqGains", JSONArray().also { array -> s.eqGains.forEach { array.put(it.toDouble()) } })
-        put("eqPreset", s.eqPreset)
-        put("bassOn", s.bassOn)
-        put("bassAmount", s.bassAmount)
-        put("bands", JSONArray().also { array ->
-            s.bands.forEach { band ->
-                array.put(JSONObject().apply {
-                    put("type", band.type)
-                    put("frequency", band.frequency)
-                    put("q", band.q)
-                    put("gainDb", band.gainDb)
-                    put("channel", band.channel)
-                    put("enabled", band.enabled)
-                })
-            }
-        })
-    }
-
-    private fun parse(o: JSONObject): SoundSnapshot {
-        val reverbArray = o.optJSONArray("reverb")
-        val gainArray = o.optJSONArray("eqGains")
-        val bandArray = o.optJSONArray("bands")
-        val bands = ArrayList<ParametricBand>()
-        if (bandArray != null) {
-            for (i in 0 until bandArray.length()) {
-                val b = bandArray.optJSONObject(i) ?: continue
-                bands.add(ParametricBand(
-                    type = b.optInt("type", 3).coerceIn(0, 5),
-                    frequency = b.optInt("frequency", 1000).coerceIn(1, 24000),
-                    q = b.optDouble("q", 1.0).coerceIn(0.1, 12.0),
-                    gainDb = b.optDouble("gainDb", 0.0).coerceIn(-15.0, 15.0),
-                    channel = b.optInt("channel", 0).coerceIn(0, 2),
-                    enabled = b.optBoolean("enabled", false)
-                ))
-            }
+    fun userPresets(): List<EqPreset> = runCatching {
+        val o = JSONObject(prefs.getString(KEY_PRESETS, "{}") ?: "{}")
+        o.keys().asSequence().toList().sortedWith(String.CASE_INSENSITIVE_ORDER).map { name ->
+            val a = o.getJSONArray(name)
+            EqPreset(name, FloatArray(SoundPresets.BAND_COUNT) { a.optDouble(it, 0.0).toFloat() }, true)
         }
-        return SoundSnapshot(
-            stereoOn = o.optBoolean("stereoOn", false),
-            stereoWidth = o.optInt("stereoWidth", 0).coerceIn(0, 100),
-            balanceOn = o.optBoolean("balanceOn", false),
-            balance = o.optInt("balance", 100).coerceIn(0, 200),
-            mono = o.optBoolean("mono", false),
-            reverbOn = o.optBoolean("reverbOn", false),
-            reverb = IntArray(7) { i ->
-                (reverbArray?.optInt(i, DEFAULT_REVERB[i]) ?: DEFAULT_REVERB[i]).coerceIn(0, 100)
-            },
-            limiterOn = o.optBoolean("limiterOn", false),
-            limiterPath = o.optInt("limiterPath", 0).coerceIn(0, 1),
-            replayMode = o.optInt("replayMode", 0).coerceIn(0, 2),
-            replaySource = o.optInt("replaySource", 0).coerceIn(0, 1),
-            replayDefault = o.optInt("replayDefault", 150).coerceIn(0, 300),
-            eqOn = o.optBoolean("eqOn", false),
-            eqGains = FloatArray(SoundPresets.BAND_COUNT) { i ->
-                (gainArray?.optDouble(i, 0.0) ?: 0.0).toFloat()
-                    .coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
-            },
-            eqPreset = o.optString("eqPreset", SoundPresets.FLAT),
-            bands = bands,
-            bassOn = o.optBoolean("bassOn", false),
-            bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
-        )
+    }.getOrDefault(emptyList())
+
+    fun allPresets(): List<EqPreset> = SoundPresets.builtIn + userPresets()
+
+    fun saveUserPreset(name: String, gains: FloatArray?) {
+        val o = runCatching { JSONObject(prefs.getString(KEY_PRESETS, "{}") ?: "{}") }.getOrDefault(JSONObject())
+        if (gains == null) o.remove(name)
+        else o.put(name, JSONArray().also { a -> gains.forEach { a.put(it.toDouble()) } })
+        prefs.edit().putString(KEY_PRESETS, o.toString()).apply()
     }
 
     private companion object {
-        const val KEY_SNAPSHOT = "snapshot_v1"
-        val DEFAULT_REVERB = intArrayOf(55, 50, 45, 15, 100, 50, 50)
+        const val KEY_STATE = "state_v2"
+        const val KEY_PRESETS = "user_presets"
+    }
+}
+
+/** Which part of the sound settings changed, so only that part is sent to the audio engine. */
+internal enum class SoundPart { ALL, EQ, BASS, WIDE, OUTPUT, ROOM }
+
+/** Sends settings to one native engine. Bass boost and stereo widening use their original mappings. */
+internal class SoundApplier {
+    private var customCount = SoundState.MAX_CUSTOM_BANDS
+
+    fun apply(engine: NativeAudioEngine, s: SoundState, part: SoundPart) {
+        val all = part == SoundPart.ALL
+        if (all || part == SoundPart.EQ) applyEq(engine, s)
+        if (all || part == SoundPart.BASS) engine.setBassBoost(s.bassOn, s.bassAmount / 100.0)
+        if (all || part == SoundPart.WIDE) engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
+        if (all || part == SoundPart.OUTPUT) {
+            engine.setBalance(s.balance != 0, s.balance / 100.0)
+            engine.setMono(s.mono)
+            engine.setLimiter(false, 0)
+            val type = if (s.levelling == 0) 0 else 2
+            engine.setReplayGain(type, if (s.levelling == 2) 0 else 1, 0, 0)
+            engine.setMasterGainDb(0.0)
+            engine.setVolumeBoostDb(s.boostDb.toDouble())
+        }
+        if (all || part == SoundPart.ROOM) {
+            if (s.room > 0) {
+                engine.setReverbParameter(0, RoomPresets.size[s.room])
+                engine.setReverbParameter(1, RoomPresets.damping[s.room])
+                engine.setReverbParameter(2, s.roomAmount / 100.0)
+            }
+            engine.setReverbEnabled(s.room > 0)
+        }
+    }
+
+    private fun applyEq(engine: NativeAudioEngine, s: SoundState) {
+        engine.setEqVolumeMatch(s.eqOn)
+        for (i in 0 until SoundPresets.BAND_COUNT) {
+            engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), SoundPresets.BAND_FREQUENCIES[i],
+                SoundPresets.bandQ(i), s.gains[i].toDouble())
+        }
+        engine.setEqBand(TONE_BASS, s.eqOn && s.bassTone != 0f, 4, 110, 0.7, s.bassTone.toDouble())
+        engine.setEqBand(TONE_TREBLE, s.eqOn && s.trebleTone != 0f, 5, 7500, 0.7, s.trebleTone.toDouble())
+        val clear = maxOf(customCount, s.bands.size)
+        for (i in 0 until clear) {
+            val b = s.bands.getOrNull(i)
+            if (b == null) engine.setEqBand(FIRST_CUSTOM + i, false, 3, 1000, 1.0, 0.0)
+            else engine.setEqBand(FIRST_CUSTOM + i, s.eqOn && b.enabled, b.type, b.frequency, b.q, b.gainDb, b.channel)
+        }
+        customCount = s.bands.size
+    }
+
+    private companion object {
+        const val TONE_BASS = SoundPresets.BAND_COUNT
+        const val TONE_TREBLE = SoundPresets.BAND_COUNT + 1
+        const val FIRST_CUSTOM = SoundPresets.BAND_COUNT + 2
     }
 }

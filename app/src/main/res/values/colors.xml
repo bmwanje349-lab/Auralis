@@ -1,0 +1,8 @@
+<resources>
+    <color name="window_dark">#140F1F</color>
+    <color name="window_light">#FCFAFF</color>
+    <color name="accent">#F5356E</color>
+    <color name="widget_surface">#F21E182D</color>
+    <color name="widget_text">#F6F3EF</color>
+    <color name="widget_muted">#AFA5C7</color>
+</resources>

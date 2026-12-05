@@ -82,7 +82,7 @@ Java_com_auralis_NativeAudioEngine_nativeSetReverbEnabled(JNIEnv*, jclass, jlong
 extern "C" JNIEXPORT void JNICALL
 Java_com_auralis_NativeAudioEngine_nativeSetReverbParameter(JNIEnv*, jclass, jlong handle, jint index, jdouble value) {
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
-    if (p && index >= 0 && index <= 6) p->setReverbParameter(index, value);
+    if (p && index >= 0 && index <= 2) p->setReverbParameter(index, value);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -117,6 +117,18 @@ Java_com_auralis_NativeAudioEngine_nativeSetReplayGainMetadata(JNIEnv*, jclass, 
     metadata.trackGainDb = trackGainDb;
     metadata.trackPeakLinear = trackPeakLinear;
     p->setReplayGainMetadata(metadata);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeAudioEngine_nativeSetEqVolumeMatch(JNIEnv*, jclass, jlong handle, jboolean enabled) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    if (p) p->setEqVolumeMatch(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeAudioEngine_nativeSetVolumeBoostDb(JNIEnv*, jclass, jlong handle, jdouble db) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    if (p) p->setVolumeBoostDb(db);
 }
 
 // Parses ReplayGain tags from the leading bytes of a file (or an MP4 moov box). Returns

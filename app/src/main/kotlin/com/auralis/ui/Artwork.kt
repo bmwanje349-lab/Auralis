@@ -1,0 +1,224 @@
+package com.auralis
+
+import android.content.ContentUris
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
+import android.util.Size
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.widget.ImageView
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+
+/** Reads a song's cover picture from the media library or the file itself. */
+internal object CoverArt {
+    fun load(context: Context, uri: Uri, px: Int): Bitmap? {
+        if (px > 600) return embedded(context, uri, px) ?: thumbnail(context, uri, px)
+        return thumbnail(context, uri, px) ?: embedded(context, uri, px)
+    }
+
+    private fun thumbnail(context: Context, uri: Uri, px: Int): Bitmap? {
+        if (uri.scheme != "content") return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(uri, Size(px, px), null)
+            else legacyAlbumArt(context, uri, px)
+        }.getOrNull()
+    }
+
+    private fun legacyAlbumArt(context: Context, uri: Uri, px: Int): Bitmap? {
+        val albumId = context.contentResolver.query(uri, arrayOf("album_id"), null, null, null)?.use {
+            if (it.moveToFirst()) it.getLong(0) else null
+        } ?: return null
+        val art = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+        val bytes = context.contentResolver.openInputStream(art)?.use { it.readBytes() } ?: return null
+        return decode(bytes, px)
+    }
+
+    private fun embedded(context: Context, uri: Uri, px: Int): Bitmap? = runCatching {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(context, uri)
+            reader.embeddedPicture?.let { decode(it, px) }
+        } finally {
+            reader.release()
+        }
+    }.getOrNull()
+
+    private fun decode(bytes: ByteArray, px: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= px) sample *= 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    /** The most colourful tone in a cover, adjusted to work as a background tint; 0 if the cover is grey. */
+    fun accentOf(bitmap: Bitmap): Int {
+        val readable = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+        val small = Bitmap.createScaledBitmap(readable, 24, 24, true)
+        val pixels = IntArray(24 * 24)
+        small.getPixels(pixels, 0, 24, 0, 0, 24, 24)
+        val weight = FloatArray(18)
+        val sum = Array(18) { FloatArray(3) }
+        val hsv = FloatArray(3)
+        for (p in pixels) {
+            Color.colorToHSV(p, hsv)
+            val w = hsv[1] * hsv[1] * (1f - abs(hsv[2] - 0.62f)).coerceAtLeast(0f)
+            if (w < 0.04f) continue
+            val bin = (hsv[0] / 20f).toInt().coerceIn(0, 17)
+            weight[bin] += w
+            sum[bin][0] += Color.red(p) * w
+            sum[bin][1] += Color.green(p) * w
+            sum[bin][2] += Color.blue(p) * w
+        }
+        val best = weight.indices.maxByOrNull { weight[it] } ?: return 0
+        if (weight[best] < 2.5f) return 0
+        val color = Color.rgb((sum[best][0] / weight[best]).toInt(), (sum[best][1] / weight[best]).toInt(),
+            (sum[best][2] / weight[best]).toInt())
+        Color.colorToHSV(color, hsv)
+        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
+        hsv[2] = hsv[2].coerceIn(0.55f, 0.88f)
+        return Color.HSVToColor(hsv)
+    }
+}
+
+/** Drawn when a song has no cover: a colour pair chosen from its name, with sound rings. */
+internal class PlaceholderCover(private val seed: String, private val note: Boolean = true) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val pairs = arrayOf(
+        intArrayOf(0xFFFF7A59.toInt(), 0xFF7A2E6E.toInt()), intArrayOf(0xFF8E7CFF.toInt(), 0xFF2A2475.toInt()),
+        intArrayOf(0xFF34C8C0.toInt(), 0xFF15496B.toInt()), intArrayOf(0xFFFF5C8D.toInt(), 0xFF5A1E5C.toInt()),
+        intArrayOf(0xFFFFB347.toInt(), 0xFF8A3B25.toInt()), intArrayOf(0xFF7BD66F.toInt(), 0xFF1D5552.toInt()),
+        intArrayOf(0xFF4CB3FF.toInt(), 0xFF2C2F86.toInt()), intArrayOf(0xFFC98BFF.toInt(), 0xFF45256B.toInt()))
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val h0 = seed.hashCode() and 0x7FFFFFFF
+        val pair = pairs[h0 % pairs.size]
+        paint.shader = LinearGradient(0f, 0f, w, h, pair[0], pair[1], Shader.TileMode.CLAMP)
+        canvas.drawRect(bounds, paint)
+        val s = minOf(w, h)
+        val cx = bounds.left + w * (if (h0 / 8 % 2 == 0) 0.86f else 0.14f)
+        val cy = bounds.top + h * (if (h0 / 16 % 2 == 0) 0.88f else 0.12f)
+        line.strokeWidth = s * 0.018f
+        for (i in 1..5) {
+            line.color = Color.argb(58 - i * 8, 255, 255, 255)
+            canvas.drawCircle(cx, cy, s * 0.2f * i, line)
+        }
+        if (note) {
+            // Five rounded level bars: the Auralis mark.
+            line.color = Color.argb(225, 255, 255, 255)
+            line.strokeWidth = s * 0.052f
+            val heights = floatArrayOf(0.12f, 0.26f, 0.40f, 0.22f, 0.14f)
+            val x0 = bounds.exactCenterX() - s * 0.18f
+            for (i in heights.indices) {
+                val x = x0 + i * s * 0.09f
+                canvas.drawLine(x, bounds.exactCenterY() - s * heights[i] / 2f, x, bounds.exactCenterY() + s * heights[i] / 2f, line)
+            }
+        }
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.OPAQUE
+}
+
+internal fun View.roundCorners(radiusDp: Int) {
+    val r = dp(radiusDp).toFloat()
+    outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, r)
+    }
+    clipToOutline = true
+}
+
+/** An image that is always square, sized by its width. */
+internal class SquareImage(context: Context) : ImageView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, widthMeasureSpec)
+        val w = measuredWidth
+        setMeasuredDimension(w, w)
+    }
+}
+
+/** Loads covers in the background and keeps recent ones in memory. */
+internal object Artwork {
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024 + 1
+    }
+    private val missing = HashSet<String>()
+    private val executor = Executors.newFixedThreadPool(3) { r -> Thread(r, "Auralis-art").apply { isDaemon = true } }
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun bucket(px: Int) = when { px <= 180 -> 160; px <= 420 -> 384; else -> 1080 }
+
+    /** Shows the cover of [uri] in [view]; [seed] picks the placeholder colours. */
+    fun bind(view: ImageView, uri: Uri?, seed: String, px: Int, onLoaded: ((Bitmap?) -> Unit)? = null) {
+        val size = bucket(px)
+        val key = "$uri@$size"
+        view.scaleType = ImageView.ScaleType.CENTER_CROP
+        if (view.tag == key && view.drawable != null && onLoaded == null) return
+        view.tag = key
+        val cached = if (uri == null) null else cache.get(key)
+        if (cached != null) {
+            view.setImageBitmap(cached)
+            onLoaded?.invoke(cached)
+            return
+        }
+        view.setImageDrawable(PlaceholderCover(seed))
+        if (uri == null || synchronized(missing) { key in missing }) {
+            onLoaded?.invoke(null)
+            return
+        }
+        val context = view.context.applicationContext
+        executor.execute {
+            // Skip work for list rows that have already scrolled on to another song.
+            if (view.tag != key) return@execute
+            val bitmap = CoverArt.load(context, uri, size)
+            if (bitmap != null) cache.put(key, bitmap) else synchronized(missing) { missing.add(key) }
+            main.post {
+                if (view.tag == key) {
+                    if (bitmap != null) view.setImageBitmap(bitmap)
+                    onLoaded?.invoke(bitmap)
+                }
+            }
+        }
+    }
+
+    fun forget() {
+        synchronized(missing) { missing.clear() }
+        cache.evictAll()
+    }
+}
+
+internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
+    roundCorners(radiusDp)
+    Artwork.bind(this, track?.uri, track?.album ?: "Auralis", dp(sizeDp))
+}
+
+/** Rounded rectangle path helper shared by custom views. */
+internal fun roundPath(rect: RectF, radius: Float): Path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }

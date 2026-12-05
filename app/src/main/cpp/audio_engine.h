@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "bass_boost.h"
+#include "room_reverb.h"
 
 namespace auralis {
 
@@ -146,115 +147,6 @@ private:
     bool enabled_ = false;
 };
 
-struct ReverbParameters {
-    double size = 0.01;
-    double filter = 0.0;
-    double fade = 0.0;
-    double preDelay = 0.0;
-    double mix = 0.0;
-    double preDelayMix = 0.0;
-    double damp = 1.0;
-};
-
-struct ReverbBufferFamily {
-    double seconds;
-    int count;
-};
-
-class ReverbControlModel {
-public:
-    explicit ReverbControlModel(int sampleRate = 48000) noexcept;
-    void setSampleRate(int sampleRate) noexcept;
-    // Native setter input is clamped to [0,1]. Indices 0 and 3 write update flag 2;
-    // indices 1,2,4,5,6 write flag 1. Index 7 is a flag-only operation (flag 1).
-    static constexpr int kNativeFlagOperationIndex = 7;
-    void setNativeParameter(int index, double value) noexcept;
-    const ReverbParameters& parameters() const noexcept { return params_; }
-    std::uint32_t lastNativeUpdateFlag() const noexcept { return nativeUpdateFlag_; }
-    int sampleRate() const noexcept { return sampleRate_; }
-    std::array<int, 4> nativeBufferLengthsSamples() const noexcept;
-    std::array<int, 15> nativeBufferStorageFloats() const noexcept;
-    std::array<int, 15> nativeDelayLengthsSamples() const noexcept;
-    // Native ReverbDSPPlugin.cpp tap offsets in this order: +0x14C/+150/+154,
-    // +0x16C/+170/+174, +0x18C/+190/+194, +0x1AC/+1B0/+1B4, then the
-    // six taps for packed bank +0x1C0 and the six taps for packed bank +0x1F0.
-    std::array<int, 24> nativeTapOffsetsSamples() const noexcept;
-    // Allocator families are logical capacities; stereo objects contain two
-    // contiguous channel planes and the backing strides are separately padded.
-    static constexpr std::array<ReverbBufferFamily, 4> kNativeBufferFamilies{{
-        {0.0127, 4}, {0.089, 6}, {0.150, 4}, {0.200, 1}
-    }};
-    // The active core has four fixed early diffusion periods, ten Size-scaled
-    // network periods, and one Fade-controlled pre-delay line. The order follows
-    // the native context pointer layout (0x28 through 0x1F0).
-    static constexpr std::array<float, 4> kNativeFixedDelaySeconds{{
-        0.0048f, 0.0036f, 0.0127f, 0.0093f
-    }};
-    static constexpr std::array<float, 8> kNativeSizeDelaySeconds{{
-        0.0200f, 0.0600f, 0.0300f, 0.0890f,
-        0.1500f, 0.1200f, 0.1400f, 0.1100f
-    }};
-    static constexpr std::array<float, 2> kNativeFixedTailDelaySeconds{{0.0890f, 0.0690f}};
-    // First four native all-pass gains, followed by the two fixed late diffusion gains.
-    static constexpr std::array<float, 6> kRecoveredConstants{{0.75f, 0.75f, 0.625f, 0.625f, 0.25f, 0.25f}};
-private:
-    int sampleRate_ = 48000;
-    ReverbParameters params_{};
-    std::uint32_t nativeUpdateFlag_ = 0;
-};
-
-// Measured Poweramp Float32 steady-state Reverb. The 2x2 impulse matrix was
-// captured from the installed native callback at 48 kHz and verified against
-// arbitrary steady-state stereo input (not a guessed Schroeder approximation).
-class PowerampReverb {
-public:
-    explicit PowerampReverb(int sampleRate);
-    void setEnabled(bool enabled) noexcept;
-    void setNativeParameter(int index, double value) noexcept;
-    void process(float* interleavedStereo, std::size_t frames) noexcept;
-    const ReverbControlModel& controlModel() const noexcept { return controls_; }
-    std::array<int, 15> activeDelayLengthsSamples() const noexcept { return activeLengths_; }
-    std::array<int, 24> activeTapOffsetsSamples() const noexcept { return activeTapOffsets_; }
-    double filterCutoffHz(int index) const noexcept;
-    float lateAllpassCoefficient() const noexcept;
-    static float processNativeAllpassSample(std::vector<float>& ring, std::size_t length,
-                                            std::size_t& cursor, float input,
-                                            float coefficient) noexcept;
-private:
-    struct Complex { float re = 0.0f; float im = 0.0f; };
-    static constexpr std::size_t kBlockFrames = 1024;
-    static constexpr std::size_t kFftSize = 2048;
-    using FftBuffer = std::array<Complex, kFftSize>;
-    void configureDelays() noexcept;
-    void configureFilters() noexcept;
-    void initialiseFft() noexcept;
-    void configureKernel();
-    void transform(FftBuffer& values, bool inverse) const noexcept;
-    void processBlock(float* interleavedStereo, std::size_t frames) noexcept;
-    static Complex multiply(Complex a, Complex b) noexcept;
-    int sampleRate_;
-    ReverbControlModel controls_;
-    bool enabled_ = false;
-    bool hasProcessed_ = false;
-    std::array<int, 15> activeLengths_{};
-    std::array<int, 24> activeTapOffsets_{};
-    std::array<std::array<float, 5>, 2> filterCoefficients_{};
-    std::size_t kernelFrames_ = 0;
-    std::size_t partitions_ = 0;
-    std::size_t historyHead_ = 0;
-    std::array<Complex, kFftSize / 2> twiddles_{};
-    // Spectra order: output-L/input-L, output-L/input-R, output-R/input-L, output-R/input-R.
-    std::array<std::vector<Complex>, 4> kernelSpectra_{};
-    std::array<std::vector<Complex>, 2> inputHistory_{};
-    FftBuffer workLeft_{};
-    FftBuffer workRight_{};
-    FftBuffer sumLeft_{};
-    FftBuffer sumRight_{};
-    std::array<float, kBlockFrames> previousInputLeft_{};
-    std::array<float, kBlockFrames> previousInputRight_{};
-    float mixCurrent_ = 0.0f;
-};
-
 class AuralisDsp {
 public:
     explicit AuralisDsp(int sampleRate);
@@ -270,13 +162,17 @@ public:
     void setReplayGain(int type, int source, int defaultGainMb, int preampMb) noexcept;
     void setReplayGainMetadata(const ReplayGainMetadata& metadata) noexcept;
     void setEqPreampDb(double db) noexcept;
+    // Volume match: when the equalizer curve would make music quieter, add back what it removed.
+    void setEqVolumeMatch(bool enabled) noexcept;
+    // Extra loudness applied after the equalizer; the output clip protection catches the peaks.
+    void setVolumeBoostDb(double db) noexcept;
+    double eqMatchGainDb() const noexcept;
     void setMasterGainDb(double db) noexcept;
     void process(float* interleavedStereo, std::size_t frames) noexcept;
     double stereoSideGain() const noexcept { return stereoWide_.sideGain(); }
     double balanceLeftGain() const noexcept { return balance_.leftGain(); }
     double balanceRightGain() const noexcept { return balance_.rightGain(); }
     double limiterGain() const noexcept { return limiter_.gain(); }
-    const ReverbControlModel& reverbModel() const noexcept { return reverb_.controlModel(); }
 private:
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
@@ -287,7 +183,14 @@ private:
     BassBoost bassBoost_{};
     ReplayGain replayGain_{};
     ReplayGainMetadata replayGainMetadata_{};
-    PowerampReverb reverb_;
+    RoomReverb reverb_;
+    bool eqVolumeMatch_ = false;
+    bool eqMatchDirty_ = false;
+    double eqMatchDb_ = 0.0;
+    double volumeBoostDb_ = 0.0;
+    double postGain_ = 1.0;
+    bool processedOnce_ = false;
+    void updateEqMatch() noexcept;
     double eqPreampLinear_ = 1.0;
     double masterGainLinear_ = 1.0;
 };
@@ -331,6 +234,8 @@ public:
     void setReplayGain(int type, int source, int defaultGainMb, int preampMb) noexcept;
     void setReplayGainMetadata(const ReplayGainMetadata& metadata) noexcept;
     void setMasterGainDb(double db) noexcept;
+    void setEqVolumeMatch(bool enabled) noexcept;
+    void setVolumeBoostDb(double db) noexcept;
 private:
     struct ControlCommand {
         int kind=0, i0=0, i1=0, i2=0, i3=0;

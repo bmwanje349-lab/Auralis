@@ -1,0 +1,445 @@
+package com.auralis
+
+import android.Manifest
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.content.ClipData
+import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+import android.text.InputType
+
+// Everything the listener can do with songs, playlists and the player, shared by all screens.
+
+internal fun MainActivity.play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean? = null) {
+    if (tracks.isEmpty()) return
+    withService { it.playQueue(tracks, index, shuffle ?: it.isShuffleEnabled()) }
+}
+
+internal fun MainActivity.shuffle(tracks: List<MusicTrack>) {
+    if (tracks.isNotEmpty()) withService { it.shuffleAll(tracks) }
+}
+
+internal fun MainActivity.queueTracks(tracks: List<MusicTrack>, next: Boolean) {
+    if (tracks.isEmpty()) return
+    withService {
+        it.addToQueue(tracks, next)
+        val what = if (tracks.size == 1) tracks[0].title else songCount(tracks.size)
+        toast(if (next) "$what will play next" else "Added $what to the queue")
+    }
+}
+
+internal fun MainActivity.favourite(tracks: List<MusicTrack>) {
+    playlists.addFavourites(tracks.map { it.id })
+    toast("Added to favourites")
+    service?.refreshControls()
+    listsChanged()
+}
+
+internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = null, fromPlayer: Boolean = false) {
+    val liked = playlists.isFavourite(track.id)
+    val items = ArrayList<MenuItem>()
+    if (!fromPlayer) {
+        items.add(MenuItem(R.drawable.ic_play_next, "Play next") { queueTracks(listOf(track), true) })
+        items.add(MenuItem(R.drawable.ic_queue, "Add to queue") { queueTracks(listOf(track), false) })
+    }
+    items.add(MenuItem(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
+        if (liked) "Remove from favourites" else "Add to favourites") {
+        playlists.toggleFavourite(track.id)
+        service?.refreshControls()
+        listsChanged()
+    })
+    items.add(MenuItem(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(track)) })
+    if (inPlaylist != null) items.add(MenuItem(R.drawable.ic_close, "Remove from this playlist") {
+        playlists.removeFromPlaylist(inPlaylist, track.id)
+        listsChanged()
+    })
+    items.add(MenuItem(R.drawable.ic_album, "Go to album") {
+        Library.data.albums.firstOrNull { g -> g.tracks.any { it.id == track.id } }?.let {
+            if (fromPlayer) closePlayer()
+            openGroup(it, GroupKind.ALBUM)
+        }
+    })
+    items.add(MenuItem(R.drawable.ic_artist, "Go to artist") {
+        Library.data.artists.firstOrNull { it.key == track.artist }?.let {
+            if (fromPlayer) closePlayer()
+            openGroup(it, GroupKind.ARTIST)
+        }
+    })
+    if (fromPlayer) items.add(MenuItem(R.drawable.ic_lyrics, "Add or change lyrics") { lyricsSheet() })
+    items.add(MenuItem(R.drawable.ic_share, "Share") { share(listOf(track)) })
+    items.add(MenuItem(R.drawable.ic_bell, "Set as ringtone") { setRingtone(track) })
+    items.add(MenuItem(R.drawable.ic_info, "Song details") { songDetails(track) })
+    items.add(MenuItem(R.drawable.ic_delete, "Delete from phone", danger = true) { deleteTracks(listOf(track)) })
+    sheets.menu(track.title, "${track.artist} · ${track.album}", cover(track, 52, 12), items)
+}
+
+internal fun MainActivity.groupMenu(group: TrackGroup, kind: GroupKind) {
+    val songs = group.tracks
+    sheets.menu(group.name, group.subtitle, cover(group.cover, 52, if (kind == GroupKind.ARTIST) 26 else 12), listOf(
+        MenuItem(R.drawable.ic_play, "Play") { play(songs, 0, false) },
+        MenuItem(R.drawable.ic_shuffle, "Shuffle") { shuffle(songs) },
+        MenuItem(R.drawable.ic_play_next, "Play next") { queueTracks(songs, true) },
+        MenuItem(R.drawable.ic_queue, "Add to queue") { queueTracks(songs, false) },
+        MenuItem(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(songs) },
+        MenuItem(R.drawable.ic_share, "Share songs") { share(songs) }
+    ))
+}
+
+// Playlists -----------------------------------------------------------------
+
+internal fun MainActivity.newPlaylist(tracks: List<MusicTrack>) {
+    sheets.prompt("New playlist", "Playlist name", "", "Create") { name ->
+        when {
+            name.isEmpty() -> false
+            !playlists.createPlaylist(name) -> { toast("A playlist with that name already exists"); false }
+            else -> {
+                val clean = name.take(48).trim()
+                if (tracks.isNotEmpty()) {
+                    playlists.addToPlaylist(clean, tracks.map { it.id })
+                    toast("Saved to $clean")
+                }
+                listsChanged()
+                if (tracks.isEmpty()) openPlaylist(clean)
+                true
+            }
+        }
+    }
+}
+
+internal fun MainActivity.addToPlaylist(tracks: List<MusicTrack>) {
+    val items = ArrayList<MenuItem>()
+    items.add(MenuItem(R.drawable.ic_add, "New playlist") { newPlaylist(tracks) })
+    for (name in playlists.playlists()) {
+        items.add(MenuItem(R.drawable.ic_queue, name) {
+            val added = playlists.addToPlaylist(name, tracks.map { it.id })
+            toast(if (added == 0) "Already in $name" else "Added ${songCount(added)} to $name")
+            listsChanged()
+        })
+    }
+    sheets.menu("Add to playlist", songCount(tracks.size), null, items)
+}
+
+internal fun MainActivity.playlistMenu(name: String) {
+    val songs = playlists.trackIds(name).mapNotNull { Library.data.byId[it] }
+    sheets.menu(name, songCount(songs.size), null, listOf(
+        MenuItem(R.drawable.ic_play, "Play") { play(songs, 0, false) },
+        MenuItem(R.drawable.ic_shuffle, "Shuffle") { shuffle(songs) },
+        MenuItem(R.drawable.ic_queue, "Add to queue") { queueTracks(songs, false) },
+        MenuItem(R.drawable.ic_drag, "Change the order") { reorderPlaylist(name) },
+        MenuItem(R.drawable.ic_edit, "Rename") { renamePlaylist(name) {} },
+        MenuItem(R.drawable.ic_delete, "Delete playlist", danger = true) { deletePlaylist(name) {} }
+    ))
+}
+
+internal fun MainActivity.renamePlaylist(name: String, done: (String) -> Unit) {
+    sheets.prompt("Rename playlist", "Playlist name", name, "Rename") { next ->
+        val clean = next.take(48).trim()
+        when {
+            clean.isEmpty() -> false
+            clean == name -> true
+            !playlists.renamePlaylist(name, clean) -> { toast("A playlist with that name already exists"); false }
+            else -> { done(clean); listsChanged(); true }
+        }
+    }
+}
+
+internal fun MainActivity.deletePlaylist(name: String, done: () -> Unit) {
+    sheets.confirm("Delete “$name”?", "The songs stay on your phone.", "Delete") {
+        playlists.deletePlaylist(name)
+        done()
+        listsChanged()
+    }
+}
+
+internal fun MainActivity.clearHistory() {
+    sheets.confirm("Clear listening history?", "Recently played and Most played start again from empty.", "Clear") {
+        PlayHistory.clear(this)
+        listsChanged()
+    }
+}
+
+internal fun MainActivity.reorderPlaylist(name: String) {
+    val ids = playlists.trackIds(name).toMutableList()
+    sheets.show(fill = true, onClose = { listsChanged() }) { close ->
+        add(text("Order of “$name”", 19f, Theme.c.text, 760, 1), left = 22, right = 22, bottom = 10)
+        lateinit var list: DragList
+        lateinit var adapter: DragAdapter
+        val save = { playlists.setTracks(name, ids); adapter.reload() }
+        list = DragList(context) { from, to ->
+            val visible = ids.filter { Library.data.byId.containsKey(it) }.toMutableList()
+            if (from in visible.indices && to in visible.indices) {
+                visible.add(to, visible.removeAt(from))
+                val hidden = ids.filter { !Library.data.byId.containsKey(it) }
+                ids.clear()
+                ids.addAll(visible + hidden)
+                save()
+            }
+        }
+        adapter = DragAdapter(context, {
+            ids.mapNotNull { Library.data.byId[it] }.map { DragItem(it.id, it.title, it.artist, it) }
+        }, { -1 }, {}, { i ->
+            val visible = ids.filter { Library.data.byId.containsKey(it) }
+            visible.getOrNull(i)?.let { ids.remove(it); save() }
+        }, { list })
+        list.adapter = adapter
+        add(list, MATCH, 0, 1f)
+        add(pillButton("Done", R.drawable.ic_check, true) { close() }, MATCH, dp(48), left = 22, right = 22, top = 8, bottom = 12)
+    }
+}
+
+// Queue -----------------------------------------------------------------------
+
+internal fun MainActivity.queueSheet() {
+    val current = service ?: return
+    if (current.queueSize() == 0) return
+    lateinit var list: DragList
+    lateinit var adapter: DragAdapter
+    var listener: (() -> Unit)? = null
+    sheets.show(fill = true, onClose = { listener?.let { current.removeListener(it) } }) { close ->
+        val count = text("", 12.5f, Theme.c.muted, 500, 1)
+        fun summary() {
+            val queue = current.queueSnapshot()
+            val left = queue.drop(current.currentQueueIndex() + 1).sumOf { it.durationMs }
+            count.text = songCount(queue.size) + if (left > 0) " · ${durationWords(left)} still to come" else ""
+        }
+        add(row {
+            add(column {
+                add(text("Queue", 20f, Theme.c.text, 760))
+                add(count, top = 5)
+            }, 0, WRAP, 1f)
+            add(iconButton(R.drawable.ic_save, "Save queue as playlist") {
+                val songs = current.queueSnapshot().mapNotNull { Library.data.byUri[it.uri] }
+                if (songs.isEmpty()) toast("These songs are not in your library") else newPlaylist(songs)
+            }, dp(46), dp(46))
+            add(iconButton(R.drawable.ic_clear_all, "Clear upcoming songs") {
+                current.clearUpcoming()
+                toast("Cleared the other songs")
+            }, dp(46), dp(46))
+        }, left = 22, right = 10, bottom = 8)
+        list = DragList(context) { from, to -> current.moveQueueItem(from, to); adapter.reload() }
+        adapter = DragAdapter(context, {
+            current.queueSnapshot().map { DragItem(it.uri, it.title, it.artist, Library.data.byUri[it.uri]) }
+        }, { current.currentQueueIndex() }, { current.skipToQueueIndex(it) }, { i ->
+            current.removeFromQueue(i)
+            adapter.reload()
+            if (current.queueSize() == 0) close()
+        }, { list })
+        list.adapter = adapter
+        add(list, MATCH, 0, 1f)
+        summary()
+        list.setSelection((current.currentQueueIndex() - 1).coerceAtLeast(0))
+        var seen = ""
+        val watch = {
+            val state = "${current.currentQueueIndex()}|${current.queueSnapshot().map { it.order }.hashCode()}"
+            if (state != seen) {
+                seen = state
+                adapter.reload()
+                summary()
+            }
+        }
+        listener = watch
+        current.addListener(watch)
+    }
+}
+
+// Sleep timer and speed ---------------------------------------------------------
+
+internal fun MainActivity.sleepSheet() {
+    val current = service ?: return
+    val items = ArrayList<MenuItem>()
+    val remaining = current.sleepTimerRemainingMs()
+    for (minutes in intArrayOf(10, 15, 30, 45, 60, 90)) {
+        items.add(MenuItem(R.drawable.ic_timer, "$minutes minutes") {
+            current.setSleepTimer(minutes)
+            toast("Music will pause in $minutes minutes")
+        })
+    }
+    items.add(MenuItem(R.drawable.ic_note, "At the end of this song", checked = current.sleepsAtEndOfTrack()) {
+        current.sleepAtEndOfTrack()
+        toast("Music will stop after this song")
+    })
+    items.add(MenuItem(R.drawable.ic_edit, "Choose the minutes") {
+        sheets.prompt("Sleep timer", "Minutes", "", "Start") { value ->
+            val minutes = value.toIntOrNull()
+            if (minutes == null || minutes !in 1..600) { toast("Enter 1 to 600 minutes"); false }
+            else { current.setSleepTimer(minutes); toast("Music will pause in $minutes minutes"); true }
+        }
+    })
+    if (remaining > 0 || current.sleepsAtEndOfTrack()) items.add(MenuItem(R.drawable.ic_close, "Turn the timer off", danger = true) {
+        current.setSleepTimer(0)
+        toast("Sleep timer off")
+    })
+    sheets.menu("Sleep timer", if (remaining > 0) "${formatTime(remaining)} left" else "Drift off without leaving music on all night",
+        null, items)
+}
+
+internal fun MainActivity.speedSheet() {
+    val current = service ?: return
+    val speeds = floatArrayOf(0.5f, 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f)
+    sheets.menu("Playback speed", "The pitch of voices stays natural", null, speeds.map { s ->
+        MenuItem(R.drawable.ic_speed, if (s == 1.0f) "Normal" else speedLabel(s), checked = current.playbackSpeed() == s) {
+            current.setPlaybackSpeed(s)
+            playbackChanged()
+        }
+    })
+}
+
+// Lyrics --------------------------------------------------------------------
+
+internal fun MainActivity.lyricsSheet() {
+    val entry = service?.currentEntry() ?: return
+    val items = arrayListOf(
+        MenuItem(R.drawable.ic_folder, "Import an .lrc or text file") { importLyrics(entry.title, entry.artist) },
+        MenuItem(R.drawable.ic_edit, "Type or paste lyrics") {
+            sheets.show { close ->
+                setPadding(dp(22), 0, dp(22), dp(14))
+                add(text("Lyrics for ${entry.title}", 18f, Theme.c.text, 760, 2))
+                val field = inputField("Paste the words here. Timed [00:12.00] lines will scroll with the music.", "",
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+                field.gravity = android.view.Gravity.TOP
+                field.minLines = 8
+                field.maxLines = 12
+                add(field, top = 14)
+                add(pillButton("Save lyrics", R.drawable.ic_check, true) {
+                    if (LyricsStore.save(this@lyricsSheet, entry.title, entry.artist, field.text.toString())) {
+                        close()
+                        lyricsChanged()
+                    } else toast("There are no words to save")
+                }, MATCH, dp(48), top = 14)
+            }
+        }
+    )
+    if (LyricsStore.hasOwn(this, entry.title, entry.artist)) {
+        items.add(MenuItem(R.drawable.ic_delete, "Remove added lyrics", danger = true) {
+            LyricsStore.remove(this, entry.title, entry.artist)
+            lyricsChanged()
+        })
+    }
+    sheets.menu("Lyrics", entry.title, null, items)
+}
+
+// Sharing, ringtones, details and deleting ------------------------------------
+
+internal fun MainActivity.share(tracks: List<MusicTrack>) {
+    val songs = tracks.take(100)
+    if (songs.isEmpty()) return
+    val intent = if (songs.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, songs[0].uri)
+            .putExtra(Intent.EXTRA_TEXT, "${songs[0].title} — ${songs[0].artist}")
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(songs.map { it.uri }))
+    }
+    intent.type = "audio/*"
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val clip = ClipData.newUri(contentResolver, "Music", songs[0].uri)
+    songs.drop(1).forEach { clip.addItem(ClipData.Item(it.uri)) }
+    intent.clipData = clip
+    runCatching { startActivity(Intent.createChooser(intent, "Share music")) }
+        .onFailure { toast("No app can share this") }
+}
+
+internal fun MainActivity.setRingtone(track: MusicTrack) {
+    if (!Settings.System.canWrite(this)) {
+        sheets.confirm("Allow ringtone changes", "Android asks you to let Auralis change system settings. Turn it on, " +
+            "come back and choose “Set as ringtone” again.", "Open settings") {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+            }.onFailure { toast("Could not open that setting") }
+        }
+        return
+    }
+    runCatching { RingtoneManager.setActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE, track.uri) }
+        .onSuccess { toast("${track.title} is now your ringtone") }
+        .onFailure { toast("This song could not be set as ringtone") }
+}
+
+internal fun MainActivity.songDetails(track: MusicTrack) {
+    val plays = PlayHistory.playCount(this, track.uri)
+    val rows = listOf(
+        "Title" to track.title, "Artist" to track.artist, "Album" to track.album, "Genre" to track.genre,
+        "Year" to if (track.year > 0) "${track.year}" else "",
+        "Length" to formatTime(track.durationMs),
+        "Format" to track.mime.substringAfter('/').uppercase(),
+        "Size" to if (track.sizeBytes > 0) fileSizeLabel(track.sizeBytes) else "",
+        "Bit rate" to if (track.sizeBytes > 0 && track.durationMs > 0) "about ${track.sizeBytes * 8 / track.durationMs} kbps" else "",
+        "Times played" to "$plays",
+        "File" to shortFolder(track.path)
+    )
+    sheets.show { _ ->
+        setPadding(dp(22), 0, dp(22), dp(14))
+        add(text("Song details", 19f, Theme.c.text, 760), bottom = 6)
+        for ((name, value) in rows) {
+            if (value.isBlank()) continue
+            add(text(name, 12f, Theme.c.muted, 600), top = 12)
+            add(text(value, 14.5f, Theme.c.text, 500).apply { setTextIsSelectable(true) }, top = 4)
+        }
+    }
+}
+
+/** Deleting is permanent, so Auralis (or Android itself) always asks first. */
+internal fun MainActivity.deleteTracks(tracks: List<MusicTrack>) {
+    if (tracks.isEmpty()) return
+    val uris = tracks.map { it.uri }
+    if (Build.VERSION.SDK_INT >= 30) {
+        // Android shows its own confirmation for this request.
+        runCatching {
+            val request = MediaStore.createDeleteRequest(contentResolver, uris)
+            startDeletion(request.intentSender, uris, false)
+        }.onFailure { toast("These songs could not be deleted") }
+        return
+    }
+    val what = if (tracks.size == 1) "“${tracks[0].title}”" else songCount(tracks.size)
+    sheets.confirm("Delete $what?", "The file is removed from this phone. This cannot be undone.", "Delete") {
+        if (Build.VERSION.SDK_INT < 29 &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestDeletePermission(uris)
+        } else removeFiles(uris)
+    }
+}
+
+internal fun MainActivity.removeFiles(uris: List<Uri>) {
+    val gone = ArrayList<Uri>()
+    for (uri in uris) {
+        try {
+            if (contentResolver.delete(uri, null, null) > 0) gone.add(uri)
+        } catch (e: SecurityException) {
+            if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
+                if (gone.isNotEmpty()) deleted(gone)
+                try {
+                    startDeletion(e.userAction.actionIntent.intentSender, uris - gone.toSet(), true)
+                } catch (_: IntentSender.SendIntentException) {
+                    toast("This song could not be deleted")
+                }
+                return
+            }
+        } catch (_: Exception) {
+        }
+    }
+    if (gone.isEmpty()) toast("Nothing could be deleted") else deleted(gone)
+}
+
+internal fun MainActivity.deleted(uris: List<Uri>) {
+    service?.forget(uris.toSet())
+    toast(if (uris.size == 1) "Song deleted" else "${songCount(uris.size)} deleted")
+    rescan(false)
+}
+
+internal const val REQUEST_DELETE = 31
+internal const val REQUEST_OPEN = 32
+internal const val REQUEST_LYRICS = 33
+internal const val REQUEST_AUDIO_PERMISSION = 41
+internal const val REQUEST_NOTIFICATION_PERMISSION = 42
+internal const val REQUEST_DELETE_PERMISSION = 43
+
+internal fun Activity.pickDocument(type: String, request: Int) {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+    @Suppress("DEPRECATION")
+    startActivityForResult(intent, request)
+}

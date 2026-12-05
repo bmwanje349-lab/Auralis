@@ -11,6 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.PlaybackParams
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.AudioManager
@@ -34,7 +37,6 @@ import android.os.PowerManager
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -61,23 +63,20 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var pausedForFocus = false
     @Volatile private var session: PlaybackSession? = null
-    @Volatile private var stereoEnabled = false
-    @Volatile private var stereoPercent = 0.0
-    @Volatile private var balanceEnabled = false
-    @Volatile private var balanceNormalized = 0.0
-    @Volatile private var monoEnabled = false
-    @Volatile private var limiterEnabled = false
-    @Volatile private var limiterPath = 0
-    @Volatile private var bassBoostEnabled = false
-    @Volatile private var bassBoostAmount = 0.65
-    @Volatile private var reverbEnabled = false
-    @Volatile private var replayGainType = 0          // 0 None, 1 Apply, 2 Apply Peak
-    @Volatile private var replayGainSource = 0        // 0 Album, 1 Track
-    @Volatile private var replayGainDefaultMb = 0
-    @Volatile private var masterGainDb = 0.0
-    private val reverbParameters = doubleArrayOf(0.55, 0.50, 0.45, 0.15, 1.00, 0.50, 0.50)
-    private val eqSettings = ConcurrentHashMap<Int, EqSetting>()
-
+    internal val soundStore by lazy { SoundStore(this) }
+    internal var sound = SoundState()
+        private set
+    private val soundApplier = SoundApplier()
+    private val playlistStore by lazy { PlaylistStore(this) }
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = ArrayList<() -> Unit>()
+    private var orderSeed = 0.0
+    @Volatile private var speed = 1.0f
+    @Volatile private var stopAtTrackEnd = false
+    @Volatile private var failuresInRow = 0
+    @Volatile private var inForeground = false
+    @Volatile private var pausedByUnplugAt = 0L
+    internal val spectrum = SpectrumTap()
     @Volatile private var transitionSettings = PowerampTransitionSettings()
     @Volatile private var preloadedSession: PlaybackSession? = null
     @Volatile private var preloadedQueueIndex = -1
@@ -102,37 +101,84 @@ class PlaybackService : Service() {
     // blasting the track out of the phone speaker.
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying()) pausePlayback()
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying()) {
+                pausedByUnplugAt = SystemClock.elapsedRealtime()
+                pausePlayback()
+            }
         }
     }
     private var noisyReceiverRegistered = false
 
-    private val sleepHandler = Handler(Looper.getMainLooper())
+    // Optional: carry on when headphones come back within a few minutes.
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            val headset = added.any {
+                it.isSink && (it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            val recently = pausedByUnplugAt > 0L && SystemClock.elapsedRealtime() - pausedByUnplugAt < 10 * 60_000L
+            if (headset && recently && Prefs(this@PlaybackService).resumeOnHeadset) {
+                pausedByUnplugAt = 0L
+                main.postDelayed({ resumePlayback() }, 900L)
+            }
+        }
+    }
+
     @Volatile private var sleepDeadlineMs = 0L
     private val sleepRunnable = Runnable {
         sleepDeadlineMs = 0L
         pausePlayback()
+        changed()
     }
 
     /** Pauses playback after [minutes]; 0 cancels the timer. */
     fun setSleepTimer(minutes: Int) {
-        sleepHandler.removeCallbacks(sleepRunnable)
+        main.removeCallbacks(sleepRunnable)
+        stopAtTrackEnd = false
         if (minutes <= 0) {
             sleepDeadlineMs = 0L
-            return
+        } else {
+            val delayMs = minutes * 60_000L
+            sleepDeadlineMs = SystemClock.elapsedRealtime() + delayMs
+            main.postDelayed(sleepRunnable, delayMs)
         }
-        val delayMs = minutes * 60_000L
-        sleepDeadlineMs = SystemClock.elapsedRealtime() + delayMs
-        sleepHandler.postDelayed(sleepRunnable, delayMs)
+        changed()
     }
+
+    /** Stops when the current song finishes. */
+    fun sleepAtEndOfTrack() {
+        main.removeCallbacks(sleepRunnable)
+        sleepDeadlineMs = 0L
+        stopAtTrackEnd = true
+        invalidatePreload()
+        changed()
+    }
+
+    fun sleepsAtEndOfTrack(): Boolean = stopAtTrackEnd
 
     fun sleepTimerRemainingMs(): Long =
         if (sleepDeadlineMs == 0L) 0L else (sleepDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+    fun addListener(listener: () -> Unit) { if (listener !in listeners) listeners.add(listener) }
+    fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
+    private val notifyListeners = Runnable { listeners.toList().forEach { it() } }
+    private fun changed() { main.removeCallbacks(notifyListeners); main.post(notifyListeners) }
+
+    // Saves the position regularly, so closing the app abruptly loses at most a few seconds.
+    private val autosave = object : Runnable {
+        override fun run() {
+            if (isPlaying()) persistSession()
+            main.postDelayed(this, 10_000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AudioManager::class.java)
         transitionSettings = PowerampTransitionSettings.read(this)
+        sound = soundStore.load()
+        speed = Prefs(this).speed
         val powerManager = getSystemService(PowerManager::class.java)
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback")
         createNotificationChannel()
@@ -141,57 +187,187 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(noisyReceiver, noisyFilter)
         noisyReceiverRegistered = true
-        startForeground(NOTIFICATION_ID, buildNotification("Auralis is ready"))
+        audioManager?.registerAudioDeviceCallback(deviceCallback, main)
+        main.postDelayed(autosave, 10_000L)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        // A play request from the notification or widget may arrive after the process was recreated.
+        if (action == ACTION_PLAY || action == ACTION_TOGGLE || action == ACTION_NEXT || action == ACTION_PREVIOUS) {
+            enterForeground()
+            if (queueSize() == 0) {
+                val startNow = action == ACTION_PLAY || action == ACTION_TOGGLE
+                if (!restoreSession(autoPlay = startNow)) closePlayer()
+                if (startNow) return START_NOT_STICKY
+            }
+        }
+        when (action) {
             ACTION_PLAY -> resumePlayback()
             ACTION_PAUSE -> pausePlayback()
+            ACTION_TOGGLE -> if (isPlaying()) pausePlayback() else resumePlayback()
             ACTION_NEXT -> skipToNext()
             ACTION_PREVIOUS -> skipToPrevious()
+            ACTION_FAVOURITE -> toggleCurrentFavourite()
+            ACTION_CLOSE -> closePlayer()
         }
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!isPlaying()) closePlayer()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun closePlayer() {
+        persistSession()
+        stopCurrent()
+        inForeground = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        stopSelf()
+        changed()
+    }
+
+    private fun enterForeground() {
+        runCatching { startService(Intent(this, PlaybackService::class.java)) }
+        runCatching {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            inForeground = true
+        }
+    }
+
+    fun currentMediaId(): Long {
+        val uri = currentEntry()?.uri ?: return -1L
+        return if (uri.authority == "media") uri.lastPathSegment?.toLongOrNull() ?: -1L else -1L
+    }
+
+    fun toggleCurrentFavourite() {
+        val id = currentMediaId()
+        if (id < 0L) return
+        playlistStore.toggleFavourite(id)
+        refreshControls()
+    }
+
+    /** Redraws the notification and lock screen after something about the current song changed. */
+    fun refreshControls() {
+        updatePlaybackState(if (isPlaying()) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
+        updateNotification()
+    }
+
+    /** Applies and remembers the sound settings after the caller changed [sound]. */
+    internal fun soundChanged(part: SoundPart) {
+        synchronized(configLock) {
+            listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part) }
+        }
+        soundStore.save(sound)
+    }
+
+    internal fun replaceSound(state: SoundState) {
+        sound = state
+        soundChanged(SoundPart.ALL)
+    }
+
+    fun playbackSpeed(): Float = speed
+
+    fun setPlaybackSpeed(value: Float) {
+        speed = value.coerceIn(0.5f, 2.0f)
+        Prefs(this).speed = speed
+        outputTrack?.let { applySpeed(it) }
+        refreshControls()
+    }
+
+    private fun applySpeed(track: AudioTrack) {
+        runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(speed).setPitch(1.0f) }
+    }
+
+    /** The audio frame now being heard on the current output, for the visualizer. */
+    fun audibleFrame(): Long = runCatching { outputTrack?.playbackHeadPosition?.toLong()?.and(0xffffffffL) }.getOrNull() ?: 0L
+
     fun load(uri: Uri) {
-        val displayName = runCatching {
+        var name = runCatching {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "Selected audio")
+        var artist = "Unknown artist"
+        var album = "Unknown album"
+        var duration = 0L
+        runCatching {
+            val reader = android.media.MediaMetadataRetriever()
+            try {
+                reader.setDataSource(this, uri)
+                name = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE) ?: name
+                artist = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: artist
+                album = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: album
+                duration = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally {
+                reader.release()
+            }
+        }
         synchronized(queueLock) {
             queue.clear()
-            queue.add(QueueEntry(uri, displayName, "Unknown artist", "Unknown album", 0L))
+            queue.add(QueueEntry(uri, name, artist, album, duration, nextOrder()))
             queueIndex = 0
         }
         startQueueEntry(0, 0L)
     }
 
-    internal fun playQueue(tracks: List<MusicTrack>, startIndex: Int = 0) {
+    private fun nextOrder(): Double { orderSeed += 1.0; return orderSeed }
+
+    private fun entryOf(t: MusicTrack) = QueueEntry(t.uri, t.title, t.artist, t.album, t.durationMs, nextOrder())
+
+    /** Replaces the queue. With [shuffle], the chosen song plays first and the rest follow in random order. */
+    internal fun playQueue(tracks: List<MusicTrack>, startIndex: Int = 0, shuffle: Boolean = shuffleEnabled) {
         if (tracks.isEmpty()) return
         synchronized(queueLock) {
             queue.clear()
-            queue.addAll(tracks.map { QueueEntry(it.uri, it.title, it.artist, it.album, it.durationMs) })
+            queue.addAll(tracks.map { entryOf(it) })
             queueIndex = startIndex.coerceIn(0, queue.lastIndex)
+            shuffleEnabled = shuffle
+            if (shuffle) shuffleLocked()
         }
         startQueueEntry(queueIndex, 0L)
     }
 
-    internal fun addToQueue(track: MusicTrack, playNext: Boolean = false) {
+    /** Shuffles everything and starts at a random song. */
+    internal fun shuffleAll(tracks: List<MusicTrack>) {
+        if (tracks.isNotEmpty()) playQueue(tracks, tracks.indices.random(), true)
+    }
+
+    private fun shuffleLocked() {
+        val current = queue.getOrNull(queueIndex) ?: return
+        val rest = queue.filterIndexed { i, _ -> i != queueIndex }.shuffled()
+        queue.clear()
+        queue.add(current)
+        queue.addAll(rest)
+        queueIndex = 0
+    }
+
+    internal fun addToQueue(tracks: List<MusicTrack>, playNext: Boolean) {
+        if (tracks.isEmpty()) return
         val shouldStart = synchronized(queueLock) {
             val wasEmpty = queue.isEmpty()
-            val item = QueueEntry(track.uri, track.title, track.artist, track.album, track.durationMs)
-            val insertAt = if (playNext && queueIndex in queue.indices) queueIndex + 1 else queue.size
-            queue.add(insertAt.coerceIn(0, queue.size), item)
+            if (playNext && queueIndex in queue.indices) {
+                val here = queue[queueIndex].order
+                val items = tracks.mapIndexed { i, t -> entryOf(t).copy(order = here + (i + 1.0) / (tracks.size + 1.0) * 0.001) }
+                queue.addAll(queueIndex + 1, items)
+            } else {
+                queue.addAll(tracks.map { entryOf(it) })
+            }
             if (queueIndex < 0) queueIndex = 0
-            else if (insertAt <= queueIndex) queueIndex++
             wasEmpty
         }
         if (shouldStart) startQueueEntry(0, 0L)
-        else { invalidatePreload(); updateNotification("Added to queue"); persistSession() }
+        else { invalidatePreload(); persistSession(); changed() }
+    }
+
+    /** Drops songs that were deleted from the device. */
+    fun forget(uris: Set<Uri>) {
+        val indices = synchronized(queueLock) { queue.indices.filter { queue[it].uri in uris }.reversed() }
+        indices.forEach { removeFromQueue(it) }
     }
 
     private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -219,7 +395,7 @@ class PlaybackService : Service() {
                     val array = org.json.JSONArray()
                     window.forEach { e ->
                         array.put(org.json.JSONObject().put("uri", e.uri.toString()).put("title", e.title)
-                            .put("artist", e.artist).put("album", e.album).put("duration", e.durationMs))
+                            .put("artist", e.artist).put("album", e.album).put("duration", e.durationMs).put("order", e.order))
                     }
                     prefs.edit().putString("queue", array.toString()).putInt("index", mediaIndex - from)
                         .putLong("position", positionMs).putBoolean("shuffle", shuffle).putInt("repeat", repeat).apply()
@@ -229,7 +405,7 @@ class PlaybackService : Service() {
     }
 
     /** Restores the saved queue paused at the saved position; returns false if there is nothing to restore. */
-    fun restoreSession(): Boolean {
+    fun restoreSession(autoPlay: Boolean = false): Boolean {
         if (synchronized(queueLock) { queue.isNotEmpty() }) return false
         val prefs = getSharedPreferences("auralis.session", Context.MODE_PRIVATE)
         val raw = prefs.getString("queue", null) ?: return false
@@ -238,7 +414,7 @@ class PlaybackService : Service() {
             (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
                 QueueEntry(Uri.parse(o.getString("uri")), o.getString("title"), o.getString("artist"),
-                    o.getString("album"), o.optLong("duration", 0L))
+                    o.getString("album"), o.optLong("duration", 0L), o.optDouble("order", i.toDouble()))
             }
         }.getOrNull()
         if (entries.isNullOrEmpty()) return false
@@ -247,10 +423,11 @@ class PlaybackService : Service() {
             queue.clear()
             queue.addAll(entries)
             queueIndex = index
+            orderSeed = maxOf(orderSeed, entries.maxOf { it.order })
         }
         shuffleEnabled = prefs.getBoolean("shuffle", false)
         repeatMode = prefs.getInt("repeat", REPEAT_OFF).coerceIn(REPEAT_OFF, REPEAT_ONE)
-        startQueueEntry(index, prefs.getLong("position", 0L), false)
+        startQueueEntry(index, prefs.getLong("position", 0L), autoPlay)
         return true
     }
 
@@ -268,14 +445,14 @@ class PlaybackService : Service() {
             }
         }
         if (emptied) {
-            stopCurrent()
-            updateNotification("Queue cleared")
+            closePlayer()
         } else if (restartAt >= 0) {
             startQueueEntry(restartAt, 0L, isPlaying())
         } else {
             invalidatePreload()
         }
         persistSession()
+        changed()
     }
 
     fun moveQueueItem(from: Int, to: Int) {
@@ -292,6 +469,7 @@ class PlaybackService : Service() {
         }
         invalidatePreload()
         persistSession()
+        changed()
     }
 
     fun pausePlayback() {
@@ -311,12 +489,20 @@ class PlaybackService : Service() {
             if (index >= 0) startQueueEntry(index, 0L)
             return
         }
+        // Still opening the file: start as soon as it is ready.
+        synchronized(sessionLock) {
+            if (!active.running.get()) {
+                active.autoPlay = true
+                return
+            }
+        }
         val track = outputTrack ?: active.audioTrack ?: return
         if (!requestAudioFocus()) return
         acquireWakeLock()
         pausedForFocus = false
         pauseAfterFade = false
         stopAfterFade = false
+        enterForeground()
         track.play()
         if (transitionSettings.fadePlayPause && transitionSettings.shortFadeMs > 0) {
             requestOutputFade(0.0f, 1.0f, transitionSettings.shortFadeMs)
@@ -324,7 +510,7 @@ class PlaybackService : Service() {
             track.setVolume(1.0f)
         }
         updatePlaybackState(PlaybackState.STATE_PLAYING)
-        updateNotification("Playing")
+        updateNotification()
     }
 
     fun stopPlayback() {
@@ -335,27 +521,27 @@ class PlaybackService : Service() {
         } else {
             stopCurrent()
             updatePlaybackState(PlaybackState.STATE_STOPPED)
-            updateNotification("Stopped")
+            updateNotification()
         }
     }
 
     fun skipToNext() = advanceQueue(userInitiated = true)
 
     fun skipToPrevious() {
-        if (playbackPositionMs() > 3000L) {
-            val wasPlaying = isPlaying()
-            val index = synchronized(queueLock) { queueIndex }
-            if (index >= 0) requestManualQueueChange(index, 0, wasPlaying)
-            return
-        }
+        val wasPlaying = isPlaying()
+        val position = playbackPositionMs()
         val target = synchronized(queueLock) {
-            if (queue.isEmpty()) -1 else when {
+            when {
+                queue.isEmpty() -> -1
+                position > 3000L -> queueIndex
                 queueIndex > 0 -> queueIndex - 1
                 repeatMode == REPEAT_ALL -> queue.lastIndex
-                else -> -1
+                else -> queueIndex
             }
         }
-        if (target >= 0) requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), isPlaying())
+        if (target < 0) return
+        val fade = if (target == currentQueueIndex()) 0 else transitionSettings.manualCrossfadeMs()
+        requestManualQueueChange(target, fade, wasPlaying)
     }
 
     fun seekTo(positionMs: Long) {
@@ -373,25 +559,50 @@ class PlaybackService : Service() {
         }
     }
 
-    fun setShuffle(enabled: Boolean) { shuffleEnabled = enabled; invalidatePreload() }
+    fun setShuffle(enabled: Boolean) {
+        if (enabled == shuffleEnabled) return
+        invalidatePreload()
+        synchronized(queueLock) {
+            shuffleEnabled = enabled
+            if (enabled) shuffleLocked() else {
+                val current = queue.getOrNull(queueIndex)
+                queue.sortBy { it.order }
+                if (current != null) queueIndex = queue.indexOf(current)
+            }
+        }
+        persistSession()
+        refreshControls()
+    }
     fun isShuffleEnabled(): Boolean = shuffleEnabled
-    fun setRepeatMode(mode: Int) { repeatMode = mode.coerceIn(REPEAT_OFF, REPEAT_ONE); invalidatePreload() }
+    fun setRepeatMode(mode: Int) {
+        repeatMode = mode.coerceIn(REPEAT_OFF, REPEAT_ONE)
+        invalidatePreload()
+        persistSession()
+        changed()
+    }
     fun getRepeatMode(): Int = repeatMode
     fun queueSize(): Int = synchronized(queueLock) { queue.size }
     fun currentQueueIndex(): Int = queueIndex
     internal fun currentEntry(): QueueEntry? = synchronized(queueLock) { queue.getOrNull(queueIndex) }
     internal fun queueSnapshot(): List<QueueEntry> = synchronized(queueLock) { queue.toList() }
     fun skipToQueueIndex(index: Int) {
-        val autoPlay = isPlaying()
         val valid = synchronized(queueLock) { index in queue.indices }
-        if (valid) requestManualQueueChange(index, transitionSettings.manualCrossfadeMs(), autoPlay)
+        if (!valid) return
+        if (isPlaying()) requestManualQueueChange(index, transitionSettings.manualCrossfadeMs(), true)
+        else startQueueEntry(index, 0L, true)
     }
 
-    fun clearQueue() {
-        synchronized(queueLock) { queue.clear(); queueIndex = -1 }
-        stopCurrent()
+    /** Keeps only the song that is playing. */
+    fun clearUpcoming() {
+        invalidatePreload()
+        synchronized(queueLock) {
+            val current = queue.getOrNull(queueIndex) ?: return
+            queue.clear()
+            queue.add(current)
+            queueIndex = 0
+        }
         persistSession()
-        updateNotification("Queue cleared")
+        changed()
     }
     fun isPlaying(): Boolean = outputTrack?.playState == AudioTrack.PLAYSTATE_PLAYING
     fun playbackPositionMs(): Long {
@@ -409,89 +620,6 @@ class PlaybackService : Service() {
         val normalized = settings.normalized()
         transitionSettings = normalized
         normalized.write(this)
-    }
-
-    fun setStereoWide(enabled: Boolean, percent: Int) {
-        synchronized(configLock) {
-            stereoEnabled = enabled
-            stereoPercent = percent.coerceIn(0, 100).toDouble()
-            session?.engine?.setStereoWide(stereoEnabled, stereoPercent)
-        }
-    }
-
-    fun setBalance(enabled: Boolean, normalized: Double) {
-        synchronized(configLock) {
-            balanceEnabled = enabled
-            balanceNormalized = normalized.coerceIn(-1.0, 1.0)
-            session?.engine?.setBalance(balanceEnabled, balanceNormalized)
-        }
-    }
-
-    fun setMono(enabled: Boolean) {
-        synchronized(configLock) {
-            monoEnabled = enabled
-            session?.engine?.setMono(enabled)
-        }
-    }
-
-    // path 0 = hard 1.0 ceiling; path 1 = gain-derived protection ceiling.
-    fun setLimiter(enabled: Boolean, path: Int) {
-        synchronized(configLock) {
-            limiterEnabled = enabled
-            limiterPath = path.coerceIn(0, 1)
-            session?.engine?.setLimiter(limiterEnabled, limiterPath)
-        }
-    }
-
-    fun setBassBoost(enabled: Boolean, amount: Double) {
-        synchronized(configLock) {
-            bassBoostEnabled = enabled
-            bassBoostAmount = amount.coerceIn(0.0, 1.0)
-            session?.engine?.setBassBoost(bassBoostEnabled, bassBoostAmount)
-        }
-    }
-
-    fun setReverbEnabled(enabled: Boolean) {
-        synchronized(configLock) {
-            reverbEnabled = enabled
-            session?.engine?.setReverbEnabled(enabled)
-        }
-    }
-
-    fun setReverbParameter(index: Int, value: Double) {
-        if (index !in 0..6) return
-        synchronized(configLock) {
-            val normalized = value.coerceIn(0.0, 1.0)
-            reverbParameters[index] = normalized
-            session?.engine?.setReverbParameter(index, normalized)
-        }
-    }
-
-    fun setReplayGain(type: Int, source: Int, defaultGainMb: Int) {
-        synchronized(configLock) {
-            replayGainType = type.coerceIn(0, 2)
-            replayGainSource = source.coerceIn(0, 1)
-            replayGainDefaultMb = defaultGainMb.coerceIn(-3000, 3000)
-            session?.engine?.setReplayGain(replayGainType, replayGainSource, replayGainDefaultMb, 0)
-        }
-    }
-
-    /** Independent master preamp. It applies even when ReplayGain mode is None. */
-    fun setMasterGainDb(db: Double) {
-        if (!db.isFinite()) return
-        synchronized(configLock) {
-            masterGainDb = db.coerceIn(-30.0, 30.0)
-            session?.engine?.setMasterGainDb(masterGainDb)
-        }
-    }
-
-    fun setEqBand(index: Int, enabled: Boolean, type: Int, frequencyHz: Int,
-                  q: Double, gainDb: Double, channel: Int = 0): Boolean {
-        synchronized(configLock) {
-            val setting = EqSetting(index, enabled, type, frequencyHz, q, gainDb, channel)
-            eqSettings[index] = setting
-            return session?.engine?.setEqBand(index, enabled, type, frequencyHz, q, gainDb, channel) ?: true
-        }
     }
 
     private fun prepareAndStart(s: PlaybackSession, forPreload: Boolean = false) {
@@ -522,7 +650,7 @@ class PlaybackService : Service() {
             s.sampleRate = sampleRate
             s.durationMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else s.entry.durationMs).coerceAtLeast(0L)
             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-            if (channels > 2) throw IOException("This stereo DSP path accepts mono or stereo input only")
+            if (channels > 8) throw IOException("Unsupported channel layout")
 
             codec = MediaCodec.createDecoderByType(mime)
             s.codec = codec
@@ -532,24 +660,13 @@ class PlaybackService : Service() {
             val nativeEngine = NativeAudioEngine(sampleRate)
             s.engine = nativeEngine
             synchronized(configLock) {
-                nativeEngine.setStereoWide(stereoEnabled, stereoPercent)
-                nativeEngine.setBalance(balanceEnabled, balanceNormalized)
-                nativeEngine.setMono(monoEnabled)
-                nativeEngine.setLimiter(limiterEnabled, limiterPath)
-                nativeEngine.setBassBoost(bassBoostEnabled, bassBoostAmount)
-                reverbParameters.forEachIndexed { index, value -> nativeEngine.setReverbParameter(index, value) }
-                nativeEngine.setReverbEnabled(reverbEnabled)
-                nativeEngine.setReplayGain(replayGainType, replayGainSource, replayGainDefaultMb, 0)
-                nativeEngine.setMasterGainDb(masterGainDb)
                 nativeEngine.setReplayGainMetadata(replayGainTags)
-                eqSettings.values.forEach { e ->
-                    nativeEngine.setEqBand(e.index, e.enabled, e.type, e.frequencyHz, e.q, e.gainDb, e.channel)
-                }
+                soundApplier.apply(nativeEngine, sound, SoundPart.ALL)
             }
 
             val track = if (forPreload) null else {
                 val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
-                val bufferBytes = max(if (minBytes > 0) minBytes else 16384, sampleRate * 2 * 4 / 4)
+                val bufferBytes = max((if (minBytes > 0) minBytes else 16384) * 2, sampleRate * 2 * 4 / 4)
                 AudioTrack.Builder()
                     .setAudioAttributes(AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -575,8 +692,12 @@ class PlaybackService : Service() {
                 if (!forPreload) {
                     outputTrack = track
                     s.outputHeadStartFrames = 0L
+                    spectrum.reset()
+                    if (speed != 1.0f) applySpeed(track!!)
                     if (s.autoPlay && requestAudioFocus()) {
+                        failuresInRow = 0
                         acquireWakeLock()
+                        main.post { if (session === s) enterForeground() }
                         track!!.play()
                     } else {
                         pausedForFocus = s.autoPlay
@@ -601,7 +722,7 @@ class PlaybackService : Service() {
                     endSilenceRemainingFrames = 0L
                     updateNowPlaying(s.entry)
                     updatePlaybackState(if (output.playState == AudioTrack.PLAYSTATE_PLAYING) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
-                    updateNotification("Playing audio")
+                    updateNotification()
                 }
             }
         } catch (t: Throwable) {
@@ -619,7 +740,8 @@ class PlaybackService : Service() {
                 releaseWakeLock()
                 abandonAudioFocus()
                 updatePlaybackState(PlaybackState.STATE_STOPPED)
-                updateNotification("Unable to play this audio")
+                updateNotification()
+                skipBrokenTrack(s)
             }
             if (failedPreload) preloadBlockedUntil = SystemClock.elapsedRealtime() + 5_000L
             if (failedPreload && pendingManualTarget >= 0) {
@@ -629,6 +751,18 @@ class PlaybackService : Service() {
                 Handler(Looper.getMainLooper()).post { startQueueEntry(target, 0L, shouldPlay) }
             }
             scheduleSessionCleanup(s)
+        }
+    }
+
+    /** A song that cannot be played is reported and skipped instead of stopping the music. */
+    private fun skipBrokenTrack(s: PlaybackSession) {
+        failuresInRow++
+        main.post {
+            android.widget.Toast.makeText(this, "Can't play ${s.entry.title}", android.widget.Toast.LENGTH_SHORT).show()
+            if (s.autoPlay && failuresInRow <= 3 && session == null) {
+                val next = synchronized(queueLock) { if (queueIndex + 1 < queue.size) queueIndex + 1 else -1 }
+                if (next >= 0) startQueueEntry(next, 0L, true)
+            }
         }
     }
 
@@ -684,7 +818,7 @@ class PlaybackService : Service() {
                             val outputFormat = decoder.outputFormat
                             pcmEncoding = outputFormat.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                             actualChannels = outputFormat.integerOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceAtLeast(1)
-                            if (actualChannels !in 1..2) throw IOException("Decoder output is not mono or stereo")
+                            if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
                             output.position(info.offset)
                             output.limit(info.offset + info.size)
                             convertPcmToStereo(output.slice().order(ByteOrder.LITTLE_ENDIAN), pcmEncoding, actualChannels,
@@ -702,7 +836,7 @@ class PlaybackService : Service() {
                         }
                         pcmEncoding = changed.integerOr(MediaFormat.KEY_PCM_ENCODING, pcmEncoding)
                         actualChannels = changed.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
-                        if (actualChannels !in 1..2) throw IOException("Decoder output is not mono or stereo")
+                        if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
                     }
                 }
             }
@@ -711,7 +845,7 @@ class PlaybackService : Service() {
             // Stop requests and codec shutdown can interrupt dequeue operations.
             if (s.running.get()) {
                 s.running.set(false)
-                if (session === s) updateNotification("Unable to decode this audio")
+                if (session === s) { stopCurrent(); skipBrokenTrack(s) }
             }
         } finally {
             s.decoderDone.set(true)
@@ -731,7 +865,6 @@ class PlaybackService : Service() {
         s: PlaybackSession,
         resampler: StreamResampler?
     ) {
-        if (channels !in 1..2) throw IOException("Auralis DSP input must be mono or stereo")
         val bytesPerSample = when (encoding) {
             AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
@@ -753,8 +886,16 @@ class PlaybackService : Service() {
         }
         repeat(frameCount) {
             val left = readPcmSample(pcm, encoding)
-            val right = if (channels == 2) readPcmSample(pcm, encoding) else left
-            if (resampler == null) put(left, right) else resampler.push(left, right, put)
+            var l = left
+            var r = if (channels >= 2) readPcmSample(pcm, encoding) else left
+            if (channels > 2) {
+                // Surround files: fold the centre into both sides.
+                val centre = readPcmSample(pcm, encoding) * 0.707f
+                for (extra in 3 until channels) readPcmSample(pcm, encoding)
+                l = (l + centre) * 0.586f
+                r = (r + centre) * 0.586f
+            }
+            if (resampler == null) put(l, r) else resampler.push(l, r, put)
         }
         setFrameCount(framesInChunk)
         if (framesInChunk > 0 && s.running.get()) {
@@ -847,6 +988,7 @@ class PlaybackService : Service() {
                 source
             }
             clipGuard?.process(block, frames)
+            spectrum.push(block, frames, outputBytesWritten / 8L)
             var bytesRemaining = frames * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
                 val written = track.write(block, bytesRemaining, AudioTrack.WRITE_NON_BLOCKING)
@@ -901,7 +1043,7 @@ class PlaybackService : Service() {
                         Handler(Looper.getMainLooper()).post {
                             stopCurrent()
                             updatePlaybackState(PlaybackState.STATE_STOPPED)
-                            updateNotification("Stopped")
+                            updateNotification()
                         }
                         break
                     }
@@ -1116,7 +1258,6 @@ class PlaybackService : Service() {
         releaseWakeLock()
         abandonAudioFocus()
         updatePlaybackState(PlaybackState.STATE_STOPPED)
-        updateNotification("Auralis is ready")
         if (old != null) scheduleSessionCleanup(old)
         if (preload != null && preload !== old) scheduleSessionCleanup(preload)
     }
@@ -1186,18 +1327,27 @@ class PlaybackService : Service() {
             thread.start()
         }
         updateNowPlaying(entry)
+        updateNotification()
         persistSession(positionMs.coerceAtLeast(0L))
-        if (autoPlay) PlayHistory.record(this, entry.uri)
+        if (autoPlay && positionMs <= 0L) PlayHistory.record(this, entry.uri)
     }
 
     private fun advanceQueue(userInitiated: Boolean) {
         val target = nextQueueIndex(userInitiated)
+        if (!userInitiated && stopAtTrackEnd) {
+            stopAtTrackEnd = false
+            if (target >= 0) startQueueEntry(target, 0L, false) else stopCurrent()
+            updateNotification()
+            changed()
+            return
+        }
         if (target >= 0) {
             if (userInitiated) requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), isPlaying())
             else startQueueEntry(target, 0L, true)
-        } else {
+        } else if (!userInitiated) {
             stopCurrent()
-            updateNotification("Queue finished")
+            updateNotification()
+            changed()
         }
     }
 
@@ -1205,9 +1355,8 @@ class PlaybackService : Service() {
         if (queue.isEmpty()) return@synchronized -1
         when {
             !userInitiated && repeatMode == REPEAT_ONE -> queueIndex
-            shuffleEnabled && queue.size > 1 -> queue.indices.filter { it != queueIndex }.random()
             queueIndex + 1 < queue.size -> queueIndex + 1
-            repeatMode == REPEAT_ALL -> 0
+            repeatMode == REPEAT_ALL || userInitiated -> 0
             else -> -1
         }
     }
@@ -1271,6 +1420,7 @@ class PlaybackService : Service() {
     }
 
     private fun maybePreloadNext(active: PlaybackSession) {
+        if (stopAtTrackEnd) return
         if (preloadedSession != null || transitionIncoming != null || pendingManualTarget >= 0) return
         if (SystemClock.elapsedRealtime() < preloadBlockedUntil) return
         val fadeMs = transitionSettings.automaticCrossfadeMs(shuffleEnabled)
@@ -1336,7 +1486,7 @@ class PlaybackService : Service() {
         old.running.set(false)
         updateNowPlaying(incoming.entry)
         updatePlaybackState(if (track.playState == AudioTrack.PLAYSTATE_PLAYING) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
-        updateNotification("Playing audio")
+        updateNotification()
         persistSession(0L)
         PlayHistory.record(this, incoming.entry.uri)
         scheduleSessionCleanup(old)
@@ -1358,7 +1508,7 @@ class PlaybackService : Service() {
                 stopAfter -> {
                     stopCurrent()
                     updatePlaybackState(PlaybackState.STATE_STOPPED)
-                    updateNotification("Stopped")
+                    updateNotification()
                 }
                 pendingSeekAfterFade != null -> {
                     val (position, wasPlaying) = pendingSeekAfterFade!!
@@ -1375,7 +1525,14 @@ class PlaybackService : Service() {
         releaseWakeLock()
         persistSession()
         updatePlaybackState(PlaybackState.STATE_PAUSED)
-        updateNotification("Paused")
+        // Keep the notification, but let the system (and the listener) dismiss it.
+        main.post {
+            if (!isPlaying() && inForeground) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                inForeground = false
+            }
+            updateNotification()
+        }
     }
 
     private fun onPlaybackEnded(s: PlaybackSession) {
@@ -1394,6 +1551,11 @@ class PlaybackService : Service() {
                 override fun onSkipToNext() = skipToNext()
                 override fun onSkipToPrevious() = skipToPrevious()
                 override fun onSeekTo(pos: Long) = seekTo(pos)
+                override fun onStop() = pausePlayback()
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                    if (action == ACTION_FAVOURITE) toggleCurrentFavourite()
+                    if (action == ACTION_SHUFFLE) setShuffle(!shuffleEnabled)
+                }
             })
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             isActive = true
@@ -1401,20 +1563,35 @@ class PlaybackService : Service() {
     }
 
     private fun updateNowPlaying(entry: QueueEntry) {
-        mediaSession?.setMetadata(MediaMetadata.Builder()
+        publishMetadata(entry, if (notificationArtUri == entry.uri) notificationArt else null)
+        changed()
+    }
+
+    private fun publishMetadata(entry: QueueEntry, art: Bitmap?) {
+        val builder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, entry.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, entry.artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, entry.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, session?.durationMs?.takeIf { it > 0L } ?: entry.durationMs)
-            .build())
+        if (art != null) builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+        mediaSession?.setMetadata(builder.build())
     }
 
     private fun updatePlaybackState(state: Int) {
         val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
-        mediaSession?.setPlaybackState(PlaybackState.Builder().setActions(actions)
-            .setState(state, playbackPositionMs(), if (state == PlaybackState.STATE_PLAYING) 1.0f else 0.0f)
-            .build())
+        val id = currentMediaId()
+        val builder = PlaybackState.Builder().setActions(actions)
+            .setState(state, playbackPositionMs(), if (state == PlaybackState.STATE_PLAYING) speed else 0.0f)
+        if (id >= 0L) {
+            val liked = playlistStore.isFavourite(id)
+            builder.addCustomAction(ACTION_FAVOURITE, if (liked) "Remove favourite" else "Favourite",
+                if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
+        }
+        builder.addCustomAction(ACTION_SHUFFLE, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
+            if (shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle)
+        mediaSession?.setPlaybackState(builder.build())
+        changed()
     }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -1426,14 +1603,16 @@ class PlaybackService : Service() {
                     outputTrack?.play()
                     pausedForFocus = false
                     updatePlaybackState(PlaybackState.STATE_PLAYING)
-                    updateNotification("Playing")
+                    updateNotification()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                 outputTrack?.pause()
                 releaseWakeLock()
+                persistSession()
                 updatePlaybackState(PlaybackState.STATE_PAUSED)
+                updateNotification()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> outputTrack?.setVolume(0.2f)
         }
@@ -1480,69 +1659,90 @@ class PlaybackService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Auralis playback", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Playback controls", NotificationManager.IMPORTANCE_LOW))
         }
     }
 
     @Volatile private var notificationArtUri: Uri? = null
     @Volatile private var notificationArt: Bitmap? = null
-    @Volatile private var lastNotificationText: String = "Auralis is ready"
 
     private fun loadNotificationArt(uri: Uri) {
         notificationArtUri = uri
         notificationArt = null
-        if (Build.VERSION.SDK_INT < 29) return
         runCatching {
             cleanupExecutor.execute {
-                val bitmap = runCatching { contentResolver.loadThumbnail(uri, android.util.Size(320, 320), null) }.getOrNull()
+                val bitmap = CoverArt.load(this, uri, 512)
                 if (bitmap != null && notificationArtUri == uri) {
                     notificationArt = bitmap
-                    Handler(Looper.getMainLooper()).post { updateNotification(lastNotificationText) }
+                    main.post {
+                        currentEntry()?.takeIf { it.uri == uri }?.let { publishMetadata(it, bitmap) }
+                        updateNotification()
+                    }
                 }
             }
         }
     }
 
-    private fun buildNotification(text: String): Notification {
-        val launch = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+    private fun buildNotification(): Notification {
+        val launch = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val entry = currentEntry()
-        fun action(action: String, requestCode: Int): PendingIntent = PendingIntent.getService(
-            this, requestCode, Intent(this, PlaybackService::class.java).setAction(action),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        fun action(name: String, code: Int): PendingIntent {
+            val intent = Intent(this, PlaybackService::class.java).setAction(name)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            return if (name == ACTION_PLAY) PendingIntent.getForegroundService(this, code, intent, flags)
+            else PendingIntent.getService(this, code, intent, flags)
+        }
         val playing = isPlaying()
         if (entry != null && notificationArtUri != entry.uri) loadNotificationArt(entry.uri)
-        val largeArt = if (entry != null && notificationArtUri == entry.uri) notificationArt else null
+        val art = if (entry != null && notificationArtUri == entry.uri) notificationArt else null
+        fun button(icon: Int, label: String, name: String, code: Int) = Notification.Action.Builder(
+            android.graphics.drawable.Icon.createWithResource(this, icon), label, action(name, code)).build()
+        val liked = currentMediaId().let { it >= 0L && playlistStore.isFavourite(it) }
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_auralis_mark)
-            .setColor(0xFF1B3D44.toInt())
-            .setLargeIcon(largeArt)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setLargeIcon(art)
             .setContentTitle(entry?.title ?: "Auralis")
-            .setContentText(entry?.artist?.let { "$it · $text" } ?: text)
+            .setContentText(entry?.artist ?: "")
             .setContentIntent(launch)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(session != null)
-            .addAction(Notification.Action.Builder(R.drawable.ic_skip_previous, "Previous", action(ACTION_PREVIOUS, 1)).build())
-            .addAction(Notification.Action.Builder(if (playing) R.drawable.ic_pause else R.drawable.ic_play,
-                if (playing) "Pause" else "Play", action(if (playing) ACTION_PAUSE else ACTION_PLAY, 2)).build())
-            .addAction(Notification.Action.Builder(R.drawable.ic_skip_next, "Next", action(ACTION_NEXT, 3)).build())
-            .setStyle(Notification.MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setDeleteIntent(action(ACTION_CLOSE, 9))
+            .setOngoing(playing)
+            .addAction(button(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart, "Favourite", ACTION_FAVOURITE, 4))
+            .addAction(button(R.drawable.ic_previous, "Previous", ACTION_PREVIOUS, 1))
+            .addAction(button(if (playing) R.drawable.ic_pause else R.drawable.ic_play,
+                if (playing) "Pause" else "Play", if (playing) ACTION_PAUSE else ACTION_PLAY, 2))
+            .addAction(button(R.drawable.ic_next, "Next", ACTION_NEXT, 3))
+            .addAction(button(R.drawable.ic_close, "Close", ACTION_CLOSE, 5))
+            .setStyle(Notification.MediaStyle().setMediaSession(mediaSession?.sessionToken).setShowActionsInCompactView(1, 2, 3))
             .build()
     }
 
-    private fun updateNotification(text: String) {
-        lastNotificationText = text
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+    private fun updateNotification() {
+        main.post {
+            val entry = currentEntry()
+            PlayerWidget.update(this, entry?.title, entry?.artist,
+                if (entry != null && entry.uri == notificationArtUri) notificationArt else null, isPlaying())
+            // Nothing is shown until the listener has actually started something.
+            val manager = getSystemService(NotificationManager::class.java)
+            val shown = inForeground || manager.activeNotifications.any { it.id == NOTIFICATION_ID }
+            if (shown && entry != null) manager.notify(NOTIFICATION_ID, buildNotification())
+        }
     }
 
     override fun onDestroy() {
-        sleepHandler.removeCallbacks(sleepRunnable)
+        audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         if (noisyReceiverRegistered) {
             runCatching { unregisterReceiver(noisyReceiver) }
             noisyReceiverRegistered = false
         }
         persistSession()
         stopCurrent()
+        main.removeCallbacksAndMessages(null)
+        PlayerWidget.update(this, currentEntry()?.title, currentEntry()?.artist, null, false)
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -1552,12 +1752,10 @@ class PlaybackService : Service() {
         super.onDestroy()
     }
 
-    private data class EqSetting(val index: Int, val enabled: Boolean, val type: Int,
-                                 val frequencyHz: Int, val q: Double, val gainDb: Double, val channel: Int)
+    internal data class QueueEntry(val uri: Uri, val title: String, val artist: String, val album: String, val durationMs: Long, val order: Double)
 
-    internal data class QueueEntry(val uri: Uri, val title: String, val artist: String, val album: String, val durationMs: Long)
-
-    private inner class PlaybackSession(val entry: QueueEntry, val startPositionMs: Long = 0L, val autoPlay: Boolean = true) {
+    private inner class PlaybackSession(val entry: QueueEntry, val startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+        @Volatile var autoPlay: Boolean = autoPlay
         val uri: Uri = entry.uri
         @Volatile var sampleRate: Int = 48000
         @Volatile var sourceRate: Int = 0
@@ -1587,10 +1785,14 @@ class PlaybackService : Service() {
         const val REPEAT_OFF = 0
         const val REPEAT_ALL = 1
         const val REPEAT_ONE = 2
-        private const val ACTION_PLAY = "com.auralis.action.PLAY"
+        const val ACTION_TOGGLE = "com.auralis.action.TOGGLE"
+        private const val ACTION_FAVOURITE = "com.auralis.action.FAVOURITE"
+        private const val ACTION_SHUFFLE = "com.auralis.action.SHUFFLE"
+        private const val ACTION_CLOSE = "com.auralis.action.CLOSE"
+        const val ACTION_PLAY = "com.auralis.action.PLAY"
         private const val ACTION_PAUSE = "com.auralis.action.PAUSE"
-        private const val ACTION_NEXT = "com.auralis.action.NEXT"
-        private const val ACTION_PREVIOUS = "com.auralis.action.PREVIOUS"
+        const val ACTION_NEXT = "com.auralis.action.NEXT"
+        const val ACTION_PREVIOUS = "com.auralis.action.PREVIOUS"
         private const val CHANNEL_ID = "auralis-playback"
         private const val NOTIFICATION_ID = 41
         private const val DEFAULT_PRELOAD_LEAD_MS = 3_000
