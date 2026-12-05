@@ -54,7 +54,7 @@ shot 01-welcome 6
 
 adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
-adb shell run-as "$PKG" sh -c "mkdir -p shared_prefs"
+adb shell "run-as $PKG mkdir -p shared_prefs"
 prefs() {
   adb shell am force-stop "$PKG"
   printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" "<map>" \
