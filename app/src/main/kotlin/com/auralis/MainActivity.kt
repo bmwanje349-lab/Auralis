@@ -2366,6 +2366,14 @@ class MainActivity : Activity() {
             content.addView(uiText("${if (playback?.isShuffleEnabled() == true) "Shuffle on" else "Shuffle off"}   ·   $repeatLabel", 12f, cMuted).apply { gravity = Gravity.CENTER })
         }
 
+        content.addView(buildLyricsCard(
+            requestedUri = entry?.uri ?: track?.uri,
+            artist = entry?.artist ?: track?.artist.orEmpty(),
+            title = entry?.title ?: track?.title.orEmpty(),
+            album = entry?.album ?: track?.album.orEmpty(),
+            durationMs = playback?.playbackDurationMs()?.takeIf { it > 0L } ?: track?.durationMs ?: 0L
+        ), matchWrap().apply { topMargin = dp(24) })
+
         val upNext = if (playback?.isShuffleEnabled() == true) null else playback?.queueSnapshot()?.let { items ->
             val next = (playback?.currentQueueIndex() ?: -1) + 1
             if (next in items.indices) items[next] else null
@@ -2410,6 +2418,68 @@ class MainActivity : Activity() {
         contentFrame.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         nowPlayingStateKey = computeNowPlayingStateKey()
         updateMiniPlayer()
+    }
+
+
+    private fun buildLyricsCard(
+        requestedUri: Uri?,
+        artist: String,
+        title: String,
+        album: String,
+        durationMs: Long
+    ): MaterialCardView {
+        val card = roundedCard(cSurface, 18)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(17), dp(15), dp(17), dp(17))
+        }
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        heading.addView(uiText("LYRICS", 10f, cAccent, true).apply { letterSpacing = 0.14f },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sourceLabel = uiText("LRCLIB  ·  lyrics.ovh", 10f, cMuted)
+        heading.addView(sourceLabel)
+        body.addView(heading, matchWrap())
+        val lyricsText = uiText("Looking up lyrics…", 14f, cMuted).apply {
+            setPadding(0, dp(13), 0, 0)
+            setLineSpacing(dp(5).toFloat(), 1f)
+            textIsSelectable = true
+        }
+        body.addView(lyricsText, matchWrap())
+        card.addView(body, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        if (artist.isBlank() || title.isBlank()) {
+            sourceLabel.text = "Track metadata unavailable"
+            lyricsText.text = "Artist and song title are needed to find lyrics."
+            return card
+        }
+
+        LyricsRepository.lookup(this, artist, title, album, durationMs) { result ->
+            val activeUri = playback?.currentEntry()?.uri ?: currentNowPlaying?.uri
+            if (activeDestination != DEST_NOW_PLAYING || activeUri != requestedUri) return@lookup
+            if (result == null) {
+                sourceLabel.text = "No match"
+                lyricsText.text = "No lyrics found in LRCLIB or lyrics.ovh."
+                return@lookup
+            }
+            sourceLabel.text = "${result.source}  ·  ${if (result.isSynced) "synced" else "plain text"}"
+            lyricsText.text = readableLyrics(result.lyrics).ifBlank { "No readable lyric lines were returned." }
+            lyricsText.setTextColor(cText)
+        }
+        return card
+    }
+
+    private fun readableLyrics(raw: String): String {
+        val timestamps = Regex("""^\s*(?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*)+""")
+        val metadata = Regex("""^\s*\[(?:ar|ti|al|by|re|ve|offset):.*]\s*$""", RegexOption.IGNORE_CASE)
+        return raw.lineSequence()
+            .map { timestamps.replace(it, "").trim() }
+            .filter { it.isNotBlank() && !metadata.matches(it) }
+            .joinToString("\n")
     }
 
     private fun computeNowPlayingStateKey(): String {
