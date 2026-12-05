@@ -412,17 +412,17 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             isClickable = true
             isFocusable = true
-            setPadding(dp(6), dp(8), dp(6), dp(6))
+            contentDescription = title
+            setPadding(0, dp(8), 0, dp(8))
             setOnClickListener { onClick() }
         }
         val glyph = ImageView(this).apply {
             setImageResource(icon)
             imageTintList = ColorStateList.valueOf(cMuted)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = null
         }
         item.addView(glyph, LinearLayout.LayoutParams(dp(25), dp(25)))
-        val label = uiText(title, 11f, cMuted, false).apply { setPadding(0, dp(4), 0, 0) }
-        item.addView(label)
         item.tag = key
         navigationItems[key] = item
         return item
@@ -433,7 +433,6 @@ class MainActivity : Activity() {
             val selected = activeDestination == key || (activeDestination == DEST_NOW_PLAYING && key == returnDestination)
             item.background = if (selected) roundedBackground(Color.rgb(29, 57, 56), 16) else null
             (item.getChildAt(0) as? ImageView)?.imageTintList = ColorStateList.valueOf(if (selected) cAccent else cMuted)
-            (item.getChildAt(1) as? TextView)?.setTextColor(if (selected) cAccent else cMuted)
         }
     }
 
@@ -659,33 +658,6 @@ class MainActivity : Activity() {
             if (libraryTracks.isEmpty()) "Add music to get started" else "${libraryTracks.size} songs ready to play",
             14f, cMuted).apply { setPadding(0, 0, 0, dp(18)) })
 
-        val current = playback?.currentEntry()
-        val activeTrack = current?.let { entry -> libraryTrackByUri[entry.uri] } ?: currentNowPlaying
-        val featured = activeTrack ?: libraryTracks.firstOrNull()
-        val featuredCard = roundedCard(Color.rgb(20, 43, 46), 24)
-        val featuredRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(18)) }
-        featuredRow.addView(artwork(featured, 120, 20), LinearLayout.LayoutParams(dp(120), dp(120)).apply { marginEnd = dp(18) })
-        val featureText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        featureText.addView(uiText(if (activeTrack != null) "CONTINUE LISTENING" else "MADE FOR YOUR MUSIC", 10f, cAccent, true).apply { letterSpacing = 0.1f })
-        featureText.addView(uiText(featured?.title ?: "Your library is waiting", 19f, cText, true).apply { maxLines = 2; setPadding(0, dp(7), 0, dp(3)) })
-        featureText.addView(uiText(featured?.artist ?: "Add music from your device", 12.5f, cMuted).apply { maxLines = 1 })
-        featureText.addView(materialAction(if (activeTrack != null) "Continue listening" else if (libraryTracks.isEmpty()) "Scan music" else "Start listening", true, true).apply {
-            setOnClickListener {
-                when {
-                    activeTrack != null && playback?.currentEntry() != null -> showNowPlaying()
-                    featured != null -> {
-                        val index = libraryIndexById[featured.id]
-                        if (index != null) playTracks(librarySnapshot, index) else playTracks(listOf(featured), 0)
-                    }
-                    else -> requestLibraryPermissionOrLoad()
-                }
-            }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { topMargin = dp(14) }
-        })
-        featuredRow.addView(featureText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        featuredCard.addView(featuredRow)
-        content.addView(featuredCard, matchWrap())
-
         val quickActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         quickActions.addView(materialAction("Shuffle all", true, true).apply {
             setOnClickListener {
@@ -822,7 +794,7 @@ class MainActivity : Activity() {
                 "Equalizer" -> R.drawable.ic_equalizer
                 "Volume levelling" -> R.drawable.ic_music_note
                 "Reverb" -> R.drawable.ic_album
-                "Dynamics" -> R.drawable.ic_tune
+                "Dynamic Limiter" -> R.drawable.ic_tune
                 else -> R.drawable.ic_tune
             })
             imageTintList = ColorStateList.valueOf(cAccent)
@@ -967,9 +939,144 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(23))
             maxLines = 2
         })
-        content.addView(uiText("EVERYDAY CONTROLS", 10f, cAccent, true).apply {
+        content.addView(uiText("CORE SOUND CONTROLS", 10f, cAccent, true).apply {
             letterSpacing = 0.13f
             setPadding(dp(2), 0, 0, dp(11))
+        })
+
+        dspCard(content, "Stereo placement", "Balance left and right, or listen in mono.") { body ->
+            balanceToggle = dspSwitch(
+                body, "Balance", "Move the sound towards the left or right."
+            ) { checked ->
+                playback?.setBalance(checked, (balanceSlider.value - 100f) / 100.0)
+            }
+            val (balance, _) = dspSlider(
+                body, "LEFT  ·  CENTRE  ·  RIGHT", 100f, 200f, 1f,
+                { value ->
+                    when {
+                        value < 100f -> "Left ${(100f - value).toInt()}%"
+                        value > 100f -> "Right ${(value - 100f).toInt()}%"
+                        else -> "Centre"
+                    }
+                }
+            ) { value ->
+                val normalized = (value - 100f) / 100.0
+                val db = 48.0 * kotlin.math.abs(normalized)
+                balanceValue.text = when {
+                    normalized >= 1.0 -> "Right channel only"
+                    normalized <= -1.0 -> "Left channel only"
+                    normalized > 0.0 -> "Right bias · left −${"%.1f".format(db)} dB"
+                    normalized < 0.0 -> "Left bias · right −${"%.1f".format(db)} dB"
+                    else -> "Centred · both channels equal"
+                }
+                playback?.setBalance(balanceToggle.isChecked, normalized)
+            }
+            balanceSlider = balance
+            balanceValue = uiText("Centred · both channels equal", 12f, cMuted)
+            body.addView(balanceValue, matchWrap().apply { topMargin = dp(2) })
+            addDspDivider(body)
+            monoToggle = dspSwitch(
+                body, "Mono audio", "Combine left and right channels into one."
+            ) { checked ->
+                playback?.setMono(checked)
+            }
+        }
+
+        dspCard(content, "Dynamic Limiter", "Control peaks to keep playback clean.") { body ->
+            limiterToggle = dspSwitch(
+                body, "Peak limiter", "Help prevent sudden peaks from clipping."
+            ) { enabled ->
+                playback?.setLimiter(enabled, limiterPath)
+            }
+            addDspDivider(body)
+            body.addView(uiText("PROTECTION STYLE", 10f, cMuted, true), matchWrap())
+            limiterPathButton = materialAction(limiterPathText(), false, true).apply {
+                textSize = 13f
+                setOnClickListener {
+                    limiterPath = if (limiterPath == 0) 1 else 0
+                    text = limiterPathText()
+                    playback?.setLimiter(limiterToggle.isChecked, limiterPath)
+                }
+            }
+            body.addView(limiterPathButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { topMargin = dp(8) })
+        }
+
+        dspCard(content, "Reverb", "Add a sense of space and room to your music.") { body ->
+            reverbToggle = dspSwitch(
+                body, "Enable reverb", "Apply the room and ambience effect."
+            ) { enabled ->
+                playback?.setReverbEnabled(enabled)
+            }
+            addDspSubheading(body, "BASIC ROOM CONTROLS")
+
+            fun addReverbControl(index: Int, title: String) {
+                val (slider, valueLabel) = dspSlider(
+                    body, title, reverbInitial[index].toFloat(), 100f, 1f,
+                    { value ->
+                        when (index) {
+                            1 -> "${value.toInt()}% · ${100 + 185 * value.toInt()} Hz"
+                            3 -> "${value.toInt()}% · ${value.toInt() * 2} ms"
+                            6 -> "${value.toInt()}% · ${18600 - 185 * value.toInt()} Hz"
+                            else -> "${value.toInt()}%"
+                        }
+                    }
+                ) { value ->
+                    playback?.setReverbParameter(index, value / 100.0)
+                }
+                reverbSliders[index] = slider
+                reverbValueLabels[index] = valueLabel
+            }
+
+            addReverbControl(0, "Room size")
+            addReverbControl(1, "Tone")
+            addReverbControl(4, "Wet mix")
+            dspDisclosure(body, "Advanced room controls", "Fade, pre-delay and damping") { advanced ->
+                addReverbControl(2, "Fade")
+                addReverbControl(3, "Pre-delay")
+                addReverbControl(5, "Pre-delay mix")
+                addReverbControl(6, "Damping")
+            }
+        }
+
+        dspCard(content, "Volume levelling", "Keep songs at a similar loudness, so you are not reaching for the volume.") { body ->
+            replayModeButton = materialAction(replayModeText(), false, true).apply {
+                textSize = 13f
+                setOnClickListener {
+                    replayMode = (replayMode + 1) % 3
+                    text = replayModeText()
+                    applyReplayGain()
+                }
+            }
+            body.addView(uiText("VOLUME LEVELLING", 10f, cMuted, true), matchWrap())
+            body.addView(replayModeButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { topMargin = dp(7); bottomMargin = dp(15) })
+
+            replaySourceButton = materialAction(replaySourceText(), false, true).apply {
+                textSize = 13f
+                setOnClickListener {
+                    replaySource = 1 - replaySource
+                    text = replaySourceText()
+                    applyReplayGain()
+                }
+            }
+            body.addView(uiText("MATCH LEVELS BY", 10f, cMuted, true), matchWrap())
+            body.addView(replaySourceButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { topMargin = dp(7); bottomMargin = dp(13) })
+
+            val (default, _) = dspSlider(
+                body, "LEVEL FOR SONGS WITHOUT LEVEL INFO", 150f, 300f, 1f,
+                { replayDbText(it.toInt()) }
+            ) { _ -> applyReplayGain() }
+            replayDefaultSlider = default
+        }
+
+        content.addView(uiText("ADDITIONAL SOUND CONTROLS", 10f, cAccent, true).apply {
+            letterSpacing = 0.13f
+            setPadding(dp(2), dp(12), 0, dp(11))
         })
 
         dspCard(content, "Equalizer", "Pick a preset, or drag the bands to taste.") { body ->
@@ -1125,141 +1232,6 @@ class MainActivity : Activity() {
                 "A little width goes a long way. Adjust while music is playing.",
                 12f, cMuted
             ).apply { setPadding(0, dp(10), 0, 0) }, matchWrap())
-        }
-
-        content.addView(uiText("MORE SOUND OPTIONS", 10f, cAccent, true).apply {
-            letterSpacing = 0.13f
-            setPadding(dp(2), dp(12), 0, dp(11))
-        })
-
-        dspCard(content, "Stereo placement", "Balance left and right, or listen in mono.") { body ->
-            balanceToggle = dspSwitch(
-                body, "Balance", "Move the sound towards the left or right."
-            ) { checked ->
-                playback?.setBalance(checked, (balanceSlider.value - 100f) / 100.0)
-            }
-            val (balance, _) = dspSlider(
-                body, "LEFT  ·  CENTRE  ·  RIGHT", 100f, 200f, 1f,
-                { value ->
-                    when {
-                        value < 100f -> "Left ${(100f - value).toInt()}%"
-                        value > 100f -> "Right ${(value - 100f).toInt()}%"
-                        else -> "Centre"
-                    }
-                }
-            ) { value ->
-                val normalized = (value - 100f) / 100.0
-                val db = 48.0 * kotlin.math.abs(normalized)
-                balanceValue.text = when {
-                    normalized >= 1.0 -> "Right channel only"
-                    normalized <= -1.0 -> "Left channel only"
-                    normalized > 0.0 -> "Right bias · left −${"%.1f".format(db)} dB"
-                    normalized < 0.0 -> "Left bias · right −${"%.1f".format(db)} dB"
-                    else -> "Centred · both channels equal"
-                }
-                playback?.setBalance(balanceToggle.isChecked, normalized)
-            }
-            balanceSlider = balance
-            balanceValue = uiText("Centred · both channels equal", 12f, cMuted)
-            body.addView(balanceValue, matchWrap().apply { topMargin = dp(2) })
-            addDspDivider(body)
-            monoToggle = dspSwitch(
-                body, "Mono audio", "Combine left and right channels into one."
-            ) { checked ->
-                playback?.setMono(checked)
-            }
-        }
-
-        dspCard(content, "Volume levelling", "Keep songs at a similar loudness, so you are not reaching for the volume.") { body ->
-            replayModeButton = materialAction(replayModeText(), false, true).apply {
-                textSize = 13f
-                setOnClickListener {
-                    replayMode = (replayMode + 1) % 3
-                    text = replayModeText()
-                    applyReplayGain()
-                }
-            }
-            body.addView(uiText("VOLUME LEVELLING", 10f, cMuted, true), matchWrap())
-            body.addView(replayModeButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-            ).apply { topMargin = dp(7); bottomMargin = dp(15) })
-
-            replaySourceButton = materialAction(replaySourceText(), false, true).apply {
-                textSize = 13f
-                setOnClickListener {
-                    replaySource = 1 - replaySource
-                    text = replaySourceText()
-                    applyReplayGain()
-                }
-            }
-            body.addView(uiText("MATCH LEVELS BY", 10f, cMuted, true), matchWrap())
-            body.addView(replaySourceButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-            ).apply { topMargin = dp(7); bottomMargin = dp(13) })
-
-            val (default, _) = dspSlider(
-                body, "LEVEL FOR SONGS WITHOUT LEVEL INFO", 150f, 300f, 1f,
-                { replayDbText(it.toInt()) }
-            ) { _ -> applyReplayGain() }
-            replayDefaultSlider = default
-        }
-
-        dspCard(content, "Reverb", "Add a sense of space and room to your music.") { body ->
-            reverbToggle = dspSwitch(
-                body, "Enable reverb", "Apply the room and ambience effect."
-            ) { enabled ->
-                playback?.setReverbEnabled(enabled)
-            }
-            addDspSubheading(body, "BASIC ROOM CONTROLS")
-
-            fun addReverbControl(index: Int, title: String) {
-                val (slider, valueLabel) = dspSlider(
-                    body, title, reverbInitial[index].toFloat(), 100f, 1f,
-                    { value ->
-                        when (index) {
-                            1 -> "${value.toInt()}% · ${100 + 185 * value.toInt()} Hz"
-                            3 -> "${value.toInt()}% · ${value.toInt() * 2} ms"
-                            6 -> "${value.toInt()}% · ${18600 - 185 * value.toInt()} Hz"
-                            else -> "${value.toInt()}%"
-                        }
-                    }
-                ) { value ->
-                    playback?.setReverbParameter(index, value / 100.0)
-                }
-                reverbSliders[index] = slider
-                reverbValueLabels[index] = valueLabel
-            }
-
-            addReverbControl(0, "Room size")
-            addReverbControl(1, "Tone")
-            addReverbControl(4, "Wet mix")
-            dspDisclosure(body, "Advanced room controls", "Fade, pre-delay and damping") { advanced ->
-                addReverbControl(2, "Fade")
-                addReverbControl(3, "Pre-delay")
-                addReverbControl(5, "Pre-delay mix")
-                addReverbControl(6, "Damping")
-            }
-        }
-
-        dspCard(content, "Dynamics", "Keep peaks controlled and playback clean.") { body ->
-            limiterToggle = dspSwitch(
-                body, "Peak limiter", "Help prevent sudden peaks from clipping."
-            ) { enabled ->
-                playback?.setLimiter(enabled, limiterPath)
-            }
-            addDspDivider(body)
-            body.addView(uiText("PROTECTION STYLE", 10f, cMuted, true), matchWrap())
-            limiterPathButton = materialAction(limiterPathText(), false, true).apply {
-                textSize = 13f
-                setOnClickListener {
-                    limiterPath = if (limiterPath == 0) 1 else 0
-                    text = limiterPathText()
-                    playback?.setLimiter(limiterToggle.isChecked, limiterPath)
-                }
-            }
-            body.addView(limiterPathButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-            ).apply { topMargin = dp(8) })
         }
 
         content.addView(uiText(
