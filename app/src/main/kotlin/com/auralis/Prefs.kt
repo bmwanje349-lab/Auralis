@@ -38,6 +38,14 @@ internal class Prefs(context: Context) {
     var songSort: Int
         get() = p.getInt("song_sort", 0)
         set(v) = p.edit().putInt("song_sort", v).apply()
+    /** Whether lyrics may be looked up online (LRCLIB, lyrics.ovh). Anything found is kept on the phone. */
+    var onlineLyrics: Boolean
+        get() = flag("online_lyrics", true)
+        set(v) = put("online_lyrics", v)
+    /** Folders the listener allowed Auralis to read lyric files from (document tree addresses). */
+    var lyricsFolders: List<String>
+        get() = p.getString("lyrics_folders", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("lyrics_folders", v.distinct().joinToString("\n")).apply()
     var searches: List<String>
         get() = p.getString("searches", "")!!.split('\n').filter { it.isNotBlank() }
         set(v) = p.edit().putString("searches", v.take(8).joinToString("\n")).apply()

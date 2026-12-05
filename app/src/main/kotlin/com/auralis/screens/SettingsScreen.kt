@@ -1,6 +1,9 @@
 package com.auralis
 
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -174,9 +177,61 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
             link(R.drawable.ic_history, "Clear listening history", "Resets Recently played and Most played") { app.clearHistory() }
         }
 
+        section("Lyrics") {
+            toggle("Find lyrics online",
+                "Looks songs up on LRCLIB and lyrics.ovh using the title, artist, album and length. Lyrics that are found are saved on this phone.",
+                prefs.onlineLyrics) {
+                prefs.onlineLyrics = it
+                app.lyricsChanged()
+            }
+            val allowed = prefs.lyricsFolders.size
+            link(R.drawable.ic_folder, "Lyric files",
+                if (allowed == 0) "Allow a folder so .lrc and .txt files next to your songs are found"
+                else "$allowed folder${if (allowed == 1) "" else "s"} allowed") { lyricFolders() }
+            link(R.drawable.ic_delete, "Clear saved online lyrics", "Removes lyrics fetched online. Lyrics you added stay.") { clearOnlineLyrics() }
+        }
+
         section("About") {
-            label("Auralis ${app.versionName()}", "Your music stays on your phone. No account and no tracking.")
+            label("Auralis ${app.versionName()}", "Your music stays on your phone. No account and no tracking. Lyrics are only looked up online while you leave that on.")
             link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { fontLicence() }
+        }
+    }
+
+    private fun clearOnlineLyrics() {
+        val removed = LyricsStore.clearOnline(app)
+        app.toast(if (removed == 0) "No saved online lyrics" else "Saved online lyrics cleared")
+        app.lyricsChanged()
+    }
+
+    private fun folderLabel(tree: String): String = runCatching {
+        val id = DocumentsContract.getTreeDocumentId(Uri.parse(tree))
+        val path = id.substringAfter(':', "").ifBlank { "Whole storage" }
+        if (id.substringBefore(':') == "primary") path else "$path (memory card)"
+    }.getOrDefault("Allowed folder")
+
+    private fun lyricFolders() {
+        app.sheets.show { close ->
+            setPadding(dp(22), 0, dp(22), dp(14))
+            add(app.text("Lyric files", 19f, Theme.c.text, 780))
+            add(app.text("Android only lets Auralis read .lrc and .txt files in folders you allow. Choose the folder that holds your music.",
+                13f, Theme.c.muted), top = 6, bottom = 8)
+            for (tree in app.prefs.lyricsFolders) {
+                add(app.row {
+                    minimumHeight = dp(52)
+                    add(app.text(folderLabel(tree), 14f, Theme.c.text, 650, 2), 0, WRAP, 1f, right = 12)
+                    add(app.iconButton(R.drawable.ic_delete, "Stop reading this folder") {
+                        runCatching { app.contentResolver.releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        app.prefs.lyricsFolders = app.prefs.lyricsFolders - tree
+                        close()
+                        app.lyricsChanged()
+                        refresh()
+                    }, dp(44), dp(44))
+                })
+            }
+            add(app.pillButton("Allow a folder", R.drawable.ic_folder, true) {
+                close()
+                app.pickFolder(REQUEST_LYRICS_FOLDER)
+            }, MATCH, dp(48), top = 14)
         }
     }
 
@@ -251,7 +306,7 @@ internal fun MainActivity.welcomePage(top: Int, bottom: Int, done: () -> Unit): 
         add(accentSwatches(), MATCH, WRAP, top = 12)
         add(themeChips(), WRAP, WRAP, top = 14)
         add(pillButton("Get started", null, true, done), MATCH, dp(54), top = 28)
-        add(text("Auralis asks for permission to read your audio files. Nothing leaves your phone.", 12f, Theme.c.muted)
+        add(text("Auralis asks for permission to read your audio files. Your music never leaves your phone. To find lyrics, a song's title, artist, album and length are sent online. You can switch that off in Settings.", 12f, Theme.c.muted)
             .apply { gravity = Gravity.CENTER }, top = 14)
     }
     return scroller(content).apply {

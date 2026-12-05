@@ -1,6 +1,6 @@
 # Auralis
 
-An offline Android music player with its own C++ sound engine. No account, no ads code, no internet permission.
+An offline-first Android music player with its own C++ sound engine. No account, no ads code. The internet is only used to look up lyrics, and that can be switched off.
 
 ## Features
 
@@ -12,7 +12,8 @@ An offline Android music player with its own C++ sound engine. No account, no ad
 - The equalizer keeps the volume steady: it moves after the bass boost, adds back any loudness it takes away and relies on the true-peak safety limiter instead of turning everything down
 - Bass boost, stereo widener, volume boost, room effect, balance, mono and ReplayGain levelling
 - Crossfade, soft pause and seek, playback speed, sleep timer
-- Song-shape seek bar, visualizer, synced lyrics (embedded or imported .lrc)
+- Song-shape seek bar and visualizer
+- Timed or plain lyrics: added by you, from .lrc/.txt/.lyrics files beside the song, from tags inside it (ID3, FLAC, Ogg, MP4, APE, WMA, WAV/AIFF with ID3), or online from LRCLIB with lyrics.ovh as fallback, saved for offline use
 - Home-screen widget, notification and lock-screen controls, headphone handling
 - Light, dark, black and match-phone themes with six colours
 - Share, set as ringtone, song details and delete
@@ -40,6 +41,10 @@ ctest --test-dir build-native --output-on-failure
 ## Sound engine notes
 
 Parts of the engine (stereo widener, filter families, limiter, transitions) follow behaviour recovered from a third-party player; see [`docs/POWERAMP_REFERENCE_FIDELITY.md`](docs/POWERAMP_REFERENCE_FIDELITY.md). Get legal advice about this before distributing the app commercially. The room effect is an original algorithm. That document's reverb section describes the earlier captured response, which has been removed.
+
+## Lyrics services
+
+Online lyrics come from [LRCLIB](https://lrclib.net) and lyrics.ovh. Lyrics belong to their owners and these services grant no redistribution rights: check their terms before selling the app, and never bundle downloaded lyrics in a release.
 
 ## Third-party assets
 

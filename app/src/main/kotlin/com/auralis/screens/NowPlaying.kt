@@ -40,6 +40,8 @@ internal class NowPlaying(private val app: MainActivity) {
     private var tint = 0
     private var lyricsOpen = false
     private var lyrics: Lyrics? = null
+    private var lyricsInfo: ResolvedLyrics? = null
+    private var lyricsStatus = OnlineStatus.NOT_USED
     private var lyricLines = ArrayList<TextView>()
     private var activeLine = -1
     private var scrolledAt = 0L
@@ -452,19 +454,33 @@ internal class NowPlaying(private val app: MainActivity) {
         update()
     }
 
-    /** Reads the lyrics again after the listener added or removed them. */
-    fun reloadLyrics() {
+    /** Reads the lyrics again after the listener added or removed them, or asked to search online. */
+    fun reloadLyrics(searchOnline: Boolean = false) {
         lyrics = null
-        if (isOpen && lyricsOpen) loadLyrics()
+        if (isOpen && lyricsOpen) loadLyrics(searchOnline)
     }
 
-    private fun loadLyrics() {
+    /** Opens the lyrics and asks the online services now. */
+    fun searchLyrics() {
+        if (!built) return
+        if (!lyricsOpen) showLyrics(true)
+        loadLyrics(true)
+    }
+
+    private fun loadLyrics(searchOnline: Boolean = false) {
         val entry = app.service?.currentEntry() ?: return
         lyricsColumn.removeAllViews()
-        lyricsColumn.add(app.text("Looking for lyrics…", 16f, Theme.c.muted, 600))
-        LyricsStore.load(app, entry.uri, entry.title, entry.artist) { found ->
+        lyricsColumn.add(app.text(if (searchOnline) "Searching online\u2026" else "Looking for lyrics\u2026", 16f, Theme.c.muted, 600))
+        val mode = when {
+            searchOnline -> OnlineMode.REFRESH
+            app.prefs.onlineLyrics -> OnlineMode.AUTO
+            else -> OnlineMode.OFF
+        }
+        LyricsStore.load(app, entry.uri, entry.title, entry.artist, entry.album, entry.durationMs, mode) { outcome ->
             if (shownUri == entry.uri || app.service?.currentEntry()?.uri == entry.uri) {
-                lyrics = found
+                lyrics = outcome.found?.lyrics
+                lyricsInfo = outcome.found
+                lyricsStatus = outcome.online
                 drawLyrics()
             }
         }
@@ -477,11 +493,32 @@ internal class NowPlaying(private val app: MainActivity) {
         lyricsBox.scrollTo(0, 0)
         val found = lyrics
         if (found == null) {
-            lyricsColumn.add(app.emptyState(R.drawable.ic_lyrics, "No lyrics yet",
-                "Add an .lrc or text file, or paste the words yourself.", "Add lyrics") { app.lyricsSheet() })
-            lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46))
+            val (title, detail) = when (lyricsStatus) {
+                OnlineStatus.OFF -> "No lyrics yet" to "Online lyrics are off. Add an .lrc or text file, paste the words yourself, or turn on online lyrics."
+                OnlineStatus.UNAVAILABLE -> "Couldn't reach the lyrics services" to "You may be offline. Lyrics that are found get saved on this phone."
+                OnlineStatus.NO_MATCH -> "No lyrics found" to "Nothing online matched this song. You can add them yourself."
+                else -> "No lyrics yet" to "Add an .lrc or text file, or paste the words yourself."
+            }
+            lyricsColumn.add(app.emptyState(R.drawable.ic_lyrics, title, detail, "Add lyrics") { app.lyricsSheet() })
+            when (lyricsStatus) {
+                OnlineStatus.OFF -> lyricsColumn.add(app.pillButton("Turn on online lyrics", R.drawable.ic_refresh, false) {
+                    app.prefs.onlineLyrics = true
+                    reloadLyrics()
+                }, MATCH, app.dp(46), top = 10)
+                OnlineStatus.UNAVAILABLE, OnlineStatus.NO_MATCH -> lyricsColumn.add(app.pillButton("Search online again", R.drawable.ic_refresh, false) {
+                    reloadLyrics(true)
+                }, MATCH, app.dp(46), top = 10)
+                else -> Unit
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30 && app.prefs.lyricsFolders.isEmpty()) {
+                lyricsColumn.add(app.pillButton("Allow lyric files in my music folder", R.drawable.ic_folder, false) {
+                    app.pickFolder(REQUEST_LYRICS_FOLDER)
+                }, MATCH, app.dp(46), top = 10)
+            }
+            lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46), top = 10)
             return
         }
+        lyricsInfo?.let { info -> lyricsColumn.add(app.text(info.caption(), 12f, Theme.c.muted, 650), bottom = 12) }
         for (line in found.lines) {
             val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
                 Theme.c.text, if (found.synced) 760 else 500)

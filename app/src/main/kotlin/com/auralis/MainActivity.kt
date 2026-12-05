@@ -17,7 +17,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -377,6 +376,12 @@ class MainActivity : Activity() {
 
     internal fun lyricsChanged() = nowPlaying.reloadLyrics()
 
+    /** Asks the online services again, even where an earlier search found nothing. */
+    internal fun lyricsSearchOnline() {
+        openNowPlaying()
+        nowPlaying.searchLyrics()
+    }
+
     // Library ---------------------------------------------------------------
 
     private fun audioPermission() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -488,6 +493,13 @@ class MainActivity : Activity() {
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 playFile(uri)
             }
+            REQUEST_LYRICS_FOLDER -> data?.data?.let { uri ->
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                prefs.lyricsFolders = prefs.lyricsFolders + uri.toString()
+                toast("Folder allowed for lyric files")
+                lyricsChanged()
+                current()?.refresh()
+            }
             REQUEST_LYRICS -> {
                 val uri = data?.data ?: return
                 val song = pendingLyrics ?: return
@@ -500,23 +512,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun readText(uri: Uri, limit: Int): String? {
-        val name = runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
-                if (it.moveToFirst()) it.getLong(0) else 0L
-            }
-        }.getOrNull() ?: 0L
-        if (name > limit * 4L) return null
-        return contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-            val buffer = CharArray(limit)
-            var used = 0
-            while (used < limit) {
-                val n = reader.read(buffer, used, limit - used)
-                if (n < 0) break
-                used += n
-            }
-            String(buffer, 0, used)
+    /** Reads a text file in whatever encoding it was saved in, or null when it is too large. */
+    private fun readText(uri: Uri, limit: Int): String? = contentResolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (out.size() <= limit * 4) {
+            val n = input.read(buffer)
+            if (n < 0) return@use LyricsText.decode(out.toByteArray()).take(limit)
+            out.write(buffer, 0, n)
         }
+        null
     }
 
     private fun playFile(uri: Uri) = withService {

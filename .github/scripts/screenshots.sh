@@ -17,11 +17,13 @@ set +o pipefail
 yes | "$SDKMANAGER" --licenses >/dev/null
 set -o pipefail
 "$SDKMANAGER" "$IMAGE" "emulator" "platform-tools" >/dev/null
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$AVDMANAGER" create avd --force -n shots -k "$IMAGE" -d pixel_5
 export PATH="$SDK/platform-tools:$PATH"
 "$SDK/emulator/emulator" -avd shots -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -memory 3072 > "$OUT/emulator.log" 2>&1 &
-adb wait-for-device
+timeout 120 adb wait-for-device || { echo "The emulator did not start:"; cat "$OUT/emulator.log"; exit 1; }
 for _ in $(seq 1 180); do
   [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
   sleep 3

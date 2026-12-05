@@ -315,6 +315,13 @@ internal fun MainActivity.lyricsSheet() {
             }
         }
     )
+    if (!LyricsStore.hasOwn(this, entry.title, entry.artist)) {
+        items.add(0, MenuItem(R.drawable.ic_search, "Search online") { lyricsSearchOnline() })
+        if (LyricsStore.showsOnline(entry.uri)) items.add(MenuItem(R.drawable.ic_close, "These online lyrics are wrong") {
+            LyricsStore.reject(this, entry.uri)
+            lyricsChanged()
+        })
+    }
     if (LyricsStore.hasOwn(this, entry.title, entry.artist)) {
         items.add(MenuItem(R.drawable.ic_delete, "Remove added lyrics", danger = true) {
             LyricsStore.remove(this, entry.title, entry.artist)
@@ -433,6 +440,7 @@ internal fun MainActivity.deleted(uris: List<Uri>) {
 internal const val REQUEST_DELETE = 31
 internal const val REQUEST_OPEN = 32
 internal const val REQUEST_LYRICS = 33
+internal const val REQUEST_LYRICS_FOLDER = 34
 internal const val REQUEST_AUDIO_PERMISSION = 41
 internal const val REQUEST_NOTIFICATION_PERMISSION = 42
 internal const val REQUEST_DELETE_PERMISSION = 43
@@ -440,6 +448,15 @@ internal const val REQUEST_DELETE_PERMISSION = 43
 internal fun Activity.pickDocument(type: String, request: Int) {
     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+    @Suppress("DEPRECATION")
+    startActivityForResult(intent, request)
+}
+
+/** Asks the listener to allow one folder; Android remembers the choice so lyric files in it can be read. */
+internal fun Activity.pickFolder(request: Int) {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
     @Suppress("DEPRECATION")
     startActivityForResult(intent, request)
 }
