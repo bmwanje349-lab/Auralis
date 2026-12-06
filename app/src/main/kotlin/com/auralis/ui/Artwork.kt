@@ -20,6 +20,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import android.view.View
@@ -31,9 +32,38 @@ import kotlin.math.max
 
 /** Reads a song's cover picture from the media library or the file itself. */
 internal object CoverArt {
+    /**
+     * The song's own picture, in this order: the one inside its file, one found online for it, and the library's
+     * picture for its album when the song truly has an album. A song without a cover of its own is left without
+     * one (and looked up online) rather than given the cover of some other song in the same folder.
+     */
     fun load(context: Context, uri: Uri, px: Int): Bitmap? {
-        if (px > 600) return embedded(context, uri, px) ?: thumbnail(context, uri, px)
-        return thumbnail(context, uri, px) ?: embedded(context, uri, px)
+        val albumCover = albumIsReal(context, uri)
+        if (px > 600) {
+            return embedded(context, uri, px) ?: downloaded(context, uri, px)
+                ?: if (albumCover) thumbnail(context, uri, px) else null
+        }
+        return (if (albumCover) thumbnail(context, uri, px) else null)
+            ?: embedded(context, uri, px) ?: downloaded(context, uri, px)
+    }
+
+    private fun albumIsReal(context: Context, uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DATA), null, null, null)?.use {
+                if (!it.moveToFirst()) return@use false
+                val folder = it.getString(1).orEmpty().substringBeforeLast('/', "").substringAfterLast('/')
+                ArtRules.isRealAlbum(it.getString(0), folder)
+            }
+        }.getOrNull() ?: false
+    }
+
+    /** A cover found online for this song and kept on the phone. */
+    private fun downloaded(context: Context, uri: Uri, px: Int): Bitmap? {
+        val key = MetaEngine.keyFor(uri) ?: return null
+        val file = ArtFiles.original(context, key)
+        if (!file.isFile) return null
+        return runCatching { decode(file.readBytes(), px) }.getOrNull()
     }
 
     private fun thumbnail(context: Context, uri: Uri, px: Int): Bitmap? {
@@ -174,6 +204,16 @@ internal object Artwork {
     private val executor = Executors.newFixedThreadPool(3) { r -> Thread(r, "Auralis-art").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
+    /** What a view was last asked to show. It lives on the view itself, so nothing here keeps a screen alive. */
+    private class Request(
+        val key: String, val uri: Uri?, val seed: String, val px: Int, val onLoaded: ((Bitmap?) -> Unit)?
+    )
+
+    /** Views that showed a placeholder for want of a cover, so a cover found online can be put in them. Main thread only. */
+    private val waiting = ArrayList<java.lang.ref.WeakReference<ImageView>>()
+
+    private fun keyOf(view: ImageView): String? = (view.tag as? Request)?.key
+
     private fun bucket(px: Int) = when { px <= 180 -> 160; px <= 420 -> 384; else -> 1080 }
 
     /** Shows the cover of [uri] in [view]; [seed] picks the placeholder colours. */
@@ -181,8 +221,8 @@ internal object Artwork {
         val size = bucket(px)
         val key = "$uri@$size"
         view.scaleType = ImageView.ScaleType.CENTER_CROP
-        if (view.tag == key && view.drawable != null && onLoaded == null) return
-        view.tag = key
+        if (keyOf(view) == key && view.drawable != null && onLoaded == null) return
+        view.tag = Request(key, uri, seed, px, onLoaded)
         val cached = if (uri == null) null else cache.get(key)
         if (cached != null) {
             view.setImageBitmap(cached)
@@ -190,6 +230,10 @@ internal object Artwork {
             return
         }
         view.setImageDrawable(PlaceholderCover(seed))
+        if (uri != null) {
+            waiting.removeAll { it.get() == null }
+            if (waiting.none { it.get() === view }) waiting.add(java.lang.ref.WeakReference(view))
+        }
         if (uri == null || synchronized(missing) { key in missing }) {
             onLoaded?.invoke(null)
             return
@@ -197,15 +241,36 @@ internal object Artwork {
         val context = view.context.applicationContext
         executor.execute {
             // Skip work for list rows that have already scrolled on to another song.
-            if (view.tag != key) return@execute
+            if (keyOf(view) != key) return@execute
             val bitmap = CoverArt.load(context, uri, size)
-            if (bitmap != null) cache.put(key, bitmap) else synchronized(missing) { missing.add(key) }
+            if (bitmap != null) {
+                cache.put(key, bitmap)
+            } else {
+                synchronized(missing) { missing.add(key) }
+                // Nothing of its own: ask the online catalogues once. The cover arrives through arrived().
+                MetaEngine.requestArt(context, uri)
+            }
             main.post {
-                if (view.tag == key) {
+                if (keyOf(view) == key) {
                     if (bitmap != null) view.setImageBitmap(bitmap)
                     onLoaded?.invoke(bitmap)
                 }
             }
+        }
+    }
+
+    /** A cover was found online for [uri]: forget that it had none and show it wherever it is waiting. Main thread. */
+    fun arrived(uri: Uri) {
+        val prefix = "$uri@"
+        synchronized(missing) { missing.removeAll { it.startsWith(prefix) } }
+        for (k in cache.snapshot().keys) if (k.startsWith(prefix)) cache.remove(k)
+        val views = waiting.mapNotNull { it.get() }
+        waiting.removeAll { it.get() == null }
+        for (view in views) {
+            val request = view.tag as? Request ?: continue
+            if (request.uri != uri) continue
+            view.tag = null
+            bind(view, request.uri, request.seed, request.px, request.onLoaded)
         }
     }
 

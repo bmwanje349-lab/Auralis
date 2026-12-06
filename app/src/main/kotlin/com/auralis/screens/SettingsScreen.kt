@@ -191,8 +191,30 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
             link(R.drawable.ic_delete, "Clear saved online lyrics", "Removes lyrics fetched online. Lyrics you added stay.") { clearOnlineLyrics() }
         }
 
+        section("Artwork") {
+            toggle("Find covers online",
+                "A song with no cover of its own is looked up on Deezer, iTunes and MusicBrainz by its artist and title. Covers that are found are saved on this phone.",
+                prefs.onlineArtwork) {
+                prefs.onlineArtwork = it
+                if (it) MetaEngine.kick(app)
+            }
+            toggle("Wi-Fi only", "Does not look for covers while you are on mobile data.", prefs.onlineWifiOnly) {
+                prefs.onlineWifiOnly = it
+                if (!it) MetaEngine.kick(app)
+            }
+            link(R.drawable.ic_refresh, "Look for covers again", "Tries the songs that had no cover once more") {
+                MetaEngine.lookAgain(app)
+                app.toast("Looking for covers")
+            }
+            link(R.drawable.ic_delete, "Clear covers found online", "Covers inside your songs stay") {
+                MetaEngine.clearDownloaded(app)
+                app.listsChanged()
+                app.toast("Online covers cleared")
+            }
+        }
+
         section("About") {
-            label("Auralis ${app.versionName()}", "Your music stays on your phone. No account and no tracking. Lyrics are only looked up online while you leave that on.")
+            label("Auralis ${app.versionName()}", "Your music stays on your phone. No account and no tracking. Lyrics and covers are only looked up online while you leave those on.")
             link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { fontLicence() }
         }
     }
@@ -306,7 +328,7 @@ internal fun MainActivity.welcomePage(top: Int, bottom: Int, done: () -> Unit): 
         add(accentSwatches(), MATCH, WRAP, top = 12)
         add(themeChips(), WRAP, WRAP, top = 14)
         add(pillButton("Get started", null, true, done), MATCH, dp(54), top = 28)
-        add(text("Auralis asks for permission to read your audio files. Your music never leaves your phone. To find lyrics, a song's title, artist, album and length are sent online. You can switch that off in Settings.", 12f, Theme.c.muted)
+        add(text("Auralis asks for permission to read your audio files. Your music never leaves your phone. To find lyrics and covers, a song's title, artist, album and length are sent online. You can switch that off in Settings.", 12f, Theme.c.muted)
             .apply { gravity = Gravity.CENTER }, top = 14)
     }
     return scroller(content).apply {

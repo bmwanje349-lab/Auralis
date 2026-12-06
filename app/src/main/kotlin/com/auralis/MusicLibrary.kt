@@ -109,20 +109,41 @@ internal object Library {
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-scan").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
+    /** The songs exactly as the phone's library lists them, before any artist was read out of a title. */
+    @Volatile private var rawTracks: List<MusicTrack> = emptyList()
+
     /** Rescans in the background; [done] gets true when the visible library changed. */
     fun refresh(context: Context, done: (Boolean) -> Unit) {
         val app = context.applicationContext
         executor.execute {
-            val result = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
-            if (result == null) {
+            val raw = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
+            if (raw == null) {
                 main.post { done(false) }
             } else {
+                rawTracks = raw
+                val result = MetaEngine.apply(app, raw)
                 val visible = LibraryFilter(app).apply(result)
                 val changed = !scanned || visible != data.tracks || result != data.all
                 if (changed) data = LibraryData(result, visible)
                 scanned = true
+                // The engine must know the songs before any cover view asks it for one.
+                MetaEngine.onLibrary(app, raw)
                 main.post { done(changed) }
             }
+        }
+    }
+
+    /** Shows the library again with what has been found out since the scan (an artist read from a title, say). */
+    fun reapply(context: Context, done: () -> Unit) {
+        val app = context.applicationContext
+        executor.execute {
+            val raw = rawTracks
+            if (raw.isNotEmpty()) {
+                val result = MetaEngine.apply(app, raw)
+                val visible = LibraryFilter(app).apply(result)
+                if (visible != data.tracks || result != data.all) data = LibraryData(result, visible)
+            }
+            main.post { done() }
         }
     }
 }

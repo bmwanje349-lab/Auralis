@@ -42,6 +42,14 @@ internal class Prefs(context: Context) {
     var onlineLyrics: Boolean
         get() = flag("online_lyrics", true)
         set(v) = put("online_lyrics", v)
+    /** Whether covers (and the artist of an untagged song) may be looked up online (Deezer, iTunes, MusicBrainz). */
+    var onlineArtwork: Boolean
+        get() = flag("online_artwork", true)
+        set(v) = put("online_artwork", v)
+    /** Keeps those lookups off mobile data. */
+    var onlineWifiOnly: Boolean
+        get() = flag("online_wifi_only", false)
+        set(v) = put("online_wifi_only", v)
     /** Folders the listener allowed Auralis to read lyric files from (document tree addresses). */
     var lyricsFolders: List<String>
         get() = p.getString("lyrics_folders", "")!!.split('\n').filter { it.isNotBlank() }

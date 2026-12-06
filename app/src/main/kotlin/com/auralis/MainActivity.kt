@@ -109,6 +109,15 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Titles and artists read from untagged songs arrive after the scan; the screens are drawn again with them. */
+    private val metaListener = object : MetaListener {
+        override fun onMetadataChanged() {
+            if (isDestroyed) return
+            listsChanged()
+            mini.update()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         Theme.init(this)
         themeInUse = Theme.resolved(this)
@@ -123,6 +132,7 @@ class MainActivity : Activity() {
         runCatching { startService(serviceIntent) }
         bound = bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
         runCatching { contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver) }
+        MetaEngine.addListener(metaListener)
 
         tab = savedInstanceState?.getInt(STATE_TAB) ?: TAB_HOME
         selectTab(tab)
@@ -602,6 +612,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        MetaEngine.removeListener(metaListener)
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         main.removeCallbacksAndMessages(null)
         service?.removeListener(listener)

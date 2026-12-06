@@ -158,7 +158,17 @@ internal object LyricsMatch {
         return CleanTitle(shown.ifBlank { fallback }, search.ifBlank { fallback }, fold(search.ifBlank { fallback }), versions, featured)
     }
 
-    private fun strip(raw: String, keepVersions: Boolean, versions: MutableSet<String>, featured: MutableList<String>): String {
+    /**
+     * A title as it should be shown: clutter such as "(Official Video)" or "[HD]" removed, while "(Live)",
+     * "(Remix)" and credited guests such as "(feat. Someone)" stay.
+     */
+    fun displayTitle(raw: String): String =
+        strip(raw, true, LinkedHashSet(), ArrayList(), true).ifBlank { raw.trim() }
+
+    private fun strip(
+        raw: String, keepVersions: Boolean, versions: MutableSet<String>, featured: MutableList<String>,
+        keepFeatures: Boolean = false
+    ): String {
         var text = bracket.replace(raw) { m ->
             val inner = m.groupValues[1].trim()
             val f = fold(inner)
@@ -166,8 +176,12 @@ internal object LyricsMatch {
             when {
                 isNoise(f) -> ""
                 featureStart.containsMatchIn(inner) -> {
-                    featured.addAll(artistNames(featureStart.replaceFirst(inner, "")))
-                    ""
+                    if (keepFeatures) {
+                        m.value
+                    } else {
+                        featured.addAll(artistNames(featureStart.replaceFirst(inner, "")))
+                        ""
+                    }
                 }
                 v.isNotEmpty() -> {
                     versions.addAll(v)
@@ -194,9 +208,11 @@ internal object LyricsMatch {
             }
             text = kept.joinToString(" - ")
         }
-        text = bareFeature.replace(text) { m ->
-            featured.addAll(artistNames(m.groupValues[1]))
-            ""
+        if (!keepFeatures) {
+            text = bareFeature.replace(text) { m ->
+                featured.addAll(artistNames(m.groupValues[1]))
+                ""
+            }
         }
         return spaces.replace(text, " ").trim().trimEnd('-').trim()
     }
