@@ -17,8 +17,17 @@ internal data class MusicTrack(
     val durationMs: Long,
     val dateAddedSeconds: Long
 ) {
+    /**
+     * The picture to show for this song. From Android 10 it is the song's own: its embedded cover (or a cover
+     * file in its folder). The album's shared picture is not used, because every song without an album tag sits
+     * in one album named after its folder, and the picture of one song there was shown for all of them.
+     */
     val albumArtUri: Uri?
-        get() = if (albumId > 0L) Uri.parse("content://media/external/audio/albumart/$albumId") else null
+        get() = when {
+            android.os.Build.VERSION.SDK_INT >= 29 -> uri
+            albumId > 0L -> Uri.parse("content://media/external/audio/albumart/$albumId")
+            else -> null
+        }
     val durationLabel: String
         get() {
             val total = (durationMs / 1000L).coerceAtLeast(0L)
