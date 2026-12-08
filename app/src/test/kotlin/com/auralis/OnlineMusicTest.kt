@@ -8,25 +8,19 @@ import org.junit.Test
 
 class OnlineMusicTest {
     private class MemoryCache : PageCache {
-        val pages = HashMap<String, Pair<String, Long>>()
+        val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
         var time = 1_000L
         override fun read(key: String) = pages[key]
         override fun write(key: String, body: String) { pages[key] = body to time }
     }
 
-    private fun entry(title: String, artist: String, artistLink: String = "https://music.apple.com/ug/artist/x/123456?uo=2") = """
-        {"im:name":{"label":"$title"},
-         "im:image":[{"label":"https://a.example/x/55x55bb.png"},{"label":"https://a.example/x/170x170bb.png"}],
-         "im:collection":{"im:name":{"label":"The Album"}},
-         "im:artist":{"label":"$artist","attributes":{"href":"$artistLink"}},
-         "id":{"label":"https://music.apple.com/ug/album/y/99?i=100","attributes":{"im:id":"100"}},
-         "link":[{"attributes":{"rel":"alternate","href":"https://music.apple.com/ug/album/y/99?i=100"}},
-                 {"attributes":{"rel":"enclosure","im:assetType":"preview","href":"https://a.example/p.m4a"}}],
-         "category":{"attributes":{"label":"African"}},
-         "im:releaseDate":{"label":"2026-11-20T00:00:00-07:00"}}
+    private fun entry(title: String, artist: String, id: Int = 100, genre: Int = 1203) = """
+        {"id":"$id","name":"$title","artistName":"$artist","artistId":"123456","releaseDate":"2026-11-20",
+         "artworkUrl100":"https://a.example/x/100x100bb.jpg","url":"https://music.apple.com/ug/album/y/99?i=$id",
+         "genres":[{"genreId":"$genre","name":"G"},{"genreId":"34","name":"Music"}]}
     """
 
-    private fun feed(vararg entries: String) = """{"feed":{"entry":[${entries.joinToString(",")}]}}"""
+    private fun feed(vararg entries: String) = """{"feed":{"results":[${entries.joinToString(",")}]}}"""
 
     private fun song(title: String, date: String, artistId: Long = 7) = """
         {"wrapperType":"track","kind":"song","trackId":1,"trackName":"$title","artistName":"Singer","artistId":$artistId,
@@ -36,63 +30,89 @@ class OnlineMusicTest {
 
     private fun results(vararg items: String) = """{"resultCount":${items.size},"results":[${items.joinToString(",")}]}"""
 
+    private fun music(answer: (String) -> HttpResult) =
+        OnlineMusic(HttpFetcher { answer(it) }, MemoryCache(), { 1_000L })
+
+    private fun countryOf(url: String) = url.substringAfter("/api/v2/").substringBefore('/')
+
     @Test fun readsAChartBestFirst() {
-        val songs = ItunesParser.chart(feed(entry("First", "A"), entry("Second", "B", "")))!!
+        val songs = AppleMusicParser.chart(feed(entry("First", "A"), entry("Second", "B", 101)))!!
         assertEquals(listOf("First", "Second"), songs.map { it.title })
-        val top = songs[0]
-        assertEquals(123456L, top.artistId)
-        assertEquals(100L, top.id)
-        assertEquals("https://a.example/p.m4a", top.previewUrl)
-        assertEquals("https://a.example/x/170x170bb.png", top.artUrl)
-        assertEquals("2026-11-20", top.released)
-        assertEquals("African", top.genre)
-        assertEquals(0L, songs[1].artistId)
+        assertEquals(123456L, songs[0].artistId)
+        assertEquals(setOf(1203), songs[0].genres)
+        assertTrue(AppleMusicParser.chart(feed())!!.isEmpty())
+        assertNull(AppleMusicParser.chart("<html>error</html>"))
     }
 
-    @Test fun readsAChartWithOneSongOrNone() {
-        assertEquals(1, ItunesParser.chart("""{"feed":{"entry":${entry("Only", "A")}}}""")!!.size)
-        assertTrue(ItunesParser.chart("""{"feed":{}}""")!!.isEmpty())
-        assertNull(ItunesParser.chart("<html>error</html>"))
+    @Test fun topHitsAreTheCountrysOwnAndGetPreviews() {
+        val chart = music {
+            if ("/lookup?" in it) HttpResult(200, results(song("S", "2026-01-01").replace("\"trackId\":1,", "\"trackId\":100,")))
+            else HttpResult(200, feed(entry(countryOf(it), "A")))
+        }.chart("ug", ChartGenres.ALL.id)
+        assertEquals("ug", chart.value!!.single().title)
+        assertEquals("https://a.example/p.m4a", chart.value!!.single().previewUrl)
     }
 
-    @Test fun chartAsksForTheCountryAndGenre() {
+    @Test fun aCountryWithoutAChartNeverGetsAnothers() {
         val asked = ArrayList<String>()
-        val music = OnlineMusic(HttpFetcher { asked.add(it); HttpResult(200, feed(entry("S", "A"))) }, MemoryCache(), { 1_000L })
-        music.chart("ug", 1203)
-        music.chart("ke", 0)
-        assertEquals("https://itunes.apple.com/ug/rss/topsongs/limit=50/genre=1203/json", asked[0])
-        assertEquals("https://itunes.apple.com/ke/rss/topsongs/limit=50/json", asked[1])
+        val chart = music { asked.add(it); HttpResult(404, "") }.chart("so", ChartGenres.ALL.id)
+        assertTrue(chart.value!!.isEmpty())
+        assertTrue(asked.all { "/so/" in it })
     }
 
-    @Test fun aSavedChartIsReusedAndShownWhenOffline() {
+    @Test fun aShorterListIsAskedForWhenTheLongOneFails() {
+        val chart = music {
+            if ("/100/" in it) HttpResult(-1, "") else HttpResult(200, feed(entry("S", "A")))
+        }.chart("us", ChartGenres.ALL.id)
+        assertEquals("S", chart.value!!.single().title)
+    }
+
+    @Test fun aGenreShowsOnlyThatGenre() {
+        val chart = music {
+            HttpResult(200, feed(entry("Rap", "A", 1, 18), entry("Pop", "B", 2, 14)))
+        }.chart("ug", 18)
+        assertEquals(listOf("Rap"), chart.value!!.map { it.title })
+    }
+
+    @Test fun continentAndWorldCombineTheirOwnCountries() {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        val service = music {
+            if ("/lookup?" in it) HttpResult(200, results())
+            else {
+                val code = countryOf(it)
+                asked.add(code)
+                HttpResult(200, feed(entry("Shared", "A", 1), entry("Only $code", "B", 2)))
+            }
+        }
+        val europe = service.chart("de", ChartGenres.CONTINENT)
+        assertEquals(listOf("Shared"), europe.value!!.map { it.title })
+        assertTrue(asked.all { Regions.of(it)?.place == "Europe" })
+        assertEquals(asked.size, europe.sources)
+        val world = service.chart("de", ChartGenres.INTERNATIONAL)
+        assertEquals(Regions.world.size, world.sources)
+    }
+
+    @Test fun oneAnswerIsNotAContinent() {
+        val chart = music {
+            if ("/ug/" in it) HttpResult(200, feed(entry("S", "A"))) else HttpResult(-1, "")
+        }.chart("ug", ChartGenres.CONTINENT)
+        assertNull(chart.value)
+        assertEquals(OnlineProblem.OFFLINE, chart.problem)
+    }
+
+    @Test fun aSavedChartIsShownWhenOffline() {
         var online = true
-        var calls = 0
-        val cache = MemoryCache()
         var time = 1_000L
-        val music = OnlineMusic(HttpFetcher {
-            calls++
+        val service = OnlineMusic(HttpFetcher {
             if (online) HttpResult(200, feed(entry("S", "A"))) else HttpResult(-1, "")
-        }, cache, { time })
-        music.chart("ug", 0)
-        music.chart("ug", 0)
-        assertEquals(1, calls)
+        }, MemoryCache(), { time })
+        service.chart("ug", 0)
         online = false
         time += 24L * 60 * 60 * 1000
-        val old = music.chart("ug", 0)
+        val old = service.chart("ug", 0)
         assertTrue(old.stale)
         assertEquals(1, old.value!!.size)
-        val none = music.chart("tz", 0)
-        assertNull(none.value)
-        assertEquals(OnlineProblem.OFFLINE, none.problem)
-    }
-
-    @Test fun aCountryWithoutAStoreGetsTheUsChart() {
-        val music = OnlineMusic(HttpFetcher {
-            if ("/us/" in it) HttpResult(200, feed(entry("Worldwide", "A"))) else HttpResult(400, "")
-        }, MemoryCache(), { 1_000L })
-        val chart = music.chart("so", 0)
-        assertEquals("us", chart.country)
-        assertEquals("Worldwide", chart.value!![0].title)
+        assertEquals(OnlineProblem.OFFLINE, service.chart("tz", 0).problem)
     }
 
     @Test fun artistPageSeparatesNewSongsFromHits() {
@@ -136,13 +156,14 @@ class OnlineMusicTest {
         assertEquals("us", ChartCountry.pick(null, null, null, ""))
     }
 
-    @Test fun genresSuitTheCountry() {
-        assertEquals(listOf("Top hits", "African"), ChartGenres.forCountry("ug").take(2).map { it.name })
-        assertEquals("Latin", ChartGenres.forCountry("mx")[1].name)
-        assertEquals("K-Pop", ChartGenres.forCountry("kr")[1].name)
-        assertEquals("Pop", ChartGenres.forCountry("us")[1].name)
-        val all = ChartGenres.forCountry("ug")
-        assertEquals(all.size, all.map { it.id }.distinct().size)
+    @Test fun chipsFollowTheCountry() {
+        fun first(code: String) = ChartGenres.forCountry(code).take(3).map { it.name }
+        assertEquals(listOf("Top hits", "African", "International"), first("ug"))
+        assertEquals(listOf("Top hits", "European", "International"), first("de"))
+        assertEquals(listOf("Top hits", "South American", "International"), first("br"))
+        assertEquals(listOf("Top hits", "African", "International", "Hip-Hop"),
+            ChartGenres.forCountry("ug", setOf(18)).map { it.name })
+        assertTrue(ChartCountry.choices.all { Regions.of(it) != null })
     }
 
     @Test fun recognisesASongTheListenerAlreadyHas() {

@@ -3,10 +3,13 @@ package com.auralis
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // The online Music page: charts per country and genre, artist search and artist pages.
-// Everything here is plain Kotlin so it can be tested without a phone. Data comes from Apple's
-// public iTunes chart feeds and Search API, which need no account and no key.
+// Everything here is plain Kotlin so it can be tested without a phone. Charts come from Apple Music's
+// public "most played" feeds; search, artists and previews from the iTunes API. No account or key.
 
 internal data class OnlineSong(
     val id: Long,
@@ -19,7 +22,8 @@ internal data class OnlineSong(
     val storeUrl: String,
     val genre: String,
     /** yyyy-MM-dd, or empty when not known. */
-    val released: String
+    val released: String,
+    val genres: Set<Int> = emptySet()
 )
 
 internal data class OnlineArtist(val id: Long, val name: String, val genre: String)
@@ -50,8 +54,10 @@ internal enum class OnlineProblem { OFFLINE, BUSY, UNAVAILABLE }
 /**
  * [value] is null only when there is a [problem]. [stale] means an older saved copy is being shown
  * because a fresh one could not be fetched. [country] is the store the answer really came from.
+ * [sources] is how many countries' charts were combined, or 0 for a single country.
  */
-internal class Loaded<T>(val value: T?, val problem: OnlineProblem?, val stale: Boolean, val country: String)
+internal class Loaded<T>(val value: T?, val problem: OnlineProblem?, val stale: Boolean, val country: String,
+                         val sources: Int = 0)
 
 /** Saved answers, so the page opens at once and still works without a connection. */
 internal interface PageCache {
@@ -62,9 +68,45 @@ internal interface PageCache {
 
 internal class ChartGenre(val id: Int, val name: String)
 
+/** A continent: what to call it and which countries' charts make up its chart. */
+internal class Region(val place: String, val adjective: String, val codes: List<String>, members: String) {
+    val members: Set<String> = members.split(' ').toSet()
+}
+
+internal object Regions {
+    private fun list(codes: String) = codes.split(' ')
+
+    private val all = listOf(
+        Region("Africa", "African", list("ng za ke gh ug tz eg ci cm sn ma rw"),
+            "ao bf bi bj bw cd cf cg ci cm cv dj dz eg eh er et ga gh gm gn gq gw ke km lr ls ly ma mg ml mr mu mw mz " +
+                "na ne ng re rw sc sd sh sl sn so ss st sz td tg tn tz ug yt za zm zw"),
+        Region("Europe", "European", list("gb de fr it es nl se pl ie pt"),
+            "ad al at ax ba be bg by ch cy cz de dk ee es fi fo fr gb gg gi gr hr hu ie im is it je li lt lu lv mc md " +
+                "me mk mt nl no pl pt ro rs ru se si sj sk sm ua va xk"),
+        Region("Asia", "Asian", list("jp in id ph th my sg vn kr hk ae sa"),
+            "ae af am az bd bh bn bt cn ge hk id il in iq ir jo jp kg kh kp kr kw kz la lb lk mm mn mo mv my np om ph " +
+                "pk ps qa sa sg sy th tj tl tm tr tw uz vn ye"),
+        Region("North America", "North American", list("us ca mx do gt cr jm"),
+            "ag ai aw bb bl bm bq bs bz ca cr cu cw dm do gd gl gp gt hn ht jm kn ky lc mf mq ms mx ni pa pm pr sv sx " +
+                "tc tt us vc vg vi"),
+        Region("South America", "South American", list("br ar co cl pe ec uy bo py"),
+            "ar bo br cl co ec fk gf gy pe py sr uy ve"),
+        Region("Oceania", "Oceanian", list("au nz fj pg"),
+            "as au ck fj fm gu ki mh mp nc nr nu nz pf pg pw sb tk to tv vu wf ws")
+    )
+
+    /** The big markets of every continent, for the international chart. */
+    val world = list("us gb de fr br mx ng za in jp au ca")
+
+    fun of(country: String): Region? = all.firstOrNull { country.lowercase() in it.members }
+}
+
 internal object ChartGenres {
+    const val CONTINENT = -1
+    const val INTERNATIONAL = -2
     val ALL = ChartGenre(0, "Top hits")
-    private val african = ChartGenre(1203, "African")
+    private val afrobeats = ChartGenre(100051, "Afrobeats")
+    private val amapiano = ChartGenre(42, "Amapiano")
     private val pop = ChartGenre(14, "Pop")
     private val hipHop = ChartGenre(18, "Hip-Hop")
     private val rnb = ChartGenre(15, "R&B")
@@ -79,22 +121,27 @@ internal object ChartGenres {
     private val jazz = ChartGenre(11, "Jazz")
     private val classical = ChartGenre(5, "Classical")
 
-    private val standard = listOf(pop, hipHop, rnb, dance, rock, country, african, latin, reggae, gospel, electronic, kpop, jazz, classical)
+    private val standard = listOf(pop, hipHop, rnb, dance, rock, country, afrobeats, amapiano, latin, reggae, gospel,
+        electronic, kpop, jazz, classical)
 
-    private val africa = ("ao bf bj bw cd cg ci cm cv dz eg et ga gh gm gn gw ke lr ly ma mg ml mr mu mw mz na ne ng rw sc sl " +
-        "sn st sz td tn tz ug za zm zw").split(' ').toSet()
     private val latinWorld = "ar bo br cl co cr do ec es gt hn mx ni pa pe py sv uy ve".split(' ').toSet()
 
-    /** The genres in the order that suits listeners in [code]. "Top hits" is always first. */
-    fun forCountry(code: String): List<ChartGenre> {
-        val first = when (code.lowercase()) {
-            in africa -> listOf(african, gospel, hipHop, reggae, rnb, pop, dance)
-            in latinWorld -> listOf(latin, pop, hipHop, dance, rock)
-            "kr" -> listOf(kpop, pop, hipHop, rnb)
-            "jm", "tt", "bb" -> listOf(reggae, hipHop, rnb, gospel, pop)
+    /**
+     * The country's own top hits, then its continent, then the world, then genres in the order that suits it.
+     * When [present] is known, only genres that really have a song in the country's chart are offered.
+     */
+    fun forCountry(code: String, present: Set<Int>? = null): List<ChartGenre> {
+        val region = Regions.of(code)
+        val first = when {
+            region?.place == "Africa" -> listOf(afrobeats, amapiano, gospel, hipHop, reggae, rnb, pop, dance)
+            code.lowercase() in latinWorld -> listOf(latin, pop, hipHop, dance, rock)
+            code.lowercase() == "kr" -> listOf(kpop, pop, hipHop, rnb)
+            code.lowercase() in listOf("jm", "tt", "bb") -> listOf(reggae, hipHop, rnb, gospel, pop)
             else -> emptyList()
         }
-        return listOf(ALL) + (first + standard).distinct()
+        val wide = listOfNotNull(ALL, region?.let { ChartGenre(CONTINENT, it.adjective) },
+            ChartGenre(INTERNATIONAL, "International"))
+        return wide + (first + standard).distinct().filter { present == null || it.id in present }
     }
 }
 
@@ -150,55 +197,70 @@ internal object ArtUrls {
     fun sized(url: String, px: Int): String = if (url.isEmpty()) url else url.replace(size, "/${px}x${px}bb.")
 }
 
-internal object ItunesParser {
-    private fun JSONObject.label(name: String): String = optJSONObject(name)?.optString("label", "").orEmpty()
+private fun day(date: String): String = if (date.length >= 10 && date[4] == '-') date.substring(0, 10) else ""
 
-    /** A value that is an array when there are several and a plain object when there is one. */
-    private fun many(value: Any?): List<JSONObject> = when (value) {
-        is JSONArray -> (0 until value.length()).mapNotNull { value.optJSONObject(it) }
-        is JSONObject -> listOf(value)
-        else -> emptyList()
-    }
+private fun https(url: String): String = if (url.startsWith("https://")) url else ""
 
-    private val trailingId = Regex("/(?:id)?(\\d{3,})(?:\\?|$)")
+private fun objects(array: JSONArray?): List<JSONObject> =
+    if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it) }
 
-    private fun day(date: String): String = if (date.length >= 10 && date[4] == '-') date.substring(0, 10) else ""
-
-    private fun https(url: String): String = if (url.startsWith("https://")) url else ""
-
-    /** The "top songs" feed of one country, best first. Null when the text is not that feed. */
+internal object AppleMusicParser {
+    /** The "most played" feed of one country, best first. Null when the text is not that feed. */
     fun chart(body: String): List<OnlineSong>? = runCatching {
-        val feed = JSONObject(body).getJSONObject("feed")
-        many(feed.opt("entry")).mapNotNull { entry ->
-            val title = entry.label("im:name")
+        objects(JSONObject(body).getJSONObject("feed").getJSONArray("results")).mapNotNull { o ->
+            val title = o.optString("name", "")
             if (title.isEmpty()) return@mapNotNull null
-            var preview = ""
-            var page = ""
-            for (link in many(entry.opt("link"))) {
-                val a = link.optJSONObject("attributes") ?: continue
-                val href = https(a.optString("href", ""))
-                if (a.optString("rel") == "enclosure" || a.optString("im:assetType") == "preview") preview = href
-                else if (page.isEmpty()) page = href
-            }
-            val artistLink = entry.optJSONObject("im:artist")?.optJSONObject("attributes")?.optString("href", "").orEmpty()
-            val pictures = many(entry.opt("im:image"))
+            // 34 is plain "Music", which every song carries.
+            val genres = objects(o.optJSONArray("genres")).filter { it.optString("genreId") != "34" }
             OnlineSong(
-                id = entry.optJSONObject("id")?.optJSONObject("attributes")?.optString("im:id")?.toLongOrNull() ?: 0L,
+                id = o.optString("id").toLongOrNull() ?: 0L,
                 title = title,
-                artist = entry.label("im:artist"),
-                artistId = trailingId.find(artistLink)?.groupValues?.get(1)?.toLongOrNull() ?: 0L,
-                album = entry.optJSONObject("im:collection")?.label("im:name").orEmpty(),
-                artUrl = https(pictures.lastOrNull()?.optString("label", "").orEmpty()),
-                previewUrl = preview,
-                storeUrl = page,
-                genre = entry.optJSONObject("category")?.optJSONObject("attributes")?.optString("label", "").orEmpty(),
-                released = day(entry.label("im:releaseDate"))
+                artist = o.optString("artistName", ""),
+                artistId = o.optString("artistId").toLongOrNull() ?: 0L,
+                album = "",
+                artUrl = https(o.optString("artworkUrl100", "")),
+                previewUrl = "",
+                storeUrl = https(o.optString("url", "")),
+                genre = genres.firstOrNull()?.optString("name").orEmpty(),
+                released = day(o.optString("releaseDate", "")),
+                genres = genres.mapNotNull { it.optString("genreId").toIntOrNull() }.toSet()
             )
         }
     }.getOrNull()
+}
 
+internal object CombinedChart {
+    private class Entry(val song: OnlineSong) {
+        var points = 0
+        var countries = 0
+    }
+
+    /**
+     * One chart out of many countries': a song earns more the higher it sits in each, and must be
+     * charting in at least two of them, so one country's local favourite does not pass as a wider hit.
+     */
+    fun merge(charts: List<List<OnlineSong>>, limit: Int = 50): List<OnlineSong> {
+        val all = LinkedHashMap<String, Entry>()
+        for (chart in charts) {
+            val seen = HashSet<String>()
+            chart.forEachIndexed { rank, song ->
+                val key = SongNames.key(song.title, song.artist)
+                if (seen.add(key)) {
+                    val entry = all.getOrPut(key) { Entry(song) }
+                    entry.points += (101 - rank).coerceAtLeast(1)
+                    entry.countries++
+                }
+            }
+        }
+        return all.values.filter { it.countries >= 2 }
+            .sortedWith(compareByDescending<Entry> { it.points }.thenByDescending { it.countries })
+            .take(limit).map { it.song }
+    }
+}
+
+internal object ItunesParser {
     private fun results(body: String): List<JSONObject>? = runCatching {
-        many(JSONObject(body).getJSONArray("results"))
+        objects(JSONObject(body).getJSONArray("results"))
     }.getOrNull()
 
     fun songs(body: String): List<OnlineSong>? = results(body)?.mapNotNull { o ->
@@ -256,7 +318,8 @@ internal class OnlineMusic(
     private val http: HttpFetcher,
     private val cache: PageCache,
     private val now: () -> Long = System::currentTimeMillis,
-    private val base: String = "https://itunes.apple.com"
+    private val base: String = "https://itunes.apple.com",
+    private val charts: String = "https://rss.marketingtools.apple.com"
 ) {
     private class Page(val body: String?, val code: Int, val stale: Boolean)
 
@@ -284,15 +347,65 @@ internal class OnlineMusic(
     /** Some countries have no store; those answer with 400 or 404 and get the US one instead. */
     private fun noStore(code: Int) = code == 400 || code == 404
 
+    private class Chart(val songs: List<OnlineSong>?, val stale: Boolean, val code: Int)
+
+    /** What one country is playing most. Never another country's list. */
+    private fun mostPlayed(country: String, force: Boolean): Chart {
+        val key = "most-played:$country"
+        val saved = cache.read(key)
+        val old = saved?.let { AppleMusicParser.chart(it.first) }
+        if (!force && saved != null && old != null && now() - saved.second in 0..CHART_MS) return Chart(old, false, 200)
+        var code = -1
+        // The long list sometimes times out on Apple's side while a shorter one answers at once.
+        for (limit in intArrayOf(100, 50, 25)) {
+            val answer = http.get("$charts/api/v2/${Urls.segment(country)}/music/most-played/$limit/songs.json")
+            code = answer.code
+            val songs = if (code == 200) AppleMusicParser.chart(answer.body) else null
+            if (!songs.isNullOrEmpty()) {
+                cache.write(key, answer.body)
+                return Chart(songs, false, 200)
+            }
+            if (noStore(code) || code == 429) break
+        }
+        return Chart(old, old != null, code)
+    }
+
+    /** The chart feed has no previews; the iTunes lookup adds them. Songs stay as they are if it fails. */
+    private fun withPreviews(country: String, songs: List<OnlineSong>): List<OnlineSong> {
+        val found = HashMap<Long, OnlineSong>()
+        for (store in listOf(country, FALLBACK).distinct()) {
+            val missing = songs.map { it.id }.filter { it > 0 && it !in found }
+            if (missing.isEmpty()) break
+            val url = "$base/lookup?id=${missing.joinToString(",")}&country=${Urls.encode(store)}"
+            val body = page(url, ARTIST_MS, false) { ItunesParser.songs(it) != null }.body ?: break
+            ItunesParser.songs(body)?.forEach { found[it.id] = it }
+        }
+        return songs.map { s -> found[s.id]?.let { s.copy(previewUrl = it.previewUrl, album = it.album) } ?: s }
+    }
+
+    private fun combined(country: String, codes: List<String>, force: Boolean): Loaded<List<OnlineSong>> {
+        val answers = fanOut.invokeAll(codes.map { code -> Callable { mostPlayed(code, force) } }, 30, TimeUnit.SECONDS)
+            .mapNotNull { runCatching { it.get() }.getOrNull() }
+        val got = answers.filter { it.songs != null }
+        // Too few countries would not be a fair picture of a continent or of the world.
+        if (got.size < (codes.size / 3).coerceAtLeast(2))
+            return failed(answers.firstOrNull { it.songs == null }?.code ?: -1, country)
+        val songs = CombinedChart.merge(got.map { it.songs.orEmpty() })
+        return Loaded(withPreviews(country, songs), null, got.any { it.stale }, country, got.size)
+    }
+
+    /** [genre] is Top hits, [ChartGenres.CONTINENT], [ChartGenres.INTERNATIONAL] or a genre number. */
     fun chart(country: String, genre: Int, force: Boolean = false): Loaded<List<OnlineSong>> {
-        val filter = if (genre > 0) "genre=$genre/" else ""
-        val url = "$base/${Urls.segment(country)}/rss/topsongs/limit=50/${filter}json"
-        val page = page(url, CHART_MS, force) { ItunesParser.chart(it) != null }
-        val songs = page.body?.let { ItunesParser.chart(it) }
-        val empty = songs != null && songs.isEmpty() && genre == 0
-        if (country != FALLBACK && (empty || (songs == null && noStore(page.code)))) return chart(FALLBACK, genre, force)
-        if (songs == null) return failed(page.code, country)
-        return Loaded(songs, null, page.stale, country)
+        if (genre == ChartGenres.CONTINENT) {
+            val region = Regions.of(country) ?: return Loaded(emptyList(), null, false, country)
+            return combined(country, (listOf(country) + region.codes).distinct(), force)
+        }
+        if (genre == ChartGenres.INTERNATIONAL) return combined(country, Regions.world, force)
+        val top = mostPlayed(country, force)
+        val songs = top.songs ?: return if (noStore(top.code)) Loaded(emptyList(), null, false, country)
+        else failed(top.code, country)
+        val wanted = if (genre == ChartGenres.ALL.id) songs else songs.filter { genre in it.genres }
+        return Loaded(withPreviews(country, wanted), null, top.stale, country)
     }
 
     private fun <T> list(country: String, path: String, keepMs: Long, force: Boolean,
@@ -340,5 +453,6 @@ internal class OnlineMusic(
         const val CHART_MS = 3L * 60 * 60 * 1000
         const val SEARCH_MS = 30L * 60 * 1000
         const val ARTIST_MS = 6L * 60 * 60 * 1000
+        val fanOut = Executors.newFixedThreadPool(6) { r -> Thread(r, "Auralis-charts").apply { isDaemon = true } }
     }
 }

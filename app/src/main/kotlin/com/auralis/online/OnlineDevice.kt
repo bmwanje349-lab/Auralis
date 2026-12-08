@@ -52,7 +52,7 @@ private class FileCache(private val folder: File) : PageCache {
 }
 
 internal object Online {
-    private val executor = Executors.newFixedThreadPool(2) { r -> Thread(r, "Auralis-online").apply { isDaemon = true } }
+    private val executor = Executors.newFixedThreadPool(3) { r -> Thread(r, "Auralis-online").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private var music: OnlineMusic? = null
 

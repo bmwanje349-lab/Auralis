@@ -115,6 +115,8 @@ open "musicfind:Azawi";     shot 31-music-search 14
 adb shell am force-stop "$PKG"
 adb shell "run-as $PKG sed -i 's#</map>#<string name=\"chart_country\">ug</string></map>#' shared_prefs/auralis.prefs.xml"
 open "music";               shot 32-music-uganda 14
+tap "African";              shot 34-music-african 25
+tap "International";        shot 35-music-international 25
 
 prefs 1 1
 open "music";               shot 33-dark-music 14

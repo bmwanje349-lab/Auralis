@@ -33,6 +33,9 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     /** Answers that arrive after the page has moved on are ignored. */
     private var wanted = 0
     private var shownCountry = ""
+    /** Genres that have songs in [presentFor]'s chart, once it has loaded. */
+    private var present: Set<Int>? = null
+    private var presentFor = ""
 
     private fun country(): String = app.prefs.chartCountry.ifEmpty { Online.detectedCountry(app) }
 
@@ -96,7 +99,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
 
     private fun buildChips(code: String) {
         chips.removeAllViews()
-        chips.addView(app.strip(20, 8, ChartGenres.forCountry(code).map { g ->
+        chips.addView(app.strip(20, 8, ChartGenres.forCountry(code, present.takeIf { presentFor == code }).map { g ->
             app.chip(g.name, g.id == genre) {
                 if (genre != g.id) {
                     genre = g.id
@@ -104,6 +107,13 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
                 }
             }
         }))
+    }
+
+    /** Rebuilds the strip and keeps its sideways position. */
+    private fun showChips(code: String) {
+        val before = (chips.getChildAt(0) as? android.widget.HorizontalScrollView)?.scrollX ?: 0
+        buildChips(code)
+        chips.getChildAt(0)?.let { strip -> strip.post { strip.scrollTo(before, 0) } }
     }
 
     private fun start(): Int {
@@ -119,10 +129,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         shownCountry = code
         place.text = "${ChartCountry.flag(code)} ${Online.countryName(code)} ▾"
         chips.visibility = View.VISIBLE
-        // Keep the sideways position of the genre strip when a genre is tapped.
-        val before = (chips.getChildAt(0) as? android.widget.HorizontalScrollView)?.scrollX ?: 0
-        buildChips(code)
-        chips.getChildAt(0)?.let { strip -> strip.post { strip.scrollTo(before, 0) } }
+        showChips(code)
         val request = start()
         body.add(app.loadingShapes(true))
         Online.load(app, { it.chart(code, chosen, force) }) { result ->
@@ -141,15 +148,25 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         }
         val genreName = ChartGenres.forCountry(asked).firstOrNull { it.id == chosen }?.name ?: ChartGenres.ALL.name
         if (songs.isEmpty()) {
-            body.add(app.emptyState(R.drawable.ic_chart, "No $genreName chart yet",
-                "There is not enough listening in ${Online.countryName(result.country)} for this genre. Try another one."))
+            body.add(app.emptyState(R.drawable.ic_chart, "No $genreName chart right now",
+                "Apple Music has no $genreName list for ${Online.countryName(asked)} at the moment."))
             return
         }
-        if (result.country != asked) note("Charts are not available for ${Online.countryName(asked)} yet, so these are from the United States.")
-        else if (result.stale) note("No connection. Showing the last chart saved on your phone.")
+        if (chosen == ChartGenres.ALL.id) {
+            present = songs.flatMap { it.genres }.toSet()
+            presentFor = asked
+            showChips(asked)
+        }
+        if (result.stale) note("Couldn't refresh. Showing a chart saved earlier on your phone.")
 
         val top = songs[0]
-        val badge = "#1 " + (if (chosen == 0) "IN ${Online.countryName(result.country).uppercase()}" else genreName.uppercase())
+        val region = Regions.of(asked)
+        val badge = "#1 " + when (chosen) {
+            ChartGenres.ALL.id -> "IN ${Online.countryName(asked).uppercase()}"
+            ChartGenres.CONTINENT -> "IN ${region?.place.orEmpty().uppercase()}"
+            ChartGenres.INTERNATIONAL -> "WORLDWIDE"
+            else -> genreName.uppercase()
+        }
         val buttons = ArrayList<View>()
         val owned = OwnedSongs.find(top) != null
         if (owned) buttons.add(app.glassButton("Play", R.drawable.ic_play, true) { app.playOnline(top) })
@@ -186,7 +203,12 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
             body.add(app.sectionTitle(if (chosen == 0) "Top ${songs.size}" else "Top ${songs.size} $genreName"))
             rest.forEachIndexed { i, song -> addRow(song, i + 4) }
         }
-        body.add(app.onlineCredit())
+        val from = when (chosen) {
+            ChartGenres.CONTINENT -> "Combined from the Apple Music charts of ${result.sources} ${region?.adjective} countries."
+            ChartGenres.INTERNATIONAL -> "Combined from the Apple Music charts of ${result.sources} countries worldwide."
+            else -> "Most played on Apple Music in ${Online.countryName(asked)}."
+        }
+        body.add(app.onlineCredit("$from Covers and previews courtesy of iTunes."))
     }
 
     private fun note(text: String) {

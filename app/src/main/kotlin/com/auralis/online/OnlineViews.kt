@@ -211,8 +211,8 @@ internal fun MainActivity.problemState(problem: OnlineProblem?, retry: () -> Uni
         "This list is not available right now.", "Try again", retry)
 }
 
-internal fun MainActivity.onlineCredit(): TextView =
-    text("Charts, covers and previews provided courtesy of iTunes.", 11.5f, Theme.c.muted).apply {
+internal fun MainActivity.onlineCredit(note: String = "Charts, covers and previews provided courtesy of iTunes."): TextView =
+    text(note, 11.5f, Theme.c.muted).apply {
         gravity = Gravity.CENTER
         setPadding(dp(24), dp(22), dp(24), dp(8))
     }

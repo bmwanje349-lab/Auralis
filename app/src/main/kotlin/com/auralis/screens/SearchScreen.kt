@@ -132,45 +132,21 @@ internal class SearchScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    /** The way into the online Music page: what is popular where the listener is. */
-    private fun musicCard(): View = android.widget.FrameLayout(app).apply {
-        val code = app.prefs.chartCountry.ifEmpty { Online.detectedCountry(app) }
-        roundCorners(24)
-        background = app.accentFill(24)
-        addView(View(app).apply { background = PlaceholderCover("Music", false); alpha = 0.35f },
-            android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
-        addView(app.row {
-            setPadding(dp(20), dp(18), dp(18), dp(18))
-            add(app.column {
-                add(app.text("Music", 26f, 0xFFFFFFFF.toInt(), 780, 1))
-                add(app.text("${ChartCountry.flag(code)} Top songs in ${Online.countryName(code)}", 13.5f,
-                    0xFFFFFFFF.toInt(), 700, 2), top = 8)
-                add(app.text("Charts by genre · Find any artist", 12f, 0xDDFFFFFF.toInt(), 550, 1), top = 5)
-            }, 0, WRAP, 1f, right = 12)
-            add(app.icon(R.drawable.ic_chart, 0xFFFFFFFF.toInt()).apply {
-                background = app.box(0x40FFFFFF, 30)
-                setPadding(dp(16), dp(16), dp(16), dp(16))
-            }, dp(60), dp(60))
-        }, android.widget.FrameLayout.LayoutParams(MATCH, WRAP))
-        contentDescription = "Music"
-        setOnClickListener { app.openMusic() }
-    }
-
     private fun renderStart(data: LibraryData) {
-        results.add(musicCard(), left = 20, right = 20, top = 10)
         val recent = app.prefs.searches
         if (recent.isNotEmpty()) {
             results.add(app.sectionTitle("Recent searches", "Clear") { app.prefs.searches = emptyList(); render() })
             results.add(app.strip(20, 8, recent.map { q -> app.chip(q, false) { field.setText(q); field.setSelection(q.length) } }))
         }
-        val genres = data.genres.filter { !it.name.equals("Music", true) }.sortedByDescending { it.tracks.size }.take(10)
-        val browse: List<Pair<String, () -> Unit>> = if (genres.isNotEmpty())
+        val genres = data.genres.sortedByDescending { it.tracks.size }.take(10)
+        val found: List<Pair<String, () -> Unit>> = if (genres.isNotEmpty())
             genres.map { g -> g.name to { app.openGroup(g, GroupKind.GENRE) } }
         else data.artists.filter { !it.name.equals("Music", true) }.sortedByDescending { it.tracks.size }.take(10).map { g -> g.name to { app.openGroup(g, GroupKind.ARTIST) } }
-        if (browse.isEmpty()) {
-            results.add(app.emptyState(R.drawable.ic_search, "Search your music", "Find any song, artist, album or playlist."))
-            return
-        }
+        // The Music tile keeps its own place among the others and opens the online charts.
+        val online: () -> Unit = { app.openMusic() }
+        val browse = if (found.any { it.first.equals("Music", true) })
+            found.map { if (it.first.equals("Music", true)) it.first to online else it }
+        else listOf("Music" to online) + found
         results.add(app.sectionTitle(if (genres.isNotEmpty()) "Browse genres" else "Browse artists"))
         browse.chunked(2).forEach { pair ->
             results.add(app.row {
@@ -187,6 +163,7 @@ internal class SearchScreen(app: MainActivity) : Screen(app) {
         addView(View(app).apply { background = PlaceholderCover(name, false) }, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
         addView(app.text(name, 15f, 0xFFFFFFFF.toInt(), 760, 2).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) },
             android.widget.FrameLayout.LayoutParams(MATCH, WRAP, android.view.Gravity.BOTTOM))
+        contentDescription = name
         setOnClickListener { open() }
     }
 
