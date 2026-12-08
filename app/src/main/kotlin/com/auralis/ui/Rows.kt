@@ -29,6 +29,9 @@ internal abstract class Screen(protected val app: MainActivity) {
     /** The current song or the play state changed. */
     open fun playbackChanged() {}
 
+    /** An online preview started or stopped. */
+    open fun previewChanged() {}
+
     /** The multi-selection changed. */
     open fun selectionChanged() {}
 

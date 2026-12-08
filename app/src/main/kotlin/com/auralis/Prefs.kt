@@ -54,6 +54,10 @@ internal class Prefs(context: Context) {
     var lyricsFolders: List<String>
         get() = p.getString("lyrics_folders", "")!!.split('\n').filter { it.isNotBlank() }
         set(v) = p.edit().putString("lyrics_folders", v.distinct().joinToString("\n")).apply()
+    /** The country whose charts the Music page shows; empty follows the phone. */
+    var chartCountry: String
+        get() = p.getString("chart_country", "")!!
+        set(v) = p.edit().putString("chart_country", v).apply()
     var searches: List<String>
         get() = p.getString("searches", "")!!.split('\n').filter { it.isNotBlank() }
         set(v) = p.edit().putString("searches", v.take(8).joinToString("\n")).apply()

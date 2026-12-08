@@ -104,7 +104,20 @@ adb shell input swipe 540 1700 540 500 300; shot 17-effects-more 3
 open "queue:0";     shot 18-queue 9
 open "menu:2";      shot 19-song-menu 6
 open "settings";    shot 20-settings 5
+# The online Music page, with real charts from the internet.
+open "music";               shot 26-music 14
+adb shell input swipe 540 1800 540 500 300; shot 27-music-chart 5
+open "music";  sleep 12;    tap "Preview"; shot 28-music-preview 6
+open "artist:Rema";         shot 29-artist 16
+adb shell input swipe 540 1800 540 500 300; shot 30-artist-songs 5
+open "musicfind:Azawi";     shot 31-music-search 14
+# Another country must give other charts.
+adb shell am force-stop "$PKG"
+adb shell "run-as $PKG sed -i 's#</map>#<string name=\"chart_country\">ug</string></map>#' shared_prefs/auralis.prefs.xml"
+open "music";               shot 32-music-uganda 14
+
 prefs 1 1
+open "music";               shot 33-dark-music 14
 open "mini:3";      shot 21-dark-home 7
 open "play:6";      shot 22-dark-now-playing 9
 open "sound:0";     shot 23-dark-equalizer 6

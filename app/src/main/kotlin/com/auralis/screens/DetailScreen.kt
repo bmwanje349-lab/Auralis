@@ -140,6 +140,9 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             add(app.pillButton("Shuffle", R.drawable.ic_shuffle, false) { app.shuffle(tracks()) }, 0, dp(48), 1f, left = 5)
         }, left = 20, right = 20, top = 18, bottom = 10)
         if (s is DetailSource.Group && s.kind == GroupKind.ARTIST) {
+            headerBox.add(app.pillButton("Latest songs and hits online", R.drawable.ic_chart, false) {
+                app.openOnlineArtist(0L, title())
+            }, MATCH, app.dp(46), left = 20, right = 20, bottom = 8)
             val albums = Library.data.albums.filter { g -> g.tracks.any { it.artist == s.key } }
             if (albums.size > 1) {
                 headerBox.add(app.sectionTitle("Albums"))

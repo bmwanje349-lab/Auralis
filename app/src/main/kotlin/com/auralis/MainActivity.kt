@@ -53,6 +53,11 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var navigation: LinearLayout
     private lateinit var mini: MiniPlayer
+    private lateinit var previewBar: PreviewBar
+    /** The 30 second previews of the online Music page. */
+    internal val preview: PreviewPlayer by lazy {
+        PreviewPlayer(this, { previewChanged() }, { toast("That preview could not be played") })
+    }
     private lateinit var nowPlaying: NowPlaying
     private lateinit var snack: TextView
     private var welcome: View? = null
@@ -96,6 +101,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (!resumed) return
             mini.tick()
+            previewBar.tick()
             nowPlaying.tick()
             main.postDelayed(this, 200L)
         }
@@ -148,12 +154,14 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(Theme.c.bg) }
         content = FrameLayout(this)
         mini = MiniPlayer(this)
+        previewBar = PreviewBar(this)
         navigation = row {
             gravity = Gravity.TOP
             setBackgroundColor(Theme.c.surface)
         }
         shell = column {
             add(content, MATCH, 0, 1f)
+            add(previewBar.view, MATCH, WRAP, left = 10, right = 10, top = 4)
             add(mini.view, MATCH, WRAP, left = 10, right = 10, top = 4, bottom = 8)
             add(View(context).apply { setBackgroundColor(Theme.c.line) }, MATCH, dp(1))
             add(navigation)
@@ -313,6 +321,16 @@ class MainActivity : Activity() {
     internal fun openSmartList(list: SmartList) = push(DetailScreen(this, DetailSource.Smart(list)))
     internal fun openPlaylist(name: String) = push(DetailScreen(this, DetailSource.Playlist(name)))
     internal fun openSettings() = push(SettingsScreen(this))
+    internal fun openMusic(query: String = "") = push(MusicScreen(this, query))
+    internal fun openOnlineArtist(id: Long, name: String) {
+        sheets.closeAll()
+        push(OnlineArtistScreen(this, id, name))
+    }
+
+    private fun previewChanged() {
+        previewBar.update()
+        current()?.previewChanged()
+    }
 
     internal fun openLibrary(section: Int) {
         selectTab(TAB_LIBRARY)
@@ -566,6 +584,9 @@ class MainActivity : Activity() {
                 "search" -> selectTab(TAB_SEARCH)
                 "sound" -> { selectTab(TAB_SOUND); (tabScreens[TAB_SOUND] as? SoundScreen)?.showTab(argument) }
                 "settings" -> { selectTab(TAB_HOME); openSettings() }
+                "music" -> { selectTab(TAB_SEARCH); openMusic() }
+                "musicfind" -> { selectTab(TAB_SEARCH); openMusic(parts.getOrNull(1).orEmpty()) }
+                "artist" -> { selectTab(TAB_SEARCH); openOnlineArtist(0L, parts.getOrNull(1).orEmpty()) }
                 "album" -> Library.data.albums.getOrNull(argument)?.let { openGroup(it, GroupKind.ALBUM) }
                 "play" -> { connected.playQueue(songs, argument, false); main.postDelayed({ openNowPlaying() }, 900L) }
                 "queue" -> { connected.playQueue(songs, argument, false); main.postDelayed({ queueSheet() }, 900L) }
@@ -600,6 +621,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         main.removeCallbacks(ticker)
+        preview.stop()
         nowPlaying.stopVisuals()
         super.onPause()
     }
@@ -613,6 +635,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         MetaEngine.removeListener(metaListener)
+        preview.stop()
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         main.removeCallbacksAndMessages(null)
         service?.removeListener(listener)

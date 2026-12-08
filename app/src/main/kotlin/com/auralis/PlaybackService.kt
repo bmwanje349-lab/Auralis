@@ -1607,7 +1607,7 @@ class PlaybackService : Service() {
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && (pausedForFocus || isPlaying())
                 outputTrack?.pause()
                 releaseWakeLock()
                 persistSession()
