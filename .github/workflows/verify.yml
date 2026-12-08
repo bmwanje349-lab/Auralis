@@ -10,13 +10,12 @@ jobs:
   native-reference-tests:
     runs-on: ubuntu-latest
     steps:
+      # actions/checkout signs in with the run's own token, which a private repository needs.
       - name: Checkout this repository only
-        shell: bash
-        run: |
-          git init auralis
-          git -C auralis remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git -C auralis fetch --depth=1 origin "${GITHUB_SHA}"
-          git -C auralis checkout --detach FETCH_HEAD
+        uses: actions/checkout@v4
+        with:
+          path: auralis
+          persist-credentials: false
       - name: Compile native DSP and run reference tests
         run: |
           cmake -S auralis/app/src/main/cpp -B auralis/build-native -DCMAKE_BUILD_TYPE=Release
@@ -26,13 +25,12 @@ jobs:
   android-debug-build:
     runs-on: ubuntu-latest
     steps:
+      # actions/checkout signs in with the run's own token, which a private repository needs.
       - name: Checkout this repository only
-        shell: bash
-        run: |
-          git init auralis
-          git -C auralis remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git -C auralis fetch --depth=1 origin "${GITHUB_SHA}"
-          git -C auralis checkout --detach FETCH_HEAD
+        uses: actions/checkout@v4
+        with:
+          path: auralis
+          persist-credentials: false
       - name: Install supported JDK 17
         shell: bash
         run: |
@@ -98,13 +96,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # actions/checkout signs in with the run's own token, which a private repository needs.
       - name: Checkout this repository only
-        shell: bash
-        run: |
-          git init auralis
-          git -C auralis remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git -C auralis fetch --depth=1 origin "${GITHUB_SHA}"
-          git -C auralis checkout --detach FETCH_HEAD
+        uses: actions/checkout@v4
+        with:
+          path: auralis
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: auralis-2.1.0-${{ github.sha }}
