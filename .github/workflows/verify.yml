@@ -24,6 +24,8 @@ jobs:
 
   android-debug-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       # actions/checkout signs in with the run's own token, which a private repository needs.
       - name: Checkout this repository only
@@ -77,19 +79,27 @@ jobs:
           Version: 2.1.0 (versionCode 21)
           Variants: debug, release (unsigned)
           INFO
-      - name: Upload APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: auralis-2.1.0-${{ github.sha }}
-          path: |
-            auralis/app/build/outputs/apk/debug/app-debug.apk
-            auralis/app/build/outputs/apk/release/app-release-unsigned.apk
-            auralis/AURALIS-BUILD-INFO.txt
-            auralis/AURALIS-SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
+      - name: Publish APKs as a private GitHub prerelease
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="auralis-build-${GITHUB_SHA}"
+          gh release create "$TAG" \
+            auralis/app/build/outputs/apk/debug/app-debug.apk \
+            auralis/app/build/outputs/apk/release/app-release-unsigned.apk \
+            auralis/AURALIS-BUILD-INFO.txt \
+            auralis/AURALIS-SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Auralis 2.1.0 build ${GITHUB_SHA:0:7}" \
+            --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug APK and unsigned release APK." \
+            --prerelease
 
   emulator-screens:
+    if: github.event_name != 'pull_request'
     needs: android-debug-build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -102,10 +112,15 @@ jobs:
         with:
           path: auralis
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: auralis-2.1.0-${{ github.sha }}
-          path: apk
+      - name: Download APK from the build prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p apk
+          gh release download "auralis-build-${GITHUB_SHA}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "app-debug.apk" \
+            --dir apk
       - name: Allow hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -116,13 +131,21 @@ jobs:
           command -v ffmpeg >/dev/null || { sudo apt-get update; sudo apt-get install -y ffmpeg; }
           APK=$(find apk -name app-debug.apk | head -n 1)
           bash auralis/.github/scripts/screenshots.sh "$APK" "$PWD/shots"
-      - name: Upload screenshots
+      - name: Attach screenshots to the build prerelease
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: auralis-screens-${{ github.sha }}
-          path: shots
-          retention-days: 14
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d shots ] && find shots -type f -print -quit | grep -q .; then
+            ARCHIVE="${RUNNER_TEMP}/auralis-screens-${GITHUB_SHA}.zip"
+            (cd shots && zip -qr "$ARCHIVE" .)
+            gh release upload "auralis-build-${GITHUB_SHA}" "$ARCHIVE" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "No emulator screenshots were generated; skipping screenshot asset."
+          fi
       - name: Publish screenshots to a scratch branch
         if: always()
         env:
