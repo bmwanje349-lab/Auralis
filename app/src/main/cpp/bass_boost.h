@@ -23,7 +23,6 @@ namespace auralis {
  *     headphones. A gentle dip around 350 Hz clears the boxy region the extra bass would otherwise
  *     cloud, a presence lift around 3 kHz keeps vocals forward, and a small high-shelf lift at 8 kHz
  *     keeps the added weight from sounding dull. All three scale with the strength.
- *  6. A soft peak guard, so the extra energy never hard-clips.
  *
  * Disabled, the stage is bit-exact pass-through and uses no CPU. Enabling, disabling and changing
  * the amount are smoothed, so there are no clicks. Call all methods from the DSP thread.

@@ -120,47 +120,6 @@ int main() {
     check(near(monoInput[0],0.25) && near(monoInput[1],0.25),
           "Mono uses (L+R)/2 and writes the average to both channels");
 
-    // Limiter: native linked stereo peak detector, shared envelope/applied-gain state,
-    // scalar tail, four-frame vector update and gain-protection ceiling.
-    Limiter limiter;
-    limiter.configure(true,LimiterPath::HardCeiling,1.0);
-    for(int i=0;i<128;++i) limiter.advance(0.5);
-    check(near(limiter.targetGain(),0.5) && near(limiter.gain(),0.5),
-          "Limiter scalar attack reaches the 0.5 target in 128 frames at 1/256 per frame");
-    const double beforeRelease=limiter.gain();
-    limiter.advance(1.0);
-    check(near(limiter.targetGain(),0.5+1.0/16384.0) &&
-          near(limiter.gain(),beforeRelease+1.0/16384.0),
-          "Limiter envelope and applied gain recover at 1/16384 per scalar frame");
-    limiter.reset();
-    float linked[] = {0.25f,2.0f};
-    limiter.process(linked,1);
-    check(near(limiter.gain(),1.0-1.0/256.0) &&
-          near(linked[0],0.25*(1.0-1.0/256.0)) &&
-          near(linked[1],2.0*(1.0-1.0/256.0)),
-          "Limiter links left/right peak and applies the same scalar gain to both channels");
-    limiter.reset();
-    float vectorGroup[] = {2.0f,0.25f,0.5f,1.0f,0.25f,0.1f,0.3f,0.5f};
-    limiter.process(vectorGroup,4);
-    const double vectorGain=1.0-4.0/256.0;
-    check(near(limiter.targetGain(),0.5) && near(limiter.gain(),vectorGain) &&
-          near(vectorGroup[0],2.0*vectorGain) && near(vectorGroup[7],0.5*vectorGain),
-          "Limiter four-frame vector path uses linked eight-sample peak and four scalar attack steps");
-    limiter.reset();
-    limiter.configure(true,LimiterPath::ConfigurableThreshold,0.5);
-    float configurable[] = {1.0f,0.25f};
-    limiter.process(configurable,1);
-    check(near(limiter.targetGain(),0.5) && near(limiter.gain(),1.0-1.0/256.0),
-          "Limiter configurable path derives target as threshold divided by linked peak");
-    limiter.configure(true,LimiterPath::HardCeiling,1.0);
-    check(near(limiter.gain(),1.0-1.0/256.0),
-          "Limiter hard and configurable paths share one native envelope/applied-gain state");
-    check(near(Limiter::kAttackStep,1.0/256.0) &&
-          near(Limiter::kReleaseStep,1.0/16384.0) &&
-          near(Limiter::kVectorAttackStep,4.0/256.0) &&
-          near(Limiter::kVectorReleaseStep,4.0/16384.0),
-          "Limiter scalar and four-frame vector coefficients match recovered processing widths");
-
     // EQ: calculate each supplied coefficient family and compare normalized coefficients.
     constexpr double pi=3.1415926535897932384626433832795;
     const int sr=48000, hz=1000;
@@ -269,19 +228,17 @@ int main() {
     check(!pipeline.setEqBand(0,true,4,90,0.01,6.0,0),"Pipeline rejects EQ Q outside recovered range");
     pipeline.setMono(false);
     pipeline.setBalance(false,0.0);
-    pipeline.setLimiter(false,LimiterPath::HardCeiling);
     check(pipeline.enqueueInput(block,1),"Pipeline accepts decoded audio");
     check(pipeline.processOne()==1,"Native DSP stage processes one block");
     float rendered[2]{};
     check(pipeline.dequeueOutput(rendered,1)==1 && near(rendered[0],2.0) && near(rendered[1],-1.0),
           "Pipeline output matches recovered StereoWide transform");
 
-    // Poweramp's internal DSPI callback order is StereoWide -> Mono -> Balance -> Limiter.
+    // Poweramp's internal DSPI callback order is StereoWide -> Mono -> Balance.
     AudioPipeline spatialOrderPipeline(48000);
     spatialOrderPipeline.setStereoWide(true,100.0);
     spatialOrderPipeline.setMono(true);
     spatialOrderPipeline.setBalance(true,1.0);
-    spatialOrderPipeline.setLimiter(false,LimiterPath::HardCeiling);
     float spatialOrderInput[]={1.0f,0.0f};
     check(spatialOrderPipeline.enqueueInput(spatialOrderInput,1) &&
           spatialOrderPipeline.processOne()==1,
@@ -292,26 +249,9 @@ int main() {
           near(spatialOrderOutput[1],0.5,1e-7),
           "Spatial chain applies StereoWide before Mono fold-down and Balance attenuation");
 
-    AudioPipeline widenedLimiterPipeline(48000);
-    widenedLimiterPipeline.setStereoWide(true,100.0);
-    widenedLimiterPipeline.setMono(false);
-    widenedLimiterPipeline.setBalance(false,0.0);
-    widenedLimiterPipeline.setLimiter(true,LimiterPath::HardCeiling);
-    float widenedPeakInput[]={1.0f,0.0f};
-    check(widenedLimiterPipeline.enqueueInput(widenedPeakInput,1) &&
-          widenedLimiterPipeline.processOne()==1,
-          "Widened signal reaches the downstream native limiter stage");
-    float widenedPeakOutput[2]{};
-    const float firstLimiterGain=1.0f-1.0f/256.0f;
-    check(widenedLimiterPipeline.dequeueOutput(widenedPeakOutput,1)==1 &&
-          near(widenedPeakOutput[0],2.0*firstLimiterGain,1e-7) &&
-          near(widenedPeakOutput[1],-firstLimiterGain,1e-7),
-          "Limiter detects and links the post-StereoWide left/right peak");
-
     AudioPipeline controlPipeline(48000);
     controlPipeline.setBalance(true,1.0);
     controlPipeline.setMono(false);
-    controlPipeline.setLimiter(false,LimiterPath::HardCeiling);
     float balancedBlock[]={1.0f,1.0f};
     check(controlPipeline.enqueueInput(balancedBlock,1) && controlPipeline.processOne()==1,
           "Pipeline accepts a block with queued Balance controls");
@@ -324,7 +264,6 @@ int main() {
     replayGainPipeline.setStereoWide(false,0.0);
     replayGainPipeline.setMono(false);
     replayGainPipeline.setBalance(false,0.0);
-    replayGainPipeline.setLimiter(false,LimiterPath::HardCeiling);
     ReplayGainMetadata pipelineTags{};
     pipelineTags.albumAvailable=true; pipelineTags.albumGainDb=-6.0; pipelineTags.albumPeakLinear=0.8;
     pipelineTags.trackAvailable=true; pipelineTags.trackGainDb=9.0; pipelineTags.trackPeakLinear=0.5;
@@ -343,13 +282,11 @@ int main() {
     peakCappedPipeline.setStereoWide(false,0.0);
     peakCappedPipeline.setMono(false);
     peakCappedPipeline.setBalance(false,0.0);
-    peakCappedPipeline.setLimiter(false,LimiterPath::HardCeiling);
     pipelineTags.albumGainDb=9.0; pipelineTags.albumPeakLinear=0.5;
     AudioPipeline masterGainPipeline(48000);
     masterGainPipeline.setStereoWide(false,0.0);
     masterGainPipeline.setMono(false);
     masterGainPipeline.setBalance(false,0.0);
-    masterGainPipeline.setLimiter(false,LimiterPath::HardCeiling);
     masterGainPipeline.setReplayGain(0,0,0,0);
     masterGainPipeline.setMasterGainDb(6.0);
     float masterGainInput[]={0.25f,-0.25f};

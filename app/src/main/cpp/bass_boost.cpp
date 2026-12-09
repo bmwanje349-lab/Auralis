@@ -36,22 +36,10 @@ constexpr double kLoudDb = -4.0;
 constexpr double kMinBoostFraction = 0.35;
 
 constexpr double kHarmonicAmount = 0.5;
-constexpr double kPeakKnee = 0.9;
 constexpr double kSilent = 1.0e-4;
 constexpr int kControlInterval = 16;
 
 inline double smoothstep(double t) noexcept { return t * t * (3.0 - 2.0 * t); }
-
-// Transparent below the knee, then bends smoothly towards (but never reaches) full scale.
-inline double peakGuard(double v) noexcept {
-    const double a = std::fabs(v);
-    if (a <= kPeakKnee) return v;
-    const double shaped = kPeakKnee + (1.0 - kPeakKnee) * std::tanh((a - kPeakKnee) / (1.0 - kPeakKnee));
-    // Keep the float output strictly below full scale even after rounding.
-    const double ceiling = static_cast<double>(std::nextafter(1.0f, 0.0f));
-    const double safe = std::min(shaped, ceiling);
-    return v < 0.0 ? -safe : safe;
-}
 
 inline double timeConstantCoeff(double seconds, double sampleRate) noexcept {
     return 1.0 - std::exp(-1.0 / (seconds * sampleRate));
@@ -250,12 +238,11 @@ void BassBoost::process(float* x, std::size_t frames) noexcept {
         const double baseL = l + (airL - l) * mix_;
         const double baseR = r + (airR - r) * mix_;
 
-        // 6. Blend the effect first, then guard the final sample. Guarding before
-        // the enable blend lets an unguarded part of a hot transient leak through.
+        // 6. Blend the effect into the signal. Nothing limits the result.
         const double blendedL = baseL + extra * mix_;
         const double blendedR = baseR + extra * mix_;
-        x[2 * i] = static_cast<float>(peakGuard(blendedL));
-        x[2 * i + 1] = static_cast<float>(peakGuard(blendedR));
+        x[2 * i] = static_cast<float>(blendedL);
+        x[2 * i + 1] = static_cast<float>(blendedR);
     }
 }
 

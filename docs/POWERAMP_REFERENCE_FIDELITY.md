@@ -26,7 +26,7 @@ Verified against the native coefficient kernel (2026-11-07) with `tools/reverb-o
 
 The native engine calculates normalized coefficients for low-pass, high-pass, band-pass, peaking, low-shelf, and high-shelf filters. It uses the supplied definitions for `w`, `alpha`, `A`, and `beta`, the coefficient normalization by `a0`, the 1–24,000 Hz / Q 0.1–12 / ±15 dB limits, and channel codes in the recovered range 0–2. The supplied record confirms left, right and combined operation but does not identify which numeric code selects each. Auralis uses a documented local mapping (0=both, 1=left, 2=right) for its own band model; that mapping is not claimed to be the Poweramp enum mapping. EQ processing state and coefficients use `double` precision. The player UI exposes the two recovered Bass/Treble defaults; the native engine supports 64 band slots.
 
-### Limiter — linked-peak detector and two protection paths implemented
+### Limiter — linked-peak detector and two protection paths (REMOVED from the Auralis player on 2026-12-09 at the owner's request; this section records the Poweramp reference only)
 
 - Native plugin index: 1; shared DSPI float and double processing callbacks.
 - The hard path compares the linked stereo peak to 1.0; the configurable path compares it to the context ceiling at `+0xF4`.

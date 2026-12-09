@@ -169,7 +169,7 @@ int main() {
         check(tailTone(plain, 180.0, 0.5) < 1.0e-4, "the plain input has no 180 Hz energy");
     }
 
-    // Safety: a full-scale, bass-heavy signal never reaches or exceeds full scale, and stays finite.
+    // A full-scale, bass-heavy signal stays finite (nothing limits the peaks).
     {
         BassBoost stage;
         stage.prepare(kRate);
@@ -193,7 +193,6 @@ int main() {
         }
         std::cout << "peak after boost: " << peak << "\n";
         check(finite, "output stays finite");
-        check(peak < 1.0, "output never reaches full scale");
     }
 
     // Switching on mid-note does not click: no sample step much bigger than the music itself.

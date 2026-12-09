@@ -151,85 +151,6 @@ double ReplayGain::linearGain(const ReplayGainMetadata& m) const noexcept {
     return millibelsToLinear(static_cast<double>(appliedMillibels(m)));
 }
 
-void Limiter::configure(bool enabled, LimiterPath path, double configurableThreshold) noexcept {
-    enabled_ = enabled;
-    path_ = path;
-    setConfigurableThreshold(configurableThreshold);
-}
-void Limiter::setConfigurableThreshold(double threshold) noexcept {
-    configurableThreshold_ = (std::isfinite(threshold) && threshold > 0.0)
-        ? threshold : kUnboundedThreshold;
-}
-void Limiter::reset() noexcept {
-    appliedGain_ = 1.0f;
-    envelopeGain_ = 1.0f;
-}
-// One native limiter step (0x21CBC0 scalar and four-frame branches), Float32 throughout:
-//   overload: target = min(target, ceiling/peak)   (no release on an overload step)
-//   otherwise: if target < 1, target = min(1, target + release)
-//   then applied gain moves toward the target: down by attack, up by release, clamped to it.
-float Limiter::update(float peak, float ceiling, float attackStep, float releaseStep) noexcept {
-    if (peak > ceiling) {
-        const float t = ceiling / peak;
-        if (t < envelopeGain_) envelopeGain_ = t;
-    } else if (envelopeGain_ < 1.0f) {
-        envelopeGain_ += releaseStep;
-        if (!(envelopeGain_ < 1.0f)) envelopeGain_ = 1.0f;
-    }
-    if (envelopeGain_ < appliedGain_) {
-        appliedGain_ -= attackStep;
-        if (!(appliedGain_ >= envelopeGain_)) appliedGain_ = envelopeGain_;
-    } else if (appliedGain_ < envelopeGain_) {
-        appliedGain_ += releaseStep;
-        if (!(appliedGain_ <= envelopeGain_)) appliedGain_ = envelopeGain_;
-    }
-    return appliedGain_;
-}
-double Limiter::advance(double targetGain) noexcept {
-    if (!enabled_) return static_cast<double>(appliedGain_);
-    const float attack = static_cast<float>(kAttackStep);
-    const float release = static_cast<float>(kReleaseStep);
-    if (std::isfinite(targetGain) && targetGain < 1.0) {
-        const float target = static_cast<float>(clampd(targetGain, 0.0, 1.0));
-        if (target < envelopeGain_) envelopeGain_ = target;
-    } else if (envelopeGain_ < 1.0f) {
-        envelopeGain_ += release;
-        if (!(envelopeGain_ < 1.0f)) envelopeGain_ = 1.0f;
-    }
-    if (envelopeGain_ < appliedGain_) {
-        appliedGain_ -= attack;
-        if (!(appliedGain_ >= envelopeGain_)) appliedGain_ = envelopeGain_;
-    } else if (appliedGain_ < envelopeGain_) {
-        appliedGain_ += release;
-        if (!(appliedGain_ <= envelopeGain_)) appliedGain_ = envelopeGain_;
-    }
-    return static_cast<double>(appliedGain_);
-}
-void Limiter::process(float* x, std::size_t frames) noexcept {
-    if (!enabled_ || x == nullptr || frames == 0) return;
-    const float ceiling = path_ == LimiterPath::HardCeiling ? 1.0f : static_cast<float>(configurableThreshold_);
-    const float attack = static_cast<float>(kAttackStep), release = static_cast<float>(kReleaseStep);
-    const float vectorAttack = static_cast<float>(kVectorAttackStep), vectorRelease = static_cast<float>(kVectorReleaseStep);
-    std::size_t frame = 0;
-    // Native SIMD path: one linked peak (FMAXNM across eight samples) over four stereo
-    // frames, then one envelope update and one gain for those eight samples.
-    for (; frame + 4 <= frames; frame += 4) {
-        float peak = std::fabs(x[2 * frame]);
-        for (std::size_t j = 1; j < 8; ++j) peak = std::fmax(peak, std::fabs(x[2 * frame + j]));
-        const float g = update(peak, ceiling, vectorAttack, vectorRelease);
-        if (g != 1.0f) for (std::size_t j = 0; j < 8; ++j) x[2 * frame + j] *= g;
-    }
-    // Native scalar tail: linked peak and envelope update once per stereo frame.
-    for (; frame < frames; ++frame) {
-        const float peak = std::fmax(std::fabs(x[2 * frame]), std::fabs(x[2 * frame + 1]));
-        const float g = update(peak, ceiling, attack, release);
-        if (g != 1.0f) {
-            x[2 * frame] *= g;
-            x[2 * frame + 1] *= g;
-        }
-    }
-}
-
 void StereoWide::configure(bool enabled, double sliderPercent) noexcept {
     enabled_ = enabled;
 
@@ -316,9 +237,6 @@ void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { stereoWide_.configure(enabled, percent); }
 void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { balance_.configure(enabled, normalized); }
 void AuralisDsp::setMono(bool enabled) noexcept { mono_.configure(enabled); }
-void AuralisDsp::setLimiter(bool enabled, LimiterPath path) noexcept {
-    limiter_.configure(enabled, path, Limiter::kUnboundedThreshold);
-}
 void AuralisDsp::setReverbEnabled(bool enabled) noexcept { reverb_.setEnabled(enabled); }
 void AuralisDsp::setReverbParameter(int index, double value) noexcept { reverb_.setParameter(index, value); }
 bool AuralisDsp::setEqBand(int index, bool enabled, int type, int frequencyHz, double q,
@@ -395,11 +313,11 @@ void AuralisDsp::process(float* x, std::size_t frames) noexcept {
         }
     }
     // Bass Boost stays exactly where it always was: after the equalizer, hearing the equalized
-    // signal. Its soft peak guard is non-linear, so moving it would change how it sounds.
+    // signal. Its voicing is non-linear, so moving it would change how it sounds.
     // (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
     bassBoost_.process(x, frames);
     // Nothing here ever turns the music down to make room for a boost: peaks above full scale stay
-    // intact in Float32 and are handled by the clip protection at the very end of the output.
+    // intact in Float32; there is no limiter anywhere in the chain.
     if (eqMatchDirty_) updateEqMatch();
     const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_);
     if (!processedOnce_) postGain_ = postTarget;
@@ -417,14 +335,6 @@ void AuralisDsp::process(float* x, std::size_t frames) noexcept {
     stereoWide_.process(x, frames);
     mono_.process(x, frames);
     balance_.process(x, frames);
-    // Poweramp's configurable limiter ceiling is the inverse of accumulated linear
-    // gain when that gain exceeds 0.001; otherwise the native context uses 999.999.
-    if (preGain > 0.001 && std::isfinite(preGain)) {
-        limiter_.setConfigurableThreshold(1.0 / preGain);
-    } else {
-        limiter_.setConfigurableThreshold(Limiter::kUnboundedThreshold);
-    }
-    limiter_.process(x, frames);
 }
 
 AudioRing::AudioRing() = default;
@@ -480,9 +390,6 @@ void AudioPipeline::setBalance(bool enabled, double normalized) noexcept {
 void AudioPipeline::setMono(bool enabled) noexcept {
     ControlCommand c{}; c.kind = 4; c.b0 = enabled; (void)publish(c);
 }
-void AudioPipeline::setLimiter(bool enabled, LimiterPath path) noexcept {
-    ControlCommand c{}; c.kind = 5; c.b0 = enabled; c.i0 = static_cast<int>(path); (void)publish(c);
-}
 void AudioPipeline::setReverbEnabled(bool enabled) noexcept {
     ControlCommand c{}; c.kind = 6; c.b0 = enabled; (void)publish(c);
 }
@@ -534,7 +441,6 @@ void AudioPipeline::applyPendingControls() noexcept {
         else if (c.kind == 2) (void)dsp_.setEqBand(c.i0, c.b0, c.i1, c.i2, c.d0, c.d1, c.i3);
         else if (c.kind == 3) dsp_.setBalance(c.b0, c.d0);
         else if (c.kind == 4) dsp_.setMono(c.b0);
-        else if (c.kind == 5) dsp_.setLimiter(c.b0, static_cast<LimiterPath>(c.i0));
         else if (c.kind == 6) dsp_.setReverbEnabled(c.b0);
         else if (c.kind == 7) dsp_.setReverbParameter(c.i0, c.d0);
         else if (c.kind == 8) dsp_.setReplayGain(c.i0, c.i1, c.i2, c.i3);

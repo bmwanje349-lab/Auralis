@@ -182,7 +182,6 @@ internal class SoundApplier {
         if (all || part == SoundPart.OUTPUT) {
             engine.setBalance(s.balance != 0, s.balance / 100.0)
             engine.setMono(s.mono)
-            engine.setLimiter(false, 0)
             val type = if (s.levelling == 0) 0 else 2
             engine.setReplayGain(type, if (s.levelling == 2) 0 else 1, 0, 0)
             engine.setMasterGainDb(0.0)

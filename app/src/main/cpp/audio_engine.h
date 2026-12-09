@@ -16,7 +16,6 @@ constexpr int kQueueSlots = 8;
 
 enum class EqFilterType : int { LowPass = 0, HighPass = 1, BandPass = 2, Peaking = 3, LowShelf = 4, HighShelf = 5 };
 
-enum class LimiterPath : int { HardCeiling = 0, ConfigurableThreshold = 1 };
 
 enum class ResamplerMode : int { Fast = 0x11, Balanced = 0x1F };
 
@@ -77,35 +76,6 @@ private:
     int preampMb_ = 0;
 };
 
-class Limiter {
-public:
-    void configure(bool enabled, LimiterPath path, double configurableThreshold) noexcept;
-    void setConfigurableThreshold(double threshold) noexcept;
-    void reset() noexcept;
-    // One scalar sample update. targetGain is the detector's ceiling/peak result.
-    double advance(double targetGain) noexcept;
-    // Poweramp's native SIMD branch evaluates four stereo frames together, then
-    // applies one gain to those four frames. The remaining 0–3 frames use scalar steps.
-    void process(float* interleavedStereo, std::size_t frames) noexcept;
-    double gain() const noexcept { return static_cast<double>(appliedGain_); }
-    double targetGain() const noexcept { return static_cast<double>(envelopeGain_); }
-    double configurableThreshold() const noexcept { return configurableThreshold_; }
-    static constexpr double kAttackStep = 1.0 / 256.0;
-    static constexpr double kReleaseStep = 1.0 / 16384.0;
-    static constexpr double kVectorAttackStep = 4.0 * kAttackStep;
-    static constexpr double kVectorReleaseStep = 4.0 * kReleaseStep;
-    static constexpr double kUnboundedThreshold = 999.999;
-private:
-    // Poweramp keeps the applied gain (+0xEC) and target envelope (+0xF0) as Float32 and
-    // does every limiter step in Float32, so this class does too.
-    float update(float peak, float ceiling, float attackStep, float releaseStep) noexcept;
-    bool enabled_ = false;
-    LimiterPath path_ = LimiterPath::HardCeiling;
-    double configurableThreshold_ = 1.0;
-    float appliedGain_ = 1.0f;
-    float envelopeGain_ = 1.0f;
-};
-
 class StereoWide {
 public:
     void configure(bool enabled, double sliderPercent) noexcept;
@@ -153,7 +123,6 @@ public:
     void setStereoWide(bool enabled, double sliderPercent) noexcept;
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
-    void setLimiter(bool enabled, LimiterPath path) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
@@ -164,7 +133,7 @@ public:
     void setEqPreampDb(double db) noexcept;
     // Volume match: when the equalizer curve would make music quieter, add back what it removed.
     void setEqVolumeMatch(bool enabled) noexcept;
-    // Extra loudness applied after the equalizer; the output clip protection catches the peaks.
+    // Extra loudness applied after the equalizer; nothing limits the peaks.
     void setVolumeBoostDb(double db) noexcept;
     double eqMatchGainDb() const noexcept;
     void setMasterGainDb(double db) noexcept;
@@ -172,14 +141,12 @@ public:
     double stereoSideGain() const noexcept { return stereoWide_.sideGain(); }
     double balanceLeftGain() const noexcept { return balance_.leftGain(); }
     double balanceRightGain() const noexcept { return balance_.rightGain(); }
-    double limiterGain() const noexcept { return limiter_.gain(); }
 private:
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
     StereoWide stereoWide_{};
     Balance balance_{};
     Mono mono_{};
-    Limiter limiter_{};
     BassBoost bassBoost_{};
     ReplayGain replayGain_{};
     ReplayGainMetadata replayGainMetadata_{};
@@ -226,7 +193,6 @@ public:
     void setStereoWide(bool enabled, double percent) noexcept;
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
-    void setLimiter(bool enabled, LimiterPath path) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;

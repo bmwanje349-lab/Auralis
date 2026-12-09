@@ -67,13 +67,6 @@ Java_com_auralis_NativeAudioEngine_nativeSetMono(JNIEnv*, jclass, jlong handle, 
     if (p) p->setMono(enabled == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_auralis_NativeAudioEngine_nativeSetLimiter(JNIEnv*, jclass, jlong handle, jboolean enabled, jint path) {
-    auto* p = reinterpret_cast<AudioPipeline*>(handle);
-    if (!p || path < 0 || path > 1) return;
-    p->setLimiter(enabled == JNI_TRUE, static_cast<auralis::LimiterPath>(path));
-}
-
-extern "C" JNIEXPORT void JNICALL
 Java_com_auralis_NativeAudioEngine_nativeSetReverbEnabled(JNIEnv*, jclass, jlong handle, jboolean enabled) {
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
     if (p) p->setReverbEnabled(enabled == JNI_TRUE);

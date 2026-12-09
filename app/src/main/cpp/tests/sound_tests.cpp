@@ -2,7 +2,6 @@
 // are unaffected by it, and the room effect is safe.
 #include "audio_engine.h"
 #include "bass_boost.h"
-#include "safety_limiter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,8 +64,6 @@ double loudness(const float* gains, double peak) {
     if (gains) setCurve(dsp, gains);
     auto x = music(peak);
     run(dsp, x);
-    SafetyLimiter guard(kRate);
-    guard.process(x.data(), x.size() / 2);
     return rms(x);
 }
 }  // namespace
@@ -113,7 +110,7 @@ int main() {
     {
         // PROTECTED: Bass Boost must hear exactly what it heard before the redesign, i.e. the
         // signal AFTER the equalizer (original chain: preamp -> EQ -> Bass Boost -> ...). Its
-        // peak guard is non-linear, so running it before the EQ would change how it sounds.
+        // voicing is non-linear, so running it before the EQ would change how it sounds.
         // Reference = the equalizer stage alone, then a standalone BassBoost on its output.
         const float mixed[10] = {5, 4, 2, 0, -3, -2, 1, 3, 4, 5};
         const float cuts[10] = {-6, -6, -4, -2, 0, 0, -2, -4, -6, -6};
