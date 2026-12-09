@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: auralis-verification-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   native-reference-tests:
     runs-on: ubuntu-latest
@@ -87,16 +91,21 @@ jobs:
         run: |
           set -euo pipefail
           TAG="auralis-build-${GITHUB_SHA}"
-          gh release create "$TAG" \
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Auralis 2.1.0 build ${GITHUB_SHA:0:7}" \
+              --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug APK and unsigned release APK." \
+              --prerelease || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          fi
+          gh release upload "$TAG" \
             auralis/app/build/outputs/apk/debug/app-debug.apk \
             auralis/app/build/outputs/apk/release/app-release-unsigned.apk \
             auralis/AURALIS-BUILD-INFO.txt \
             auralis/AURALIS-SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Auralis 2.1.0 build ${GITHUB_SHA:0:7}" \
-            --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug APK and unsigned release APK." \
-            --prerelease
+            --clobber
 
   emulator-screens:
     if: github.event_name != 'pull_request'
