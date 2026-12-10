@@ -49,7 +49,7 @@ internal class GameView(context: Context) : View(context) {
         const val FAILED = 4
         const val DONE = 5
 
-        private const val PARTICLES = 260
+        private const val PARTICLES = 380
         private const val RINGS = 14
         private const val POPUPS = 8
         private const val BOKEH = 26
@@ -101,7 +101,6 @@ internal class GameView(context: Context) : View(context) {
 
     // Score ---------------------------------------------------------------------
     private var score = 0
-    private var shownScore = 0f
     private var combo = 0
     private var maxCombo = 0
     private var perfect = 0
@@ -150,6 +149,10 @@ internal class GameView(context: Context) : View(context) {
     private var glowShader: Shader? = null
     private val beamShader = arrayOfNulls<Shader>(4)
     private val digits = CharArray(24)
+    private val star = android.graphics.Path()
+    private var verdict = ""
+    private var verdictColor = Color.WHITE
+    private var verdictLife = 0f
 
     // Bokeh, sparks, rings, words ------------------------------------------------
     private val random = Random(7)
@@ -234,7 +237,6 @@ internal class GameView(context: Context) : View(context) {
         state.fill(0)
         head = 0
         score = 0
-        shownScore = 0f
         combo = 0
         maxCombo = 0
         perfect = 0
@@ -252,6 +254,7 @@ internal class GameView(context: Context) : View(context) {
         plife.fill(0f)
         rlife.fill(0f)
         wordLife.fill(0f)
+        verdictLife = 0f
         invalidate()
     }
 
@@ -336,7 +339,7 @@ internal class GameView(context: Context) : View(context) {
             // A tap with nothing to hit costs the combo and a few points, but not the round.
             combo = 0
             score = max(0, score - 40)
-            word("OOPS", x, hitY - tileH * 0.9f, 0xFFB9B2C8.toInt())
+            judge("OOPS", 0xFFB9B2C8.toInt())
             return
         }
         state[best] = 1
@@ -357,7 +360,8 @@ internal class GameView(context: Context) : View(context) {
         score += base * multiplier()
         comboBump = 1f
         kick = 1f
-        word(label, x, tileY - tileH * 0.6f, colour)
+        judge(label, colour)
+        sideSparks(laneColor[lane], laneBright[lane], if (base == 100) 6 else 4)
         ring(x, tileY, laneColor[lane])
         burst(x, tileY, laneColor[lane], laneBright[lane], if (base == 100) 16 else if (base == 70) 11 else 6)
         if (combo > 0 && combo % 25 == 0) word("$combo COMBO!", w / 2f, hitY - tileH * 2.2f, accent)
@@ -409,14 +413,13 @@ internal class GameView(context: Context) : View(context) {
         val target = if (phase == PAUSED || phase == FAILED) 0.12f else loud
         energy += (target - energy) * min(1f, dt * 12f)
         kick = max(0f, kick - dt * 3.5f)
+        verdictLife = max(0f, verdictLife - dt * 1.2f)
         comboBump = max(0f, comboBump - dt * 5f)
         shake = max(0f, shake - dt * 2.4f)
         missFlash = max(0f, missFlash - dt * 1.8f)
         for (i in 0..3) laneFlash[i] = max(0f, laneFlash[i] - dt * 4f)
         val feverTarget = if (phase == PLAY && combo >= 25) 1f else 0f
         fever += (feverTarget - fever) * min(1f, dt * 2.5f)
-        shownScore += (score - shownScore) * min(1f, dt * 9f)
-        if (abs(score - shownScore) < 1f) shownScore = score.toFloat()
 
         for (i in 0 until BOKEH) {
             bokehY[i] -= bokehV[i] * dt * (0.6f + energy + fever)
@@ -438,6 +441,7 @@ internal class GameView(context: Context) : View(context) {
         if (fever > 0.4f && random.nextFloat() < fever * 0.5f) {
             val lane = random.nextInt(4)
             spark(laneW * lane + random.nextFloat() * laneW, hitY, laneBright[lane])
+            sideSparks(laneColor[lane], laneBright[lane], 1)
         }
 
         if (phase != PLAY) return
@@ -603,7 +607,7 @@ internal class GameView(context: Context) : View(context) {
     private fun drawHud(canvas: Canvas) {
         val top = topInset.toFloat()
         // Song progress.
-        val barY = top + 6f * density
+        val barY = top + 12f * density
         fill.color = alpha(Color.WHITE, 40)
         rect.set(16f * density, barY, w - 16f * density, barY + 4f * density)
         canvas.drawRoundRect(rect, 2f * density, 2f * density, fill)
@@ -613,12 +617,19 @@ internal class GameView(context: Context) : View(context) {
             rect.set(16f * density, barY, 16f * density + (w - 32f * density) * progress, barY + 4f * density)
             canvas.drawRoundRect(rect, 2f * density, 2f * density, fill)
         }
-        // Score.
+        for (i in 1..3) {
+            val reached = progress >= i / 3f - 0.001f
+            fill.color = if (reached) 0xFFFFC53D.toInt() else 0xFF5A5368.toInt()
+            drawStar(canvas, 16f * density + (w - 32f * density) * i / 3f, barY + 2f * density,
+                (if (reached) 11f else 9f) * density)
+        }
+        // How the last tap went.
         text.setShadowLayer(10f * density, 0f, 0f, 0x99000000.toInt())
-        text.color = Color.WHITE
-        text.textSize = 38f * density
-        val len = writeNumber(shownScore.toInt())
-        canvas.drawText(digits, digits.size - len, len, w / 2f, top + 62f * density, text)
+        if (verdictLife > 0f) {
+            text.color = alpha(verdictColor, (min(1f, verdictLife * 2.5f) * 255).toInt())
+            text.textSize = 34f * density * (1f + comboBump * 0.25f)
+            canvas.drawText(verdict, w / 2f, top + 62f * density, text)
+        }
         text.textSize = 12f * density
         text.color = alpha(Color.WHITE, 170)
         val tier = multiplier() - 1
@@ -660,6 +671,35 @@ internal class GameView(context: Context) : View(context) {
     }
 
     // Effects -------------------------------------------------------------------
+
+    private fun judge(label: String, color: Int) {
+        verdict = label
+        verdictColor = color
+        verdictLife = 1f
+    }
+
+    private fun drawStar(canvas: Canvas, x: Float, y: Float, radius: Float) {
+        star.rewind()
+        for (k in 0 until 10) {
+            val angle = (-Math.PI / 2 + k * Math.PI / 5).toFloat()
+            val r = if (k % 2 == 0) radius else radius * 0.46f
+            val px = x + kotlin.math.cos(angle) * r
+            val py = y + sin(angle) * r
+            if (k == 0) star.moveTo(px, py) else star.lineTo(px, py)
+        }
+        star.close()
+        canvas.drawPath(star, fill)
+    }
+
+    /** Dots thrown inwards from both edges, together with the ones from the hit line. */
+    private fun sideSparks(a: Int, b: Int, n: Int) {
+        for (k in 0 until n * 2) {
+            val left = k % 2 == 0
+            val i = pnext
+            spark(if (left) 0f else w.toFloat(), hitY - random.nextFloat() * hitY * 0.55f, if (k % 4 < 2) a else b)
+            pvx[i] = (if (left) 1f else -1f) * (50f + random.nextFloat() * 170f) * density
+        }
+    }
 
     private fun word(label: String, x: Float, y: Float, color: Int) {
         val i = wnext
