@@ -53,9 +53,13 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         game.load(level)
         Thread {
             val bitmap = runCatching { CoverArt.load(app, track.uri, 160) }.getOrNull()
+            val tint = bitmap?.let { runCatching { CoverArt.accentOf(it) }.getOrDefault(0) } ?: 0
             app.runOnUiThread {
                 if (!closed && !app.isDestroyed) {
+                    game.setColors(tint)
                     game.setCover(bitmap)
+                    // The page was built with the app's colours; show the ready page again in the cover's.
+                    if (game.phase == GameView.IDLE && overlay != null) showReady()
                 }
             }
         }.apply { isDaemon = true }.start()

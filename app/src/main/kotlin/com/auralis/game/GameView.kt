@@ -6,8 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -55,8 +53,6 @@ internal class GameView(context: Context) : View(context) {
         private const val RINGS = 14
         private const val POPUPS = 8
         private const val BOKEH = 26
-        private val PINK = 0xFFF5356E.toInt()
-        private val VIOLET = 0xFF8B45F5.toInt()
         private val PERFECT_MS = intArrayOf(60, 50, 42)
         private val GREAT_MS = intArrayOf(110, 95, 80)
         private val GOOD_MS = intArrayOf(170, 150, 125)
@@ -188,27 +184,24 @@ internal class GameView(context: Context) : View(context) {
 
     init {
         setLayerType(LAYER_TYPE_NONE, null)
-        bitmapPaint.colorFilter = PorterDuffColorFilter(0xFFC77DFF.toInt(), PorterDuff.Mode.MULTIPLY)
-        setColors()
+        setColors(0)
     }
 
     // Setup ---------------------------------------------------------------------
 
-    /** The player's pink running into purple, whatever the cover looks like. */
-    private fun setColors() {
-        accent = PINK
-        flowColors(0f)
-        baseColor = blend(VIOLET, Color.BLACK, 0.84f)
-        rebuildShaders()
-    }
-
-    /** A slow wave of colour across the lanes. Allocates nothing, so it can run every frame. */
-    private fun flowColors(time: Float) {
+    /** Colours of the four lanes, taken from the song's cover (0 uses the app's accent). */
+    fun setColors(cover: Int) {
+        accent = if (cover != 0) cover else Theme.c.accent
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accent, hsv)
+        val shifts = floatArrayOf(-34f, 0f, 34f, 68f)
         for (i in 0..3) {
-            val mix = 0.5f + 0.5f * sin(time * 1.1f + i * 0.9f - 1.4f)
-            laneColor[i] = blend(PINK, VIOLET, mix)
+            val c = floatArrayOf((hsv[0] + shifts[i] + 360f) % 360f, 0.72f.coerceAtMost(max(hsv[1], 0.62f)), 1f)
+            laneColor[i] = Color.HSVToColor(c)
             laneBright[i] = blend(laneColor[i], Color.WHITE, 0.55f)
         }
+        baseColor = blend(accent, Color.BLACK, 0.86f)
+        rebuildShaders()
     }
 
     fun setCover(bitmap: Bitmap?) {
@@ -389,7 +382,6 @@ internal class GameView(context: Context) : View(context) {
             return
         }
         clockTime += dt
-        flowColors(clockTime)
         onFrame?.invoke()
         if (phase == PLAY) nowMs = clock()
         advance(dt)
