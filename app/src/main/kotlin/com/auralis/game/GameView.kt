@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -53,6 +55,8 @@ internal class GameView(context: Context) : View(context) {
         private const val RINGS = 14
         private const val POPUPS = 8
         private const val BOKEH = 26
+        private val PINK = 0xFFF5356E.toInt()
+        private val VIOLET = 0xFF8B45F5.toInt()
         private val PERFECT_MS = intArrayOf(60, 50, 42)
         private val GREAT_MS = intArrayOf(110, 95, 80)
         private val GOOD_MS = intArrayOf(170, 150, 125)
@@ -184,24 +188,27 @@ internal class GameView(context: Context) : View(context) {
 
     init {
         setLayerType(LAYER_TYPE_NONE, null)
-        setColors(0)
+        bitmapPaint.colorFilter = PorterDuffColorFilter(0xFFC77DFF.toInt(), PorterDuff.Mode.MULTIPLY)
+        setColors()
     }
 
     // Setup ---------------------------------------------------------------------
 
-    /** Colours of the four lanes, taken from the song's cover (0 uses the app's accent). */
-    fun setColors(cover: Int) {
-        accent = if (cover != 0) cover else Theme.c.accent
-        val hsv = FloatArray(3)
-        Color.colorToHSV(accent, hsv)
-        val shifts = floatArrayOf(-34f, 0f, 34f, 68f)
+    /** The player's pink running into purple, whatever the cover looks like. */
+    private fun setColors() {
+        accent = PINK
+        flowColors(0f)
+        baseColor = blend(VIOLET, Color.BLACK, 0.84f)
+        rebuildShaders()
+    }
+
+    /** A slow wave of colour across the lanes. Allocates nothing, so it can run every frame. */
+    private fun flowColors(time: Float) {
         for (i in 0..3) {
-            val c = floatArrayOf((hsv[0] + shifts[i] + 360f) % 360f, 0.72f.coerceAtMost(max(hsv[1], 0.62f)), 1f)
-            laneColor[i] = Color.HSVToColor(c)
+            val mix = 0.5f + 0.5f * sin(time * 1.1f + i * 0.9f - 1.4f)
+            laneColor[i] = blend(PINK, VIOLET, mix)
             laneBright[i] = blend(laneColor[i], Color.WHITE, 0.55f)
         }
-        baseColor = blend(accent, Color.BLACK, 0.86f)
-        rebuildShaders()
     }
 
     fun setCover(bitmap: Bitmap?) {
@@ -312,24 +319,28 @@ internal class GameView(context: Context) : View(context) {
                 if (phase != PLAY || w == 0) return true
                 val i = event.actionIndex
                 val lane = (event.getX(i) / laneW).toInt().coerceIn(0, 3)
-                tap(lane, clock())
+                tap(lane, event.getY(i), clock())
             }
         }
         return true
     }
 
-    private fun tap(lane: Int, at: Double) {
+    /** A tile can be taken anywhere on screen: the one under the finger, else the next one showing in that lane. */
+    private fun tap(lane: Int, touchY: Float, at: Double) {
         nowMs = at
         var best = -1
-        var bestGap = Double.MAX_VALUE
+        var next = -1
         var i = head
-        while (i < count && times[i] <= at + goodWindow) {
-            if (state[i].toInt() == 0 && lanes[i].toInt() == lane) {
-                val gap = abs(times[i] - at)
-                if (gap <= goodWindow && gap < bestGap) { best = i; bestGap = gap }
+        while (i < count) {
+            val y = hitY - (times[i] - at).toFloat() * pxPerMs
+            if (y < -tileH / 2f) break
+            if (state[i].toInt() == 0 && lanes[i].toInt() == lane && times[i] >= at - goodWindow) {
+                if (next < 0) next = i
+                if (abs(touchY - y) <= tileH * 0.65f) { best = i; break }
             }
             i++
         }
+        if (best < 0) best = next
         laneFlash[lane] = 1f
         val x = laneW * lane + laneW / 2f
         if (best < 0) {
@@ -341,12 +352,15 @@ internal class GameView(context: Context) : View(context) {
         }
         state[best] = 1
         judged++
+        val late = at - times[best]
+        val bestGap = abs(late)
+        val tileY = (hitY - (times[best] - at).toFloat() * pxPerMs).coerceIn(tileH / 2f, hitY)
         val base: Int
         val label: String
         val colour: Int
         when {
             bestGap <= perfectWindow -> { base = 100; label = "PERFECT"; colour = Color.WHITE; perfect++ }
-            bestGap <= greatWindow -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
+            late <= greatWindow -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
             else -> { base = 40; label = "GOOD"; colour = laneColor[lane]; good++ }
         }
         combo++
@@ -354,9 +368,9 @@ internal class GameView(context: Context) : View(context) {
         score += base * multiplier()
         comboBump = 1f
         kick = 1f
-        word(label, x, hitY - tileH * 0.95f, colour)
-        ring(x, hitY, laneColor[lane])
-        burst(x, hitY, laneColor[lane], laneBright[lane], if (base == 100) 16 else if (base == 70) 11 else 6)
+        word(label, x, tileY - tileH * 0.6f, colour)
+        ring(x, tileY, laneColor[lane])
+        burst(x, tileY, laneColor[lane], laneBright[lane], if (base == 100) 16 else if (base == 70) 11 else 6)
         if (combo > 0 && combo % 25 == 0) word("$combo COMBO!", w / 2f, hitY - tileH * 2.2f, accent)
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         while (head < count && state[head].toInt() != 0) head++
@@ -375,6 +389,7 @@ internal class GameView(context: Context) : View(context) {
             return
         }
         clockTime += dt
+        flowColors(clockTime)
         onFrame?.invoke()
         if (phase == PLAY) nowMs = clock()
         advance(dt)

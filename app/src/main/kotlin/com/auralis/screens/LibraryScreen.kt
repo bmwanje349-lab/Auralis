@@ -138,21 +138,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             }
             ALBUMS -> albums.submit(data.albums)
             ARTISTS -> groups.submit(data.artists, GroupKind.ARTIST)
-            FOLDERS -> groups.submit(listOf(gameFolder(data)) + data.folders, GroupKind.FOLDER)
+            FOLDERS -> groups.submit(data.folders, GroupKind.FOLDER)
             GENRES -> groups.submit(data.genres, GroupKind.GENRE)
             PLAYLISTS -> fillPlaylists()
         }
         updateEmpty()
-    }
-
-    private fun gameFolder(data: LibraryData): TrackGroup {
-        val ready = GameStore.readyTracks(app, data.tracks).size
-        val subtitle = when {
-            GameQueue.busy -> "Making levels… ${songCount(ready)} ready"
-            ready == 0 -> "Tap along to your own music"
-            else -> "${songCount(ready)} ready to play"
-        }
-        return TrackGroup(GAME_FOLDER_KEY, GAME_FOLDER_NAME, subtitle, emptyList())
     }
 
     private var emptyView: View? = null
@@ -279,6 +269,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             blend(Theme.c.accent, 0xFF8B5CF6.toInt(), 0.45f), 14, 16), "New playlist", "Collect songs your way") {
             app.newPlaylist(emptyList())
         })
+        val ready = GameStore.readyTracks(app, data.tracks).size
+        val gameLine = when {
+            GameQueue.busy -> "Making levels… ${songCount(ready)} ready"
+            ready == 0 -> "Tap along to your own music"
+            else -> "${songCount(ready)} ready to play"
+        }
+        playlistColumn.add(app.groupRow(app.iconTile(R.drawable.ic_game, 0xFFF5356E.toInt(), 0xFF8B45F5.toInt(), 14, 14),
+            GAME_FOLDER_NAME, gameLine) { app.openGameFolder() })
         for (list in SmartList.values()) {
             val n = list.tracks(app, data).size
             playlistColumn.add(app.groupRow(app.iconTile(list.icon, list.from, list.to, 14, 16), list.title, songCount(n)) {
@@ -310,7 +308,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             kind = nextKind
             val found = LinkedHashMap<String, Int>()
             if (next.size > 30) next.forEachIndexed { i, g ->
-                if (g.key == GAME_FOLDER_KEY) return@forEachIndexed
                 val ch = g.name.trim().firstOrNull()?.uppercaseChar()
                 found.getOrPut(if (ch != null && ch.isLetter()) ch.toString() else "#") { i }
             }
@@ -331,15 +328,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             val cover: View = when (kind) {
                 GroupKind.ARTIST -> app.cover(g.cover, 56, 28)
                 GroupKind.ALBUM -> app.cover(g.cover, 56, 12)
-                GroupKind.FOLDER -> if (g.key == GAME_FOLDER_KEY) app.iconTile(R.drawable.ic_game, Theme.c.accent, Theme.c.accent2, 14, 14)
-                    else app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16).apply { tint(Theme.c.accent) }
+                GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
+                    .apply { tint(Theme.c.accent) }
                 GroupKind.GENRE -> ImageView(app).apply { roundCorners(14); setImageDrawable(PlaceholderCover(g.name, false)) }
             }
-            val subtitle = if (kind == GroupKind.FOLDER && g.key != GAME_FOLDER_KEY) "${g.subtitle} · ${shortFolder(g.key)}" else g.subtitle
-            val isGame = g.key == GAME_FOLDER_KEY
-            return app.groupRow(cover, g.name, subtitle) { if (isGame) app.openGameFolder() else app.openGroup(g, kind) }.apply {
+            val subtitle = if (kind == GroupKind.FOLDER) "${g.subtitle} · ${shortFolder(g.key)}" else g.subtitle
+            return app.groupRow(cover, g.name, subtitle) { app.openGroup(g, kind) }.apply {
                 layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
-                if (!isGame) setOnLongClickListener { app.groupMenu(g, kind); true }
+                setOnLongClickListener { app.groupMenu(g, kind); true }
             }
         }
     }

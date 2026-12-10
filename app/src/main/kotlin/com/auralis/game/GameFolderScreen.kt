@@ -6,8 +6,7 @@ import android.widget.AbsListView
 import android.widget.LinearLayout
 import android.widget.ListView
 
-/** The Library folder that holds every song with a game level. */
-internal const val GAME_FOLDER_KEY = "\u0000auralis.game.folder"
+/** The Library playlist that holds every song with a game level. */
 internal const val GAME_FOLDER_NAME = "Songs with game"
 
 /** The songs that have a level, with progress on the ones being made. */

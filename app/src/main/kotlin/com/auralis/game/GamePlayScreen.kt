@@ -53,13 +53,9 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         game.load(level)
         Thread {
             val bitmap = runCatching { CoverArt.load(app, track.uri, 160) }.getOrNull()
-            val tint = bitmap?.let { runCatching { CoverArt.accentOf(it) }.getOrDefault(0) } ?: 0
             app.runOnUiThread {
                 if (!closed && !app.isDestroyed) {
-                    game.setColors(tint)
                     game.setCover(bitmap)
-                    // The page was built with the app's colours; show the ready page again in the cover's.
-                    if (game.phase == GameView.IDLE && overlay != null) showReady()
                 }
             }
         }.apply { isDaemon = true }.start()
@@ -316,7 +312,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             add(syncRow(), top = 16)
             space()
             add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
-            add(app.text("Tap each tile as it reaches the line. Miss one and the round is over.", 12f,
+            add(app.text("Tap tiles anywhere on screen; on the line scores most. Miss one and it is over.", 12f,
                 alpha(Color.WHITE, 120), 500).apply { gravity = Gravity.CENTER }, top = 14)
         }
     }
