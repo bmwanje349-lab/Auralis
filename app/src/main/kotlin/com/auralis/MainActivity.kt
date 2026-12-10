@@ -77,6 +77,9 @@ class MainActivity : Activity() {
     private var pendingLyrics: Pair<String, String>? = null
     private var askedAudio = false
     private var demo: String? = null
+    private var immersive = false
+    private var lastInsets: WindowInsets? = null
+    private lateinit var divider: View
 
     private val listener: () -> Unit = { playbackChanged() }
 
@@ -139,6 +142,13 @@ class MainActivity : Activity() {
         bound = bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
         runCatching { contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver) }
         MetaEngine.addListener(metaListener)
+        GameQueue.onFinished = { made, failed ->
+            if (!isDestroyed) toast(when {
+                made > 0 && failed == 0 -> if (made == 1) "Game level ready in Songs with game" else "$made game levels ready in Songs with game"
+                made > 0 -> "$made game levels ready, $failed could not be made"
+                else -> "That song could not be made into a game level"
+            })
+        }
 
         tab = savedInstanceState?.getInt(STATE_TAB) ?: TAB_HOME
         selectTab(tab)
@@ -163,7 +173,8 @@ class MainActivity : Activity() {
             add(content, MATCH, 0, 1f)
             add(previewBar.view, MATCH, WRAP, left = 10, right = 10, top = 4)
             add(mini.view, MATCH, WRAP, left = 10, right = 10, top = 4, bottom = 8)
-            add(View(context).apply { setBackgroundColor(Theme.c.line) }, MATCH, dp(1))
+            divider = View(context).apply { setBackgroundColor(Theme.c.line) }
+            add(divider, MATCH, dp(1))
             add(navigation)
         }
         root.addView(shell, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -192,10 +203,10 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun styleSystemBars() {
+    private fun styleSystemBars(forceDark: Boolean = false) {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        val light = Theme.c.light
+        val light = Theme.c.light && !forceDark
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -215,6 +226,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun readInsets(insets: WindowInsets) {
+        lastInsets = insets
         val top: Int
         val bottom: Int
         val keyboard: Int
@@ -239,10 +251,10 @@ class MainActivity : Activity() {
         topInset = top
         bottomInset = bottom
         shell.setPadding(left, 0, right, keyboard)
-        content.setPadding(0, top, 0, 0)
+        content.setPadding(0, if (immersive) 0 else top, 0, 0)
         navigation.setPadding(0, dp(6), 0, dp(6) + if (keyboard > 0) 0 else bottom)
-        navigation.visibility = if (keyboard > 0) View.GONE else View.VISIBLE
-        mini.suppress(keyboard > 0)
+        navigation.visibility = if (keyboard > 0 || immersive) View.GONE else View.VISIBLE
+        mini.suppress(keyboard > 0 || immersive)
         sheets.topInset = top
         sheets.bottomInset = if (keyboard > 0) keyboard else bottom
         nowPlaying.insets(top, bottom)
@@ -343,11 +355,28 @@ class MainActivity : Activity() {
         applyScreenOn()
     }
 
+    internal fun insetTop() = topInset
+    internal fun insetBottom() = bottomInset
+
+    internal fun openGameFolder() = push(GameFolderScreen(this))
+    internal fun openGame(track: MusicTrack, chart: GameChart) = push(GamePlayScreen(this, track, chart))
+
+    /** Hides the tab bar and mini player, darkens the bars and keeps the screen on while a game is shown. */
+    internal fun setImmersive(on: Boolean) {
+        if (immersive == on) return
+        immersive = on
+        divider.visibility = if (on) View.GONE else View.VISIBLE
+        root.setBackgroundColor(if (on) Color.BLACK else Theme.c.bg)
+        styleSystemBars(on)
+        lastInsets?.let { readInsets(it) }
+        applyScreenOn()
+    }
+
     internal fun closePlayer() = nowPlaying.close()
     internal fun nowPlayingClosed() = applyScreenOn()
 
     private fun applyScreenOn() {
-        if (prefs.keepScreenOn && nowPlaying.isOpen) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (immersive || (prefs.keepScreenOn && nowPlaying.isOpen)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
@@ -622,6 +651,7 @@ class MainActivity : Activity() {
         resumed = false
         main.removeCallbacks(ticker)
         preview.stop()
+        current()?.paused()
         nowPlaying.stopVisuals()
         super.onPause()
     }
@@ -635,6 +665,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         MetaEngine.removeListener(metaListener)
+        GameQueue.onFinished = null
         preview.stop()
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         main.removeCallbacksAndMessages(null)

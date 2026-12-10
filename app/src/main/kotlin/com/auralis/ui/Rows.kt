@@ -32,6 +32,9 @@ internal abstract class Screen(protected val app: MainActivity) {
     /** An online preview started or stopped. */
     open fun previewChanged() {}
 
+    /** The app went to the background. */
+    open fun paused() {}
+
     /** The multi-selection changed. */
     open fun selectionChanged() {}
 

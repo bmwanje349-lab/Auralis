@@ -55,6 +55,9 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
         listsChanged()
     })
     items.add(MenuItem(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(track)) })
+    if (!fromPlayer) items.add(
+        if (GameStore.isReady(this, track)) MenuItem(R.drawable.ic_game, "Play the game") { playGame(track) }
+        else MenuItem(R.drawable.ic_game, "Make a game level") { makeGameLevels(listOf(track)) })
     if (inPlaylist != null) items.add(MenuItem(R.drawable.ic_close, "Remove from this playlist") {
         playlists.removeFromPlaylist(inPlaylist, track.id)
         listsChanged()
@@ -87,6 +90,7 @@ internal fun MainActivity.groupMenu(group: TrackGroup, kind: GroupKind) {
         MenuItem(R.drawable.ic_play_next, "Play next") { queueTracks(songs, true) },
         MenuItem(R.drawable.ic_queue, "Add to queue") { queueTracks(songs, false) },
         MenuItem(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(songs) },
+        MenuItem(R.drawable.ic_game, "Make game levels") { makeGameLevels(songs) },
         MenuItem(R.drawable.ic_share, "Share songs") { share(songs) }
     ))
 }
@@ -459,4 +463,27 @@ internal fun Activity.pickFolder(request: Int) {
         Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
     @Suppress("DEPRECATION")
     startActivityForResult(intent, request)
+}
+
+// The rhythm game ---------------------------------------------------------------
+
+internal fun MainActivity.playGame(track: MusicTrack) {
+    val chart = GameStore.read(this, track)
+    if (chart == null) {
+        toast("That level could not be opened. Make it again from Songs with game.")
+        return
+    }
+    openGame(track, chart)
+}
+
+/** Queues songs for analysis; they are made one at a time in the background and then appear in Songs with game. */
+internal fun MainActivity.makeGameLevels(tracks: List<MusicTrack>) {
+    val todo = tracks.filter { !GameStore.isReady(this, it) }
+    if (todo.isEmpty()) {
+        toast(if (tracks.size == 1) "This song already has a game level" else "Those songs already have game levels")
+        return
+    }
+    GameQueue.enqueue(this, todo)
+    toast(if (todo.size == 1) "Making a game level. It will appear in Songs with game."
+    else "Making ${todo.size} game levels, one at a time. They will appear in Songs with game.")
 }

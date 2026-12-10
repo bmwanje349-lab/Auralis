@@ -1,0 +1,424 @@
+package com.auralis
+
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.abs
+
+/** One song being played as a game. The tiles are drawn by [GameView]; this page runs the song and the pages around it. */
+internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, private val chart: GameChart) : Screen(app) {
+    private val scores = GameScores(app)
+    private lateinit var frame: FrameLayout
+    private lateinit var game: GameView
+    private lateinit var pauseButton: View
+    private var overlay: View? = null
+    private var levelIndex = scores.level
+    private var level: Level = chart.level(levelIndex)
+    private var entered = false
+    private var closed = false
+
+    // The song clock ------------------------------------------------------------
+    private var clockReady = false
+    private var refPos = 0.0
+    private var refNs = 0L
+    private var lastPos = -1L
+    private var lastTime = 0.0
+    private var stalledFrames = 0
+
+    // Starting and resuming -----------------------------------------------------
+    private var countdownEnd = 0L
+    private var resuming = false
+    private var playbackRequested = false
+    private var requestedAt = 0L
+    private var rewindTo = 0.0
+
+    override fun create(): View {
+        frame = FrameLayout(app).apply { setBackgroundColor(Color.BLACK) }
+        game = GameView(app).apply {
+            clock = { songTime() }
+            onFrame = { frameTick() }
+            onFail = { failed() }
+            onComplete = { completed() }
+        }
+        frame.addView(game, FrameLayout.LayoutParams(MATCH, MATCH))
+        pauseButton = app.iconButton(R.drawable.ic_pause, "Pause", Color.WHITE, 44, 20, alpha(Color.WHITE, 36)) { pause() }
+        pauseButton.visibility = View.GONE
+        frame.addView(pauseButton, FrameLayout.LayoutParams(app.dp(44), app.dp(44), Gravity.TOP or Gravity.START)
+            .apply { setMargins(app.dp(12), app.dp(16), 0, 0) })
+        game.load(level)
+        Thread {
+            val bitmap = runCatching { CoverArt.load(app, track.uri, 160) }.getOrNull()
+            val tint = bitmap?.let { runCatching { CoverArt.accentOf(it) }.getOrDefault(0) } ?: 0
+            app.runOnUiThread {
+                if (!closed && !app.isDestroyed) {
+                    game.setColors(tint)
+                    game.setCover(bitmap)
+                    // The page was built with the app's colours; show the ready page again in the cover's.
+                    if (game.phase == GameView.IDLE && overlay != null) showReady()
+                }
+            }
+        }.apply { isDaemon = true }.start()
+        return frame
+    }
+
+    override fun refresh() {
+        if (!::game.isInitialized) return
+        game.topInset = app.insetTop()
+        game.bottomInset = app.insetBottom()
+        (pauseButton.layoutParams as FrameLayout.LayoutParams).topMargin = app.insetTop() + app.dp(16)
+        if (!entered) {
+            entered = true
+            app.preview.stop()
+            app.setImmersive(true)
+            showReady()
+        }
+    }
+
+    // The clock -------------------------------------------------------------------
+
+    /** The song position in ms as heard, smoothed between the player's coarse updates. */
+    private fun songTime(): Double {
+        val service = app.service ?: return lastTime
+        if (!service.isPlaying()) {
+            clockReady = false
+            return lastTime
+        }
+        val position = service.playbackPositionMs()
+        val now = SystemClock.elapsedRealtimeNanos()
+        val speed = service.playbackSpeed().toDouble().coerceIn(0.25, 4.0)
+        if (!clockReady) {
+            refPos = position.toDouble()
+            refNs = now
+            lastPos = position
+            clockReady = true
+        } else if (position != lastPos) {
+            lastPos = position
+            val estimate = refPos + (now - refNs) / 1e6 * speed
+            val error = position - estimate
+            if (abs(error) > 90.0) {
+                refPos = position.toDouble()
+            } else {
+                // The player reports in chunks; follow it gently so the tiles glide instead of stepping.
+                refPos = estimate + error * 0.12
+            }
+            refNs = now
+        }
+        lastTime = refPos + (now - refNs) / 1e6 * speed - scores.syncMs
+        return lastTime
+    }
+
+    /** Runs once per frame, before anything is drawn. */
+    private fun frameTick() {
+        val service = app.service
+        when (game.phase) {
+            GameView.COUNTDOWN -> {
+                val left = (countdownEnd - SystemClock.uptimeMillis()) / 1000f
+                game.countdown = left.coerceAtLeast(0f)
+                if (left <= 0f) {
+                    if (!playbackRequested) requestPlayback(service)
+                    else if (service != null && service.isPlaying() && onRightSong(service) &&
+                        (resuming || service.playbackPositionMs() < 2500L)) {
+                        clockReady = false
+                        stalledFrames = 0
+                        game.phase = GameView.PLAY
+                    } else if (SystemClock.uptimeMillis() - requestedAt > 5000L) {
+                        app.toast("That song could not be started")
+                        game.post { if (game.phase == GameView.COUNTDOWN) showReady() }
+                    }
+                }
+            }
+            GameView.PLAY -> {
+                if (service == null || !service.isPlaying() || !onRightSong(service)) {
+                    if (++stalledFrames > 18) game.post { pause() }
+                } else stalledFrames = 0
+            }
+        }
+    }
+
+    private fun onRightSong(service: PlaybackService) = service.currentEntry()?.uri == track.uri
+
+    private fun requestPlayback(service: PlaybackService?) {
+        playbackRequested = true
+        requestedAt = SystemClock.uptimeMillis()
+        app.withService {
+            if (resuming && onRightSong(it)) it.resumePlayback()
+            else {
+                resuming = false
+                it.playQueue(listOf(track), 0, false)
+            }
+        }
+    }
+
+    // Rounds ----------------------------------------------------------------------
+
+    private fun startRound() {
+        hideOverlay()
+        app.preview.stop()
+        game.load(level)
+        lastTime = 0.0
+        resuming = false
+        beginCountdown(3000L)
+    }
+
+    private fun beginCountdown(ms: Long) {
+        playbackRequested = false
+        clockReady = false
+        stalledFrames = 0
+        countdownEnd = SystemClock.uptimeMillis() + ms
+        pauseButton.visibility = View.VISIBLE
+        game.countdown = ms / 1000f
+        game.phase = GameView.COUNTDOWN
+    }
+
+    private fun pause() {
+        when (game.phase) {
+            GameView.PLAY -> {
+                game.phase = GameView.PAUSED
+                app.service?.pausePlayback()
+                showPaused()
+            }
+            GameView.COUNTDOWN -> {
+                app.service?.pausePlayback()
+                if (resuming) {
+                    game.phase = GameView.PAUSED
+                    showPaused()
+                } else showReady()
+            }
+        }
+    }
+
+    private fun resume() {
+        hideOverlay()
+        val service = app.service
+        if (service == null || !onRightSong(service)) {
+            // The player moved on to something else: start this song over.
+            game.load(level)
+            lastTime = 0.0
+            resuming = false
+            beginCountdown(3000L)
+            return
+        }
+        // Go back a moment so there is time to find the beat again; tiles already hit stay hit.
+        rewindTo = (lastTime - 1500.0).coerceAtLeast(0.0)
+        service.seekTo(rewindTo.toLong())
+        game.seekTo(rewindTo)
+        lastTime = rewindTo
+        resuming = true
+        beginCountdown(3000L)
+    }
+
+    private fun failed() {
+        app.service?.pausePlayback()
+        val stats = game.stats()
+        scores.record(chart.key, levelIndex, stats.score, 0)
+        pauseButton.visibility = View.GONE
+        game.postDelayed({ if (!closed && game.phase == GameView.FAILED) showResult(false, stats) }, 900L)
+    }
+
+    private fun completed() {
+        val stats = game.stats()
+        val before = scores.best(chart.key, levelIndex)
+        pauseButton.visibility = View.GONE
+        scores.record(chart.key, levelIndex, stats.score, stats.stars)
+        game.postDelayed({ if (!closed) showResult(true, stats, stats.score > before) }, 700L)
+    }
+
+    private fun leave() {
+        if (closed) return
+        closed = true
+        game.phase = GameView.IDLE
+        game.onFrame = null
+        game.onFail = null
+        game.onComplete = null
+        app.service?.pausePlayback()
+        app.setImmersive(false)
+        app.pop()
+    }
+
+    // Pages -----------------------------------------------------------------------
+
+    override fun back(): Boolean {
+        when {
+            closed -> return true
+            overlay == null && game.phase == GameView.PLAY -> pause()
+            overlay == null && game.phase == GameView.COUNTDOWN -> pause()
+            game.phase == GameView.PAUSED -> resume()
+            else -> leave()
+        }
+        return true
+    }
+
+    override fun paused() {
+        if (!closed && overlay == null && (game.phase == GameView.PLAY || game.phase == GameView.COUNTDOWN)) pause()
+    }
+
+    private fun hideOverlay() {
+        overlay?.let { frame.removeView(it) }
+        overlay = null
+    }
+
+    /** A dim page over the game with [build] inside it. */
+    private fun page(build: LinearLayout.() -> Unit) {
+        hideOverlay()
+        pauseButton.visibility = View.GONE
+        val scrim = FrameLayout(app).apply {
+            setBackgroundColor(alpha(0xFF0B0712.toInt(), 215))
+            isClickable = true
+        }
+        val column = app.column {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(app.dp(28), app.insetTop() + app.dp(24), app.dp(28), app.insetBottom() + app.dp(24))
+            build()
+        }
+        scrim.addView(column, FrameLayout.LayoutParams(MATCH, MATCH).apply { gravity = Gravity.CENTER })
+        frame.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
+        scrim.alpha = 0f
+        scrim.animate().alpha(1f).setDuration(160).start()
+        overlay = scrim
+    }
+
+    private fun showReady() {
+        game.phase = GameView.IDLE
+        game.countdown = 0f
+        page {
+            gravity = Gravity.CENTER
+            add(app.iconButton(R.drawable.ic_back, "Back", Color.WHITE, 44, 22) { leave() }, app.dp(44), app.dp(44)).also {
+                (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.START
+            }
+            space()
+            val art = app.cover(track, 150, 30)
+            add(art, app.dp(150), app.dp(150)).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
+            add(app.text(track.title, 22f, Color.WHITE, 780, 2).apply { gravity = Gravity.CENTER }, top = 20)
+            add(app.text(track.artist, 14f, alpha(Color.WHITE, 170), 500, 1).apply { gravity = Gravity.CENTER }, top = 6)
+            val best = scores.best(chart.key, levelIndex)
+            val stars = scores.stars(chart.key, levelIndex)
+            add(app.text(if (best > 0) "Best  ${"%,d".format(best)}   ${starText(stars)}" else "Not played at this level yet",
+                13f, alpha(Color.WHITE, 150), 600, 1).apply { gravity = Gravity.CENTER }, top = 14)
+            add(app.text("${level.size} tiles · ${chart.result.bpm.toInt()} BPM", 12f, alpha(Color.WHITE, 110), 500, 1)
+                .apply { gravity = Gravity.CENTER }, top = 6)
+            add(app.row {
+                gravity = Gravity.CENTER
+                for (i in LEVEL_NAMES.indices) {
+                    add(levelChip(LEVEL_NAMES[i], i == levelIndex) {
+                        levelIndex = i
+                        scores.level = i
+                        level = chart.level(i)
+                        game.load(level)
+                        showReady()
+                    }, WRAP, app.dp(40), left = if (i == 0) 0 else 8)
+                }
+            }, top = 22)
+            add(syncRow(), top = 16)
+            space()
+            add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
+            add(app.text("Tap each tile as it reaches the line. Miss one and the round is over.", 12f,
+                alpha(Color.WHITE, 120), 500).apply { gravity = Gravity.CENTER }, top = 14)
+        }
+    }
+
+    private fun showPaused() {
+        page {
+            gravity = Gravity.CENTER
+            space()
+            add(app.text("Paused", 30f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER })
+            val stats = game.stats()
+            add(app.text("${"%,d".format(stats.score)}  ·  ${(stats.progress * 100).toInt()}% through",
+                14f, alpha(Color.WHITE, 160), 600, 1).apply { gravity = Gravity.CENTER }, top = 10)
+            add(syncRow(), top = 26)
+            space()
+            add(gameButton("Resume", true) { resume() }, MATCH, app.dp(54), left = 8, right = 8)
+            add(gameButton("Restart", false) { startRound() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
+            add(gameButton("Quit", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
+        }
+    }
+
+    private fun showResult(won: Boolean, stats: GameStats, newBest: Boolean = false) {
+        page {
+            gravity = Gravity.CENTER
+            space()
+            add(app.text(if (won) "Level complete" else "You missed one", 28f, Color.WHITE, 780, 1)
+                .apply { gravity = Gravity.CENTER })
+            if (won) {
+                add(app.row {
+                    gravity = Gravity.CENTER
+                    for (i in 0 until 3) {
+                        val star = app.text("★", 46f, if (i < stats.stars) 0xFFFFC53D.toInt() else alpha(Color.WHITE, 60), 780, 1)
+                        add(star, WRAP, WRAP, left = 4, right = 4)
+                        star.scaleX = 0f
+                        star.scaleY = 0f
+                        star.animate().scaleX(1f).scaleY(1f).setStartDelay(150L + i * 170L).setDuration(260)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start()
+                    }
+                }, top = 14)
+            } else {
+                add(app.text("${(stats.progress * 100).toInt()}% of the song", 15f, alpha(Color.WHITE, 170), 600, 1)
+                    .apply { gravity = Gravity.CENTER }, top = 10)
+            }
+            add(app.text("%,d".format(stats.score), 44f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER }, top = 18)
+            if (newBest) add(app.text("NEW BEST", 12f, 0xFFFFC53D.toInt(), 780, 1).apply { gravity = Gravity.CENTER }, top = 4)
+            add(app.row {
+                gravity = Gravity.CENTER
+                add(statColumn("ACCURACY", "${(stats.accuracy * 100).toInt()}%"), 0, WRAP, 1f)
+                add(statColumn("BEST COMBO", "${stats.maxCombo}"), 0, WRAP, 1f)
+                add(statColumn("PERFECT", "${stats.perfect}"), 0, WRAP, 1f)
+            }, top = 28)
+            space()
+            add(gameButton(if (won) "Play again" else "Try again", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
+            add(gameButton("Back to songs", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
+        }
+    }
+
+    // Pieces ----------------------------------------------------------------------
+
+    private fun starText(n: Int) = "★".repeat(n.coerceIn(0, 3)) + "☆".repeat(3 - n.coerceIn(0, 3))
+
+    private fun statColumn(label: String, value: String): LinearLayout = app.column {
+        gravity = Gravity.CENTER_HORIZONTAL
+        add(app.text(value, 22f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER })
+        add(app.text(label, 10.5f, alpha(Color.WHITE, 130), 700, 1).apply { gravity = Gravity.CENTER }, top = 6)
+    }
+
+    private fun levelChip(label: String, selected: Boolean, onClick: () -> Unit): TextView =
+        app.text(label, 13.5f, Color.WHITE, if (selected) 780 else 600, 1).apply {
+            gravity = Gravity.CENTER
+            setPadding(app.dp(20), 0, app.dp(20), 0)
+            val face = if (selected) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(game.laneColorOf(1), game.laneColorOf(3))).apply { cornerRadius = app.dp(20).toFloat() }
+            else app.box(alpha(Color.WHITE, 28), 20)
+            pressable(face, 20, onClick)
+        }
+
+    private fun gameButton(label: String, filled: Boolean, onClick: () -> Unit): TextView =
+        app.text(label, 16f, Color.WHITE, 760, 1).apply {
+            gravity = Gravity.CENTER
+            val face = if (filled) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(game.laneColorOf(1), game.laneColorOf(3))).apply { cornerRadius = app.dp(27).toFloat() }
+            else app.box(alpha(Color.WHITE, 30), 27)
+            pressable(face, 27, onClick)
+        }
+
+    /** Shifts the tiles for speakers and headphones that play a little late. */
+    private fun syncRow(): LinearLayout {
+        lateinit var value: TextView
+        fun show() { value.text = "Audio delay  ${if (scores.syncMs > 0) "+" else ""}${scores.syncMs} ms" }
+        return app.row {
+            gravity = Gravity.CENTER
+            add(app.text("−", 20f, Color.WHITE, 760, 1).apply {
+                gravity = Gravity.CENTER
+                pressable(app.box(alpha(Color.WHITE, 30), 20), 20) { scores.syncMs -= 10; show() }
+            }, app.dp(40), app.dp(40))
+            value = app.text("", 13f, alpha(Color.WHITE, 190), 600, 1).apply { gravity = Gravity.CENTER }
+            add(value, app.dp(170), WRAP)
+            add(app.text("+", 20f, Color.WHITE, 760, 1).apply {
+                gravity = Gravity.CENTER
+                pressable(app.box(alpha(Color.WHITE, 30), 20), 20) { scores.syncMs += 10; show() }
+            }, app.dp(40), app.dp(40))
+            show()
+        }
+    }
+}
