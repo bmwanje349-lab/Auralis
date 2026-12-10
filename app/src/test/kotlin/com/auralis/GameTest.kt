@@ -16,7 +16,7 @@ class GameTest {
         val times = IntArray(count) { 1000 + it * spacingMs }
         val strength = ByteArray(count) { (40 + (it * 37) % 215).toByte() }
         val pitch = ByteArray(count) { ((it * 53) % 256).toByte() }
-        return BeatResult(1000L + count * spacingMs + 5000L, 128f, times, strength, pitch, ByteArray(1200))
+        return BeatResult(1000L + count * spacingMs + 5000L, 128f, times, strength, pitch, ByteArray(1200) { 200.toByte() })  // loud throughout
     }
 
     private fun minGap(level: Level): Int {
