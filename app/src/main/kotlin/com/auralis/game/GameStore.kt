@@ -225,6 +225,7 @@ internal object GameQueue {
     fun add(listener: Listener) { if (listener !in listeners) listeners.add(listener) }
     fun remove(listener: Listener) { listeners.remove(listener) }
     fun hasFailed(track: MusicTrack) = track.id in failed
+    fun isQueued(track: MusicTrack) = track.id in waiting || track.id == current?.id
 
     private fun changed(force: Boolean = true) {
         val now = android.os.SystemClock.uptimeMillis()

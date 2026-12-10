@@ -55,6 +55,7 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var title: TextView
     private lateinit var artist: TextView
     private lateinit var heart: ImageView
+    private lateinit var gameChip: TextView
     private lateinit var spectrum: SpectrumView
     private lateinit var seek: WaveSeekBar
     private lateinit var position: TextView
@@ -183,12 +184,18 @@ internal class NowPlaying(private val app: MainActivity) {
             update()
             app.listsChanged()
         }
+        gameChip = app.text("", 12f, Theme.c.text, 700, 2).apply {
+            gravity = Gravity.CENTER
+            setPadding(app.dp(12), app.dp(7), app.dp(12), app.dp(7))
+            pressable(app.box(alpha(Theme.c.text, 28), 16), 16) { gameTapped() }
+        }
         column.add(app.row {
             add(app.column {
                 add(title)
                 add(artist, top = 7)
                 pressable(null, 10) { openArtist() }
             }, 0, WRAP, 1f, right = 8)
+            add(gameChip, WRAP, WRAP, right = 2)
             add(heart, dp(48), dp(48))
         }, left = 28, right = 16, top = 8)
 
@@ -334,6 +341,33 @@ internal class NowPlaying(private val app: MainActivity) {
         }
     }
 
+    private fun currentTrack() = app.service?.currentEntry()?.let { Library.data.byUri[it.uri] }
+
+    /** The corner button: make a level for this song, or play it once it is ready. */
+    private fun updateGameChip() {
+        val track = currentTrack()
+        gameChip.visibility = if (track == null) View.GONE else View.VISIBLE
+        if (track == null) return
+        gameChip.show(when {
+            GameQueue.current?.id == track.id -> "Making game\n${(GameQueue.progress * 100).toInt().coerceIn(0, 100)}%"
+            GameQueue.isQueued(track) -> "Waiting to\nmake game"
+            GameStore.isReady(app, track) -> "Play this\ngame"
+            else -> "Make this song\na game"
+        })
+    }
+
+    private fun gameTapped() {
+        val track = currentTrack() ?: return
+        if (GameQueue.isQueued(track)) return
+        if (GameStore.isReady(app, track)) {
+            close()
+            app.playGame(track)
+        } else {
+            app.makeGameLevels(listOf(track))
+            updateGameChip()
+        }
+    }
+
     private fun openArtist() {
         val artistName = app.service?.currentEntry()?.artist ?: return
         val group = Library.data.artists.firstOrNull { it.key == artistName } ?: return
@@ -412,6 +446,7 @@ internal class NowPlaying(private val app: MainActivity) {
         val liked = id >= 0L && app.playlists.isFavourite(id)
         heart.setImageResource(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
         heart.tint(if (liked) Theme.c.accent else Theme.c.text)
+        updateGameChip()
         val speed = service.playbackSpeed()
         speedButton.text = speedLabel(speed)
         speedButton.setTextColor(if (speed != 1.0f) Theme.c.accent else Theme.c.muted)
@@ -439,6 +474,7 @@ internal class NowPlaying(private val app: MainActivity) {
         })
         timerLabel.setTextColor(Theme.c.accent)
         timerButton.tint(if (sleeping) Theme.c.accent else Theme.c.muted)
+        updateGameChip()
         if (lyricsOpen) followLyrics(at)
     }
 
