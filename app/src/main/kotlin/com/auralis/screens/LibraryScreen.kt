@@ -275,7 +275,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             ready == 0 -> "Tap along to your own music"
             else -> "${songCount(ready)} ready to play"
         }
-        playlistColumn.add(app.groupRow(app.iconTile(R.drawable.ic_game, 0xFFF5356E.toInt(), 0xFF8B45F5.toInt(), 14, 14),
+        playlistColumn.add(app.groupRow(app.iconTile(R.drawable.ic_game, Theme.c.accent, Theme.c.accent2, 14, 14),
             GAME_FOLDER_NAME, gameLine) { app.openGameFolder() })
         for (list in SmartList.values()) {
             val n = list.tracks(app, data).size
