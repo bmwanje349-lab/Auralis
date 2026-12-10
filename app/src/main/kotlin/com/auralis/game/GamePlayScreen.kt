@@ -316,7 +316,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             add(syncRow(), top = 16)
             space()
             add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
-            add(app.text("Tap tiles anywhere on screen; on the line scores most. Miss one and it is over.", 12f,
+            add(app.text("Touch each tile to hit it; on the line scores most. Miss one and it is over.", 12f,
                 alpha(Color.WHITE, 120), 500).apply { gravity = Gravity.CENTER }, top = 14)
         }
     }

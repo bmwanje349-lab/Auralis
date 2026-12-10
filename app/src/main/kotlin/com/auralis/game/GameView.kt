@@ -318,22 +318,18 @@ internal class GameView(context: Context) : View(context) {
         return true
     }
 
-    /** A tile can be taken anywhere on screen: the one under the finger, else the next one showing in that lane. */
+    /** A tile can be taken wherever it is on screen, but only by touching the tile itself. */
     private fun tap(lane: Int, touchY: Float, at: Double) {
         nowMs = at
         var best = -1
-        var next = -1
         var i = head
         while (i < count) {
             val y = hitY - (times[i] - at).toFloat() * pxPerMs
             if (y < -tileH / 2f) break
-            if (state[i].toInt() == 0 && lanes[i].toInt() == lane && times[i] >= at - goodWindow) {
-                if (next < 0) next = i
-                if (abs(touchY - y) <= tileH * 0.65f) { best = i; break }
-            }
+            if (state[i].toInt() == 0 && lanes[i].toInt() == lane && times[i] >= at - goodWindow &&
+                abs(touchY - y) <= tileH * 0.65f) { best = i; break }
             i++
         }
-        if (best < 0) best = next
         laneFlash[lane] = 1f
         val x = laneW * lane + laneW / 2f
         if (best < 0) {

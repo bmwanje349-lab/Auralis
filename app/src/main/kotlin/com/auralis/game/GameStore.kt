@@ -42,15 +42,22 @@ internal class GameChart(val key: String, val result: BeatResult) {
         val r = result
         val first = 1500
         val last = (r.durationMs - 900).toInt()
+        // Hit strength is measured against its neighbours, so a soft intro looks as busy as a chorus. How loud the
+        // passage is decides how many tiles it gets: about one every two beats when calm, the full rate when loud.
+        val energy = energyOf(r)
+        val calmGap = maxOf(gap * 2, (120_000f / r.bpm.coerceAtLeast(60f)).toInt())
+        fun energyAt(t: Int) = energy[(t / BeatResult.ENV_STEP_MS).coerceIn(0, energy.lastIndex)]
+        fun gapAt(t: Int) = (calmGap + (gap - calmGap) * energyAt(t)).toInt()
         val order = r.onsetMs.indices.filter { r.onsetMs[it] in first..last }
-            .sortedByDescending { r.strength[it].toInt() and 0xFF }
+            .sortedByDescending { (r.strength[it].toInt() and 0xFF) * (0.3f + energyAt(r.onsetMs[it])) }
         val chosen = TreeSet<Int>()
         val indexAt = HashMap<Int, Int>()
         for (i in order) {
             val t = r.onsetMs[i]
             val before = chosen.floor(t)
             val after = chosen.ceiling(t)
-            if ((before != null && t - before < gap) || (after != null && after - t < gap)) continue
+            if (before != null && t - before < maxOf(gapAt(t), gapAt(before))) continue
+            if (after != null && after - t < maxOf(gapAt(t), gapAt(after))) continue
             // About [perSecond] tiles in any second, counting the surroundings.
             if (chosen.subSet(t - 1000, true, t + 1000, true).size >= perSecond * 2) continue
             chosen.add(t)
@@ -79,7 +86,7 @@ internal class GameChart(val key: String, val result: BeatResult) {
             } else repeats = 0
             times.add(t)
             lanes.add(lane.toByte())
-            if ((r.strength[i].toInt() and 0xFF) >= strongCut && t - lastTime > 420) {
+            if ((r.strength[i].toInt() and 0xFF) >= strongCut && t - lastTime > 420 && energyAt(t) > 0.6f) {
                 val partner = (lane + intArrayOf(1, 2, 3)[random.nextInt(3)]) % 4
                 times.add(t)
                 lanes.add(partner.toByte())
@@ -88,6 +95,22 @@ internal class GameChart(val key: String, val result: BeatResult) {
             lastTime = t
         }
         return Level(level, times.toIntArray(), lanes.toByteArray(), r.durationMs, r.bpm, r.envelope)
+    }
+
+    /** 0 (calm) to 1 (full) every 50 ms: loudness over about two seconds, against the loud parts of this song. */
+    private fun energyOf(r: BeatResult): FloatArray {
+        val n = r.envelope.size
+        if (n == 0) return floatArrayOf(1f)
+        val sum = FloatArray(n + 1)
+        for (i in 0 until n) sum[i + 1] = sum[i] + (r.envelope[i].toInt() and 0xFF)
+        val half = 1000 / BeatResult.ENV_STEP_MS
+        val smooth = FloatArray(n) {
+            val a = maxOf(0, it - half)
+            val b = minOf(n, it + half + 1)
+            (sum[b] - sum[a]) / (b - a)
+        }
+        val loud = smooth.copyOf().also { it.sort() }[((n - 1) * 0.85f).toInt()].coerceAtLeast(1f)
+        return FloatArray(n) { ((smooth[it] / loud - 0.35f) / 0.55f).coerceIn(0f, 1f) }
     }
 }
 

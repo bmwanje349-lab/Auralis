@@ -126,4 +126,14 @@ class GameTest {
         val result = BeatAnalyzer.analyzeSamples(FloatArray(44100 * 30), 44100)
         assertTrue(result == null || result.onsetMs.size < 12)
     }
+
+    @Test fun calmPassagesGetFewerTilesThanLoudOnes() {
+        val onsets = IntArray(160) { 2000 + it * 250 }
+        val envelope = ByteArray(860) { (if (it < 440) 50 else 220).toByte() }
+        val result = BeatResult(43_000L, 120f, onsets, ByteArray(160) { 200.toByte() }, ByteArray(160) { (it * 37).toByte() }, envelope)
+        val times = GameChart("calm", result).level(LEVEL_NORMAL).timeMs
+        val calm = times.count { it in 3000 until 19000 }
+        val loud = times.count { it in 25000 until 41000 }
+        org.junit.Assert.assertTrue("calm=$calm loud=$loud", calm <= 18 && loud >= calm * 2)
+    }
 }
