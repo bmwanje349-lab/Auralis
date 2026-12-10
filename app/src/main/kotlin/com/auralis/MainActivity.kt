@@ -315,7 +315,10 @@ class MainActivity : Activity() {
         tab = index
         stack.clear()
         buildNavigation()
-        present(screenFor(index), true)
+        val screen = screenFor(index)
+        // The library always opens on Songs, whatever was showing when it was left.
+        (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)
+        present(screen, true)
     }
 
     internal fun push(screen: Screen) {
