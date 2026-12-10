@@ -74,7 +74,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         if (!entered) {
             entered = true
             app.preview.stop()
-            app.setImmersive(true)
+            app.setGameMode(true)
             showReady()
         }
     }
@@ -236,7 +236,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         game.onFail = null
         game.onComplete = null
         app.service?.pausePlayback()
-        app.setImmersive(false)
+        app.setGameMode(false)
         app.pop()
     }
 

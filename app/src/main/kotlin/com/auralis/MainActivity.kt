@@ -362,7 +362,7 @@ class MainActivity : Activity() {
     internal fun openGame(track: MusicTrack, chart: GameChart) = push(GamePlayScreen(this, track, chart))
 
     /** Hides the tab bar and mini player, darkens the bars and keeps the screen on while a game is shown. */
-    internal fun setImmersive(on: Boolean) {
+    internal fun setGameMode(on: Boolean) {
         if (immersive == on) return
         immersive = on
         divider.visibility = if (on) View.GONE else View.VISIBLE
