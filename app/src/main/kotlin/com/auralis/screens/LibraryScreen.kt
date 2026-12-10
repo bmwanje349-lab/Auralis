@@ -86,9 +86,9 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun create(): View = app.column {
         header = app.row {
-            setPadding(dp(20), dp(14), dp(10), dp(8))
+            setPadding(dp(20), dp(8), dp(14), dp(8))
             add(app.text("Library", 30f, Theme.c.text, 760), 0, WRAP, 1f)
-            add(app.iconButton(R.drawable.ic_search, "Search songs") { openSearch() }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
         add(header, MATCH, dp(68))
         searchBar = searchBar()

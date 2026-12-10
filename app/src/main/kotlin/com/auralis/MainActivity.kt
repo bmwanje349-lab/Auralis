@@ -33,8 +33,8 @@ class MainActivity : Activity() {
     internal companion object {
         const val TAB_HOME = 0
         const val TAB_LIBRARY = 1
-        const val TAB_DISCOVER = 2
-        const val TAB_SOUND = 3
+        const val TAB_DISCOVER = 3
+        const val TAB_SOUND = 2
         private const val STATE_TAB = "tab"
         private const val STATE_SETTINGS = "settings"
         private const val STATE_WELCOME = "welcome"
@@ -264,7 +264,7 @@ class MainActivity : Activity() {
     private fun buildNavigation() {
         navigation.removeAllViews()
         val items = listOf(R.drawable.ic_home to "Home", R.drawable.ic_library to "Library",
-            R.drawable.ic_search to "Discover", R.drawable.ic_equalizer to "Sound")
+            R.drawable.ic_equalizer to "Sound", R.drawable.ic_search to "Discover")
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
             val image: ImageView = icon(iconRes, if (chosen) Color.WHITE else Theme.c.muted).apply {

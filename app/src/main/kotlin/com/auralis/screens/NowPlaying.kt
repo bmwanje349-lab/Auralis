@@ -45,6 +45,7 @@ internal class NowPlaying(private val app: MainActivity) {
     private var lyricLines = ArrayList<TextView>()
     private var activeLine = -1
     private var scrolledAt = 0L
+    private var shownBrowsing = false
 
     private lateinit var column: LinearLayout
     private lateinit var source: TextView
@@ -568,15 +569,16 @@ internal class NowPlaying(private val app: MainActivity) {
         lyricsColumn.add(app.pillButton("Change lyrics", R.drawable.ic_edit, false) { app.lyricsSheet() }, MATCH, app.dp(46), top = 22)
     }
 
-    /** The sung line is bright; lines after it fade out the further down they are. */
-    private fun shadeLyrics(active: Int) {
+    /** Only the sung line and its neighbours show; the rest disappear until the listener scrolls. */
+    private fun shadeLyrics(active: Int, browsing: Boolean = false) {
+        shownBrowsing = browsing
         lyricLines.forEachIndexed { i, view ->
-            view.alpha = when (i - active) {
-                0 -> 1f
-                1 -> 0.5f
-                2 -> 0.3f
-                3 -> 0.16f
-                else -> if (i < active) 0.16f else 0.07f
+            view.alpha = when {
+                i == active -> 1f
+                browsing -> 0.45f
+                i - active == 1 -> 0.4f
+                i - active == 2 || active - i == 1 -> 0.12f
+                else -> 0f
             }
         }
     }
@@ -586,12 +588,13 @@ internal class NowPlaying(private val app: MainActivity) {
         if (!found.synced) return
         var index = -1
         for (i in found.lines.indices) if (found.lines[i].timeMs <= at + 250) index = i else break
-        if (index == activeLine) return
+        val browsing = System.currentTimeMillis() - scrolledAt < 3_000L
+        if (index == activeLine && browsing == shownBrowsing) return
         activeLine = index
-        shadeLyrics(index)
+        shadeLyrics(index, browsing)
         val line = lyricLines.getOrNull(index) ?: return
         // Leave the page alone for a moment after the listener scrolls it.
-        if (System.currentTimeMillis() - scrolledAt > 3_000L) {
+        if (!browsing) {
             lyricsBox.smoothScrollTo(0, (line.top - lyricsBox.height / 3).coerceAtLeast(0))
         }
     }
