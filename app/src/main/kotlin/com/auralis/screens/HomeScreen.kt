@@ -85,11 +85,11 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             }))
         }
 
-        val folders = data.folders.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
-        body.add(app.sectionTitle("Folders", "All folders") { app.openLibrary(LibraryScreen.FOLDERS) })
-        body.add(app.strip(20, 14, folders.map { g ->
-            app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.FOLDER) }) {
-                app.openGroup(g, GroupKind.FOLDER)
+        val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
+        body.add(app.sectionTitle("Albums", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
+        body.add(app.strip(20, 14, albums.map { g ->
+            app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.ALBUM) }) {
+                app.openGroup(g, GroupKind.ALBUM)
             }
         }))
 
