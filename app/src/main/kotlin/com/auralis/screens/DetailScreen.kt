@@ -38,9 +38,8 @@ internal sealed class DetailSource {
 internal class DetailScreen(app: MainActivity, val source: DetailSource) : Screen(app) {
     private lateinit var list: ListView
     private val headerBox by lazy { app.column { layoutParams = AbsListView.LayoutParams(MATCH, WRAP) } }
-    private val numbered = source is DetailSource.Group && source.kind == GroupKind.ALBUM
     private val adapter: TrackAdapter by lazy {
-        TrackAdapter(app, numbered, onClick = { i -> app.play(adapter.tracks, i) },
+        TrackAdapter(app, onClick = { i -> app.play(adapter.tracks, i) },
             onMore = { menuFor(it) }, onLong = { menuFor(it) })
     }
     private var headerSignature = ""
