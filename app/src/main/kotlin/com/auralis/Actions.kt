@@ -18,7 +18,10 @@ import android.text.InputType
 
 internal fun MainActivity.play(tracks: List<MusicTrack>, index: Int, shuffle: Boolean? = null) {
     if (tracks.isEmpty()) return
-    withService { it.playQueue(tracks, index, shuffle ?: it.isShuffleEnabled()) }
+    withService {
+        it.playQueue(tracks, index, shuffle ?: it.isShuffleEnabled())
+        openNowPlaying()
+    }
 }
 
 internal fun MainActivity.shuffle(tracks: List<MusicTrack>) {

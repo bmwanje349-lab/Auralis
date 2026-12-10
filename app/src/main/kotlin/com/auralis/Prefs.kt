@@ -17,9 +17,6 @@ internal class Prefs(context: Context) {
     var keepScreenOn: Boolean
         get() = flag("keep_screen_on", false)
         set(v) = put("keep_screen_on", v)
-    var waveform: Boolean
-        get() = flag("waveform", true)
-        set(v) = put("waveform", v)
     var visualizer: Boolean
         get() = flag("visualizer", true)
         set(v) = put("visualizer", v)

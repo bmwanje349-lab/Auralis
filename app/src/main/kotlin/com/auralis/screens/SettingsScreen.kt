@@ -118,7 +118,6 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         }
 
         section("Player") {
-            toggle("Song shape seek bar", "Draw each song's loud and quiet parts", prefs.waveform) { prefs.waveform = it }
             toggle("Visualizer", "Bars that move with the music", prefs.visualizer) { prefs.visualizer = it }
             toggle("Keep screen on", "While the full player is open", prefs.keepScreenOn) { prefs.keepScreenOn = it }
         }

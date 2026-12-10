@@ -97,18 +97,23 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
         }
     }
 
+    /** Shows the first of these songs that has a picture. */
+    private fun bindFirstCover(view: ImageView, songs: List<MusicTrack>, i: Int) {
+        Artwork.bind(view, songs.getOrNull(i)?.uri, title(), app.dp(200)) { bitmap ->
+            if (bitmap == null && i + 1 < minOf(songs.size, 12)) bindFirstCover(view, songs, i + 1)
+        }
+    }
+
     private fun buildHeader(songs: List<MusicTrack>) {
         headerBox.removeAllViews()
         val s = source
         val art: View = when {
             s is DetailSource.Smart -> app.iconTile(s.list.icon, s.list.from, s.list.to, 28, 56)
-            s is DetailSource.Group && s.kind == GroupKind.FOLDER ->
-                app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.surface, 28, 56).apply { tint(Theme.c.accent) }
             else -> ImageView(app).apply {
                 val round = s is DetailSource.Group && s.kind == GroupKind.ARTIST
                 roundCorners(if (round) 100 else 24)
                 elevation = app.dpf(10f)
-                Artwork.bind(this, songs.firstOrNull()?.uri, title(), app.dp(200))
+                bindFirstCover(this, songs, 0)
             }
         }
         headerBox.add(art, app.dp(200), app.dp(200), top = 4).let {

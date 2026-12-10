@@ -44,14 +44,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
     private val songList by lazy {
         app.plainList().apply {
-            isFastScrollEnabled = true
             addHeaderView(songsHeader(), null, false)
             adapter = songs
         }
     }
     private val songsPage by lazy { songList }
     private val groups = GroupAdapter()
-    private val groupList by lazy { app.plainList().apply { adapter = groups; isFastScrollEnabled = true } }
+    private val groupList by lazy { app.plainList().apply { adapter = groups } }
     private val albums = AlbumAdapter()
     private val albumGrid by lazy {
         GridView(app).apply {

@@ -3,21 +3,10 @@ package com.auralis
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.media.AudioFormat
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import java.io.File
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -25,7 +14,6 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Keeps the last few seconds of output so the visualizer can draw what is being heard. */
 internal class SpectrumTap {
@@ -186,7 +174,7 @@ internal class SpectrumView(context: Context, private val source: () -> Playback
     }
 }
 
-/** The seek bar: the song's loudness shape, filled up to the playing position. */
+/** The seek bar: a line filled up to the playing position. */
 internal class WaveSeekBar(
     context: Context,
     private val onScrub: (Float) -> Unit,
@@ -199,8 +187,6 @@ internal class WaveSeekBar(
         private set
     var progress = 0f
         set(v) { if (!scrubbing) { field = v.coerceIn(0f, 1f); invalidate() } }
-    var wave: FloatArray? = null
-        set(v) { field = v; invalidate() }
     var color = Theme.c.accent
         set(v) { field = v; invalidate() }
     private var shown = 0f
@@ -212,34 +198,16 @@ internal class WaveSeekBar(
     override fun onDraw(canvas: Canvas) {
         val p = if (scrubbing) shown else progress
         val mid = height / 2f
-        val data = wave
         paint.strokeCap = Paint.Cap.ROUND
-        val rest = alpha(Theme.c.text, 55)
-        if (data == null) {
-            paint.strokeWidth = dpf(5f)
-            val left = dpf(8f)
-            val right = width - dpf(8f)
-            paint.color = rest
-            canvas.drawLine(left, mid, right, mid, paint)
-            paint.color = color
-            val x = left + (right - left) * p
-            canvas.drawLine(left, mid, x, mid, paint)
-            canvas.drawCircle(x, mid, dpf(if (scrubbing) 10f else 7f), paint)
-        } else {
-            val slot = width / data.size.toFloat()
-            paint.strokeWidth = slot * 0.55f
-            for (i in data.indices) {
-                val h = max(dpf(2f), data[i] * (height - dpf(14f))) / 2f
-                val x = slot * (i + 0.5f)
-                paint.color = if ((i + 0.5f) / data.size <= p) color else rest
-                canvas.drawLine(x, mid - h, x, mid + h, paint)
-            }
-            if (scrubbing) {
-                paint.color = Theme.c.text
-                paint.strokeWidth = dpf(2f)
-                canvas.drawLine(width * p, dpf(2f), width * p, height - dpf(2f), paint)
-            }
-        }
+        paint.strokeWidth = dpf(5f)
+        val left = dpf(8f)
+        val right = width - dpf(8f)
+        paint.color = alpha(Theme.c.text, 55)
+        canvas.drawLine(left, mid, right, mid, paint)
+        paint.color = color
+        val x = left + (right - left) * p
+        canvas.drawLine(left, mid, x, mid, paint)
+        canvas.drawCircle(x, mid, dpf(if (scrubbing) 10f else 7f), paint)
     }
 
     private fun fraction(x: Float) = (x / width).coerceIn(0f, 1f)
@@ -247,7 +215,10 @@ internal class WaveSeekBar(
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> downX = e.x
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x
+                parent.requestDisallowInterceptTouchEvent(true)
+            }
             MotionEvent.ACTION_MOVE -> {
                 if (!scrubbing && abs(e.x - downX) > slop / 2) {
                     scrubbing = true
@@ -264,110 +235,5 @@ internal class WaveSeekBar(
             MotionEvent.ACTION_CANCEL -> { scrubbing = false; invalidate() }
         }
         return true
-    }
-}
-
-/** Works out a song's loudness shape by sampling points along it, and remembers the result. */
-internal object Waveforms {
-    private const val BARS = 88
-    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-wave").apply { isDaemon = true } }
-    private val main = Handler(Looper.getMainLooper())
-    @Volatile private var wanted: Uri? = null
-
-    fun load(context: Context, uri: Uri, durationMs: Long, done: (FloatArray?) -> Unit) {
-        wanted = uri
-        val app = context.applicationContext
-        executor.execute {
-            if (wanted != uri) return@execute
-            val file = File(File(app.cacheDir, "waves").apply { mkdirs() }, "${uri.toString().hashCode()}-$durationMs")
-            var data = runCatching {
-                file.readBytes().takeIf { it.size == BARS }?.let { b -> FloatArray(BARS) { (b[it].toInt() and 0xFF) / 255f } }
-            }.getOrNull()
-            if (data == null) {
-                data = runCatching { measure(app, uri) }.getOrNull()
-                data?.let { d -> runCatching { file.writeBytes(ByteArray(BARS) { (d[it] * 255).toInt().toByte() }) } }
-            }
-            main.post { if (wanted == uri) done(data) }
-        }
-    }
-
-    private fun measure(context: Context, uri: Uri): FloatArray? {
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
-            extractor.setDataSource(context, uri, null)
-            var format: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val f = extractor.getTrackFormat(i)
-                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
-                    format = f
-                    extractor.selectTrack(i)
-                    break
-                }
-            }
-            val source = format ?: return null
-            if (!source.containsKey(MediaFormat.KEY_DURATION)) return null
-            val duration = source.getLong(MediaFormat.KEY_DURATION)
-            if (duration <= 0L) return null
-            val decoder = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME)!!)
-            codec = decoder
-            decoder.configure(source, null, null, 0)
-            decoder.start()
-            val result = FloatArray(BARS)
-            val info = MediaCodec.BufferInfo()
-            val deadline = SystemClock.elapsedRealtime() + 8_000L
-            for (bar in 0 until BARS) {
-                if (wanted != uri || SystemClock.elapsedRealtime() > deadline) return null
-                extractor.seekTo(duration * (bar * 2 + 1) / (BARS * 2), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                decoder.flush()
-                var outputs = 0
-                var tries = 0
-                var sum = 0.0
-                var count = 0
-                while (outputs < 4 && tries++ < 60) {
-                    val input = decoder.dequeueInputBuffer(2_000)
-                    if (input >= 0) {
-                        val size = extractor.readSampleData(decoder.getInputBuffer(input)!!, 0)
-                        if (size < 0) decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        else {
-                            decoder.queueInputBuffer(input, 0, size, extractor.sampleTime.coerceAtLeast(0L), 0)
-                            extractor.advance()
-                        }
-                    }
-                    val output = decoder.dequeueOutputBuffer(info, 2_000)
-                    if (output >= 0) {
-                        if (info.size > 0) {
-                            val pcm = decoder.getOutputBuffer(output)!!.order(ByteOrder.nativeOrder())
-                            pcm.position(info.offset)
-                            pcm.limit(info.offset + info.size)
-                            val isFloat = decoder.outputFormat.let {
-                                it.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                                    it.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                            }
-                            // The first block after a seek is often silent while the decoder settles.
-                            if (outputs > 0) {
-                                while (pcm.remaining() >= if (isFloat) 4 else 2) {
-                                    val s = if (isFloat) pcm.float else pcm.short / 32768f
-                                    sum += (s * s).toDouble()
-                                    count++
-                                }
-                            }
-                            outputs++
-                        }
-                        decoder.releaseOutputBuffer(output, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                    }
-                }
-                result[bar] = if (count > 0) sqrt(sum / count).toFloat() else 0f
-            }
-            val peak = result.maxOrNull() ?: 0f
-            if (peak <= 0.0001f) return null
-            for (i in result.indices) result[i] = (result[i] / peak).pow(1.35f).coerceIn(0.05f, 1f)
-            return result
-        } finally {
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
-            extractor.release()
-        }
     }
 }

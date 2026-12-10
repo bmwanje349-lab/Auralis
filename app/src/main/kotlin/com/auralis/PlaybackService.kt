@@ -528,7 +528,7 @@ class PlaybackService : Service() {
     fun skipToNext() = advanceQueue(userInitiated = true)
 
     fun skipToPrevious() {
-        val wasPlaying = isPlaying()
+        val wasPlaying = wantsToPlay()
         val position = playbackPositionMs()
         val target = synchronized(queueLock) {
             when {
@@ -544,13 +544,20 @@ class PlaybackService : Service() {
         requestManualQueueChange(target, fade, wasPlaying)
     }
 
+    @Volatile private var seekTargetMs = -1L
+    private var retriedUri: Uri? = null
+
+    /** Playing, or still opening a song that is meant to play. */
+    private fun wantsToPlay(): Boolean = isPlaying() || session?.let { !it.running.get() && it.autoPlay } == true
+
     fun seekTo(positionMs: Long) {
         val index = synchronized(queueLock) { queueIndex }
         if (index < 0) return
         val duration = session?.durationMs ?: 0L
         val target = positionMs.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
-        val wasPlaying = isPlaying()
-        if (wasPlaying && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
+        val wasPlaying = wantsToPlay()
+        if (isPlaying() && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
+            seekTargetMs = target
             pendingSeekAfterFade = target to true
             fadeInOnStartMs = transitionSettings.seekFadeMs
             requestOutputFade(1.0f, 0.0f, transitionSettings.seekFadeMs)
@@ -606,6 +613,8 @@ class PlaybackService : Service() {
     }
     fun isPlaying(): Boolean = outputTrack?.playState == AudioTrack.PLAYSTATE_PLAYING
     fun playbackPositionMs(): Long {
+        val seeking = seekTargetMs
+        if (seeking >= 0L) return seeking
         val s = session ?: return 0L
         val track = outputTrack ?: return s.startPositionMs
         val frames = (track.playbackHeadPosition.toLong() and 0xffffffffL)
@@ -786,7 +795,7 @@ class PlaybackService : Service() {
             staging.position(0)
             staging.limit(stagedFrames * 2 * 4)
             val engine = s.engine ?: return
-            while (s.running.get() && !engine.enqueueInput(staging, stagedFrames)) Thread.yield()
+            while (s.running.get() && !engine.enqueueInput(staging, stagedFrames)) Thread.sleep(2)
             staging.clear()
             stagedFrames = 0
         }
@@ -845,7 +854,17 @@ class PlaybackService : Service() {
             // Stop requests and codec shutdown can interrupt dequeue operations.
             if (s.running.get()) {
                 s.running.set(false)
-                if (session === s) { stopCurrent(); skipBrokenTrack(s) }
+                val at = playbackPositionMs()
+                main.post {
+                    if (session !== s) return@post
+                    if (retriedUri != s.uri) {
+                        retriedUri = s.uri
+                        startQueueEntry(queueIndex, at, s.autoPlay)
+                    } else {
+                        stopCurrent()
+                        skipBrokenTrack(s)
+                    }
+                }
             }
         } finally {
             s.decoderDone.set(true)
@@ -981,7 +1000,15 @@ class PlaybackService : Service() {
             var bytesRemaining = frames * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
                 val written = track.write(block, bytesRemaining, AudioTrack.WRITE_NON_BLOCKING)
-                if (written < 0) break
+                if (written < 0) {
+                    if (written == AudioTrack.ERROR_DEAD_OBJECT) {
+                        val dead = session
+                        val at = playbackPositionMs()
+                        outputGeneration++
+                        main.post { if (session === dead) startQueueEntry(queueIndex, at, true) }
+                    }
+                    break
+                }
                 if (written == 0) {
                     try { Thread.sleep(1) } catch (_: InterruptedException) { return }
                 } else {
@@ -1040,8 +1067,9 @@ class PlaybackService : Service() {
                         val (position, wasPlaying) = pendingSeekAfterFade!!
                         pendingSeekAfterFade = null
                         val index = synchronized(queueLock) { queueIndex }
+                        val seeking = session
                         Handler(Looper.getMainLooper()).post {
-                            if (index >= 0) startQueueEntry(index, position, wasPlaying)
+                            if (index >= 0 && session === seeking) startQueueEntry(index, position, wasPlaying)
                         }
                         break
                     }
@@ -1206,7 +1234,15 @@ class PlaybackService : Service() {
                 }
                 val old = active
                 outputGeneration++
-                try { track.pause(); track.flush(); track.stop() } catch (_: Throwable) { }
+                try {
+                    track.stop()
+                    val end = outputBytesWritten / 8L
+                    var waited = 0
+                    while (waited < 1000 && (track.playbackHeadPosition.toLong() and 0xffffffffL) < end) {
+                        Thread.sleep(10)
+                        waited += 10
+                    }
+                } catch (_: Throwable) { }
                 Handler(Looper.getMainLooper()).post {
                     if (session === old) onPlaybackEnded(old)
                 }
@@ -1216,7 +1252,7 @@ class PlaybackService : Service() {
         }
     }
 
-    private fun stopCurrent() {
+    private fun stopCurrent(changingSong: Boolean = false) {
         val pair = synchronized(sessionLock) {
             val current = session
             val preload = preloadedSession
@@ -1240,13 +1276,16 @@ class PlaybackService : Service() {
         pauseAfterFade = false
         stopAfterFade = false
         pendingSeekAfterFade = null
+        seekTargetMs = -1L
         endSilenceRemainingFrames = 0L
         endSilenceAppliedForSession = false
         outputTrack = null
         outputPumpThread?.interrupt()
-        releaseWakeLock()
-        abandonAudioFocus()
-        updatePlaybackState(PlaybackState.STATE_STOPPED)
+        if (!changingSong) {
+            releaseWakeLock()
+            abandonAudioFocus()
+            updatePlaybackState(PlaybackState.STATE_STOPPED)
+        }
         if (old != null) scheduleSessionCleanup(old)
         if (preload != null && preload !== old) scheduleSessionCleanup(preload)
     }
@@ -1306,7 +1345,8 @@ class PlaybackService : Service() {
             queueIndex = index
             queue[index]
         }
-        stopCurrent()
+        stopCurrent(changingSong = true)
+        if (autoPlay) acquireWakeLock() else releaseWakeLock()
         preloadBlockedUntil = 0L
         val next = PlaybackSession(entry, positionMs.coerceAtLeast(0L), autoPlay)
         synchronized(sessionLock) {
@@ -1331,7 +1371,7 @@ class PlaybackService : Service() {
             return
         }
         if (target >= 0) {
-            if (userInitiated) requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), isPlaying())
+            if (userInitiated) requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), wantsToPlay())
             else startQueueEntry(target, 0L, true)
         } else if (!userInitiated) {
             stopCurrent()
@@ -1610,7 +1650,7 @@ class PlaybackService : Service() {
     private fun requestAudioFocus(): Boolean {
         val manager = audioManager ?: return true
         val result = if (Build.VERSION.SDK_INT >= 26) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())

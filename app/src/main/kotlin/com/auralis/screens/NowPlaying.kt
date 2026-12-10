@@ -155,7 +155,7 @@ internal class NowPlaying(private val app: MainActivity) {
         lyricsBox = ScrollView(app).apply {
             isVerticalScrollBarEnabled = false
             isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(app.dp(48))
+            setFadingEdgeLength(app.dp(96))
             visibility = View.GONE
             addView(lyricsColumn)
             setOnTouchListener { _, _ -> scrolledAt = System.currentTimeMillis(); false }
@@ -421,11 +421,7 @@ internal class NowPlaying(private val app: MainActivity) {
                     paint(if (found != 0) found else Theme.c.accent)
                 }
             }
-            seek.wave = null
             seek.progress = 0f
-            if (app.prefs.waveform) Waveforms.load(app, entry.uri, entry.durationMs) { data ->
-                if (shownUri == entry.uri) seek.wave = data
-            }
             lyrics = null
             if (lyricsOpen) loadLyrics()
         }
@@ -559,7 +555,6 @@ internal class NowPlaying(private val app: MainActivity) {
             val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
                 Theme.c.text, if (found.synced) 760 else 500)
             if (found.synced) {
-                text.alpha = 0.38f
                 text.setPadding(0, app.dp(9), 0, app.dp(9))
                 text.pressable(null, 10) { app.service?.seekTo(line.timeMs) }
             } else {
@@ -569,7 +564,21 @@ internal class NowPlaying(private val app: MainActivity) {
             lyricsColumn.add(text)
             lyricLines.add(text)
         }
+        if (found.synced) shadeLyrics(-1)
         lyricsColumn.add(app.pillButton("Change lyrics", R.drawable.ic_edit, false) { app.lyricsSheet() }, MATCH, app.dp(46), top = 22)
+    }
+
+    /** The sung line is bright; lines after it fade out the further down they are. */
+    private fun shadeLyrics(active: Int) {
+        lyricLines.forEachIndexed { i, view ->
+            view.alpha = when (i - active) {
+                0 -> 1f
+                1 -> 0.5f
+                2 -> 0.3f
+                3 -> 0.16f
+                else -> if (i < active) 0.16f else 0.07f
+            }
+        }
     }
 
     private fun followLyrics(at: Long) {
@@ -578,10 +587,9 @@ internal class NowPlaying(private val app: MainActivity) {
         var index = -1
         for (i in found.lines.indices) if (found.lines[i].timeMs <= at + 250) index = i else break
         if (index == activeLine) return
-        lyricLines.getOrNull(activeLine)?.alpha = 0.38f
         activeLine = index
+        shadeLyrics(index)
         val line = lyricLines.getOrNull(index) ?: return
-        line.alpha = 1f
         // Leave the page alone for a moment after the listener scrolls it.
         if (System.currentTimeMillis() - scrolledAt > 3_000L) {
             lyricsBox.smoothScrollTo(0, (line.top - lyricsBox.height / 3).coerceAtLeast(0))
