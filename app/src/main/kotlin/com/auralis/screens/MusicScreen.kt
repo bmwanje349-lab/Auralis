@@ -16,10 +16,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * The online Music page: what is most popular where the listener is, by genre, and a search over
+ * The Discover tab, also opened to search online: what is most popular where the listener is, by genre, and a search over
  * artists and songs on the internet.
  */
-internal class MusicScreen(app: MainActivity, private val startQuery: String = "") : Screen(app) {
+internal class MusicScreen(app: MainActivity, private val startQuery: String = "",
+                           private val isTab: Boolean = false) : Screen(app) {
     private lateinit var field: EditText
     private lateinit var clear: ImageView
     private lateinit var place: TextView
@@ -47,8 +48,9 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         }
         add(app.row {
             setPadding(dp(8), dp(10), dp(12), 0)
-            add(app.iconButton(R.drawable.ic_back, "Back") { app.pop() }, dp(46), dp(46))
-            add(app.text("Music", 28f, Theme.c.text, 780, 1), 0, WRAP, 1f, left = 4)
+            if (!isTab) add(app.iconButton(R.drawable.ic_back, "Back") { app.pop() }, dp(46), dp(46))
+            add(app.text(if (isTab) "Discover" else "Music", if (isTab) 30f else 28f, Theme.c.text, 780, 1),
+                0, WRAP, 1f, left = if (isTab) 12 else 4)
             add(place, WRAP, WRAP)
             add(app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { reload(true) }, dp(42), dp(42), left = 2)
         })

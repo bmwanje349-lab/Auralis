@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     internal companion object {
         const val TAB_HOME = 0
         const val TAB_LIBRARY = 1
-        const val TAB_SEARCH = 2
+        const val TAB_DISCOVER = 2
         const val TAB_SOUND = 3
         private const val STATE_TAB = "tab"
         private const val STATE_SETTINGS = "settings"
@@ -264,7 +264,7 @@ class MainActivity : Activity() {
     private fun buildNavigation() {
         navigation.removeAllViews()
         val items = listOf(R.drawable.ic_home to "Home", R.drawable.ic_library to "Library",
-            R.drawable.ic_search to "Search", R.drawable.ic_equalizer to "Sound")
+            R.drawable.ic_search to "Discover", R.drawable.ic_equalizer to "Sound")
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
             val image: ImageView = icon(iconRes, if (chosen) Color.WHITE else Theme.c.muted).apply {
@@ -287,7 +287,7 @@ class MainActivity : Activity() {
 
     private fun screenFor(index: Int): Screen = tabScreens[index] ?: when (index) {
         TAB_LIBRARY -> LibraryScreen(this)
-        TAB_SEARCH -> SearchScreen(this)
+        TAB_DISCOVER -> MusicScreen(this, isTab = true)
         TAB_SOUND -> SoundScreen(this)
         else -> HomeScreen(this)
     }.also { tabScreens[index] = it }
@@ -347,6 +347,11 @@ class MainActivity : Activity() {
     internal fun openLibrary(section: Int) {
         selectTab(TAB_LIBRARY)
         (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.showTab(section)
+    }
+
+    internal fun openLibrarySearch() {
+        selectTab(TAB_LIBRARY)
+        (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.openSearch()
     }
 
     internal fun openNowPlaying() {
@@ -610,12 +615,12 @@ class MainActivity : Activity() {
             when (parts[0]) {
                 "home" -> selectTab(TAB_HOME)
                 "library" -> openLibrary(argument)
-                "search" -> selectTab(TAB_SEARCH)
+                "discover", "music" -> selectTab(TAB_DISCOVER)
+                "librarysearch" -> openLibrarySearch()
                 "sound" -> { selectTab(TAB_SOUND); (tabScreens[TAB_SOUND] as? SoundScreen)?.showTab(argument) }
                 "settings" -> { selectTab(TAB_HOME); openSettings() }
-                "music" -> { selectTab(TAB_SEARCH); openMusic() }
-                "musicfind" -> { selectTab(TAB_SEARCH); openMusic(parts.getOrNull(1).orEmpty()) }
-                "artist" -> { selectTab(TAB_SEARCH); openOnlineArtist(0L, parts.getOrNull(1).orEmpty()) }
+                "musicfind" -> { selectTab(TAB_DISCOVER); openMusic(parts.getOrNull(1).orEmpty()) }
+                "artist" -> { selectTab(TAB_DISCOVER); openOnlineArtist(0L, parts.getOrNull(1).orEmpty()) }
                 "album" -> Library.data.albums.getOrNull(argument)?.let { openGroup(it, GroupKind.ALBUM) }
                 "play" -> { connected.playQueue(songs, argument, false); main.postDelayed({ openNowPlaying() }, 900L) }
                 "queue" -> { connected.playQueue(songs, argument, false); main.postDelayed({ queueSheet() }, 900L) }

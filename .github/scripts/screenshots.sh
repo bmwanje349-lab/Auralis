@@ -95,8 +95,9 @@ open "library:1";   shot 08-albums 6
 open "library:2";   shot 09-artists 6
 open "library:3";   shot 10-playlists 6
 open "album:0";     shot 11-album 6
-open "search";      shot 12-search 5
-adb shell input tap 540 330; sleep 1; adb shell input text "night"; shot 13-search-results 4
+open "discover";    shot 12-discover 14
+open "librarysearch"; shot 12b-library-search 6
+adb shell input text "n"; shot 13-search-results 4
 open "sound:0";     shot 14-equalizer 6
 tap "Bass lover";   shot 15-equalizer-preset 3
 open "sound:1";     shot 16-effects 6

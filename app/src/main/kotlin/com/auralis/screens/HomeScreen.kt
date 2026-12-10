@@ -65,8 +65,8 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.row {
             setPadding(dp(16), 0, dp(16), 0)
             add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 12)
-            add(app.text("Songs, artists, albums", 14f, Theme.c.muted, 500, 1), 0, WRAP, 1f)
-            pressable(app.box(Theme.c.surface, 18, Theme.c.line), 18) { app.selectTab(MainActivity.TAB_SEARCH) }
+            add(app.text("Search your songs", 14f, Theme.c.muted, 500, 1), 0, WRAP, 1f)
+            pressable(app.box(Theme.c.surface, 18, Theme.c.line), 18) { app.openLibrarySearch() }
         }, MATCH, app.dp(52), left = 20, right = 20, top = 12)
 
         body.add(hero(data), MATCH, app.dp(148), left = 20, right = 20, top = 16)

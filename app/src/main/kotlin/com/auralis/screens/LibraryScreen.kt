@@ -1,10 +1,16 @@
 package com.auralis
 
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AbsListView
 import android.widget.BaseAdapter
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
@@ -60,6 +66,22 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             adapter = albums
         }
     }
+    private var searching = false
+    private lateinit var searchBar: LinearLayout
+    private lateinit var field: EditText
+    private var titles: List<Pair<MusicTrack, String>> = emptyList()
+    private var indexed: LibraryData? = null
+    private val searchTop by lazy { app.column { layoutParams = AbsListView.LayoutParams(MATCH, WRAP) } }
+    private val found: TrackAdapter by lazy {
+        TrackAdapter(app, onClick = { i -> app.sheets.hideKeyboard(field); app.play(found.tracks, i) },
+            onMore = { app.trackMenu(it) }, onLong = { app.trackMenu(it) })
+    }
+    private val searchList by lazy {
+        app.plainList().apply {
+            addHeaderView(searchTop, null, false)
+            adapter = found
+        }
+    }
     private val playlistColumn by lazy { app.column { setPadding(0, dp(4), 0, dp(16)) } }
     private val playlistPage by lazy { app.scroller(playlistColumn) }
 
@@ -67,10 +89,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         header = app.row {
             setPadding(dp(20), dp(14), dp(10), dp(8))
             add(app.text("Library", 30f, Theme.c.text, 760), 0, WRAP, 1f)
-            add(app.iconButton(R.drawable.ic_folder, "Open a file") { app.openFile() }, dp(44), dp(44))
-            add(app.iconButton(R.drawable.ic_refresh, "Scan again") { app.rescan(true) }, dp(44), dp(44))
+            add(app.iconButton(R.drawable.ic_search, "Search songs") { openSearch() }, dp(44), dp(44))
         }
         add(header, MATCH, dp(68))
+        searchBar = searchBar()
+        add(searchBar, MATCH, dp(68))
         selectionBar = app.row {
             setPadding(dp(8), dp(14), dp(8), dp(8))
             visibility = View.GONE
@@ -94,6 +117,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         tab = index
         app.prefs.libraryTab = index
         if (!::content.isInitialized) return
+        leaveSearch()
         stopSelecting()
         chips.removeAllViews()
         val views = TABS.mapIndexed { i, name -> app.chip(name, i == tab) { showTab(i) } }
@@ -113,6 +137,10 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun refresh() {
         if (!::content.isInitialized) return
+        if (searching) {
+            runSearch()
+            return
+        }
         val data = Library.data
         when (tab) {
             SONGS -> {
@@ -169,7 +197,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
 
     override fun playbackChanged() {
-        if (::content.isInitialized && tab == SONGS) songs.notifyDataSetChanged()
+        if (!::content.isInitialized) return
+        if (searching) found.notifyDataSetChanged() else if (tab == SONGS) songs.notifyDataSetChanged()
     }
 
     private fun songsHeader(): View {
@@ -204,6 +233,103 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 songList.setSelection(0)
             }
         })
+    }
+
+    // Search ----------------------------------------------------------------
+
+    private fun searchBar(): LinearLayout {
+        field = app.inputField("Search your songs", "", InputType.TYPE_CLASS_TEXT).apply {
+            background = null
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(app.dp(4), app.dp(10), app.dp(4), app.dp(10))
+        }
+        val clear = app.iconButton(R.drawable.ic_close, "Clear search", Theme.c.muted, 40, 18) { field.setText("") }
+        clear.visibility = View.INVISIBLE
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                clear.visibility = if (s.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
+                if (searching) {
+                    runSearch()
+                    searchList.setSelection(0)
+                }
+            }
+        })
+        field.setOnEditorActionListener { _, _, _ -> app.sheets.hideKeyboard(field); true }
+        return app.row {
+            setPadding(dp(8), dp(8), dp(16), dp(8))
+            visibility = View.GONE
+            add(app.iconButton(R.drawable.ic_back, "Close search") { closeSearch() }, dp(44), dp(44))
+            add(app.row {
+                background = context.box(Theme.c.surface, 18, Theme.c.line)
+                setPadding(dp(14), 0, dp(4), 0)
+                add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 10)
+                add(field, 0, WRAP, 1f)
+                add(clear, dp(40), dp(40))
+            }, 0, MATCH, 1f, left = 4)
+        }
+    }
+
+    fun openSearch() {
+        if (!::content.isInitialized) return
+        stopSelecting()
+        searching = true
+        header.visibility = View.GONE
+        chips.visibility = View.GONE
+        searchBar.visibility = View.VISIBLE
+        content.removeAllViews()
+        content.addView(searchList)
+        field.setText("")
+        field.requestFocus()
+        field.postDelayed({
+            app.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+        }, 220L)
+    }
+
+    private fun leaveSearch() {
+        if (!searching) return
+        searching = false
+        app.sheets.hideKeyboard(field)
+        searchBar.visibility = View.GONE
+        header.visibility = View.VISIBLE
+        chips.visibility = View.VISIBLE
+    }
+
+    private fun closeSearch() {
+        leaveSearch()
+        showTab(tab)
+    }
+
+    /** The online search entry on top, then the songs on the phone whose titles match. */
+    private fun runSearch() {
+        val data = Library.data
+        if (indexed !== data) {
+            indexed = data
+            titles = data.tracks.map { it to foldTitle(it.title) }
+        }
+        val typed = field.text.toString().trim()
+        val songs = searchTitles(titles, typed)
+        found.submit(songs)
+        searchTop.removeAllViews()
+        if (typed.isEmpty()) {
+            searchTop.add(searchNote("Type the name of a song."))
+            return
+        }
+        searchTop.add(app.groupRow(app.iconTile(R.drawable.ic_search, Theme.c.accent, Theme.c.accent2, 14, 16),
+            "Search online", "Latest songs and hits for “$typed”") {
+            app.sheets.hideKeyboard(field)
+            app.openMusic(typed)
+        })
+        if (songs.isEmpty()) searchTop.add(searchNote("No song on your phone has that name."))
+        else searchTop.add(app.sectionTitle("Songs · ${songs.size}", "Play all") {
+            app.sheets.hideKeyboard(field)
+            app.play(songs, 0, false)
+        })
+    }
+
+    private fun searchNote(text: String): View = app.text(text, 13.5f, Theme.c.muted, 500).apply {
+        setPadding(app.dp(20), app.dp(16), app.dp(20), app.dp(8))
     }
 
     // Multi-selection -----------------------------------------------------
@@ -255,6 +381,10 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
 
     override fun back(): Boolean {
+        if (searching) {
+            closeSearch()
+            return true
+        }
         if (songs.selection == null) return false
         stopSelecting()
         return true

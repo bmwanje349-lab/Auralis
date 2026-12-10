@@ -58,7 +58,4 @@ internal class Prefs(context: Context) {
     var chartCountry: String
         get() = p.getString("chart_country", "")!!
         set(v) = p.edit().putString("chart_country", v).apply()
-    var searches: List<String>
-        get() = p.getString("searches", "")!!.split('\n').filter { it.isNotBlank() }
-        set(v) = p.edit().putString("searches", v.take(8).joinToString("\n")).apply()
 }
