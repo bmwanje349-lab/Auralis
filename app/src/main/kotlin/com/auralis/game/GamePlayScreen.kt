@@ -133,7 +133,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                 }
             }
             GameView.PLAY -> {
-                if (service == null || !service.isPlaying() || !onRightSong(service)) {
+                if (!game.cleared && (service == null || !service.isPlaying() || !onRightSong(service))) {
                     if (++stalledFrames > 18) game.post { pause() }
                 } else stalledFrames = 0
             }
@@ -215,7 +215,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     private fun failed() {
         app.service?.pausePlayback()
         val stats = game.stats()
-        scores.record(chart.key, levelIndex, stats.score, 0)
+        scores.record(chart.key, levelIndex, stats.score, stats.stars)
         pauseButton.visibility = View.GONE
         game.postDelayed({ if (!closed && game.phase == GameView.FAILED) showResult(false, stats) }, 900L)
     }
@@ -225,7 +225,11 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         val before = scores.best(chart.key, levelIndex)
         pauseButton.visibility = View.GONE
         scores.record(chart.key, levelIndex, stats.score, stats.stars)
-        game.postDelayed({ if (!closed) showResult(true, stats, stats.score > before) }, 700L)
+        // Saved at once so nothing is lost by leaving early; Collect is the show of it.
+        val reward = coinReward(stats.stars, levelIndex, stats.perfect, stats.tiles)
+        val balance = scores.coins
+        scores.addCoins(reward)
+        game.postDelayed({ if (!closed) showResult(true, stats, stats.score > before, reward, balance) }, 700L)
     }
 
     private fun leave() {
@@ -299,6 +303,8 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             val stars = scores.stars(chart.key, levelIndex)
             add(app.text(if (best > 0) "Best  ${"%,d".format(best)}   ${starText(stars)}" else "Not played at this level yet",
                 13f, alpha(Color.WHITE, 150), 600, 1).apply { gravity = Gravity.CENTER }, top = 14)
+            add(app.text("Coins  ${"%,d".format(scores.coins)}", 13f, 0xFFFFC53D.toInt(), 700, 1)
+                .apply { gravity = Gravity.CENTER }, top = 6)
             add(app.text("${level.size} tiles · ${chart.result.bpm.toInt()} BPM", 12f, alpha(Color.WHITE, 110), 500, 1)
                 .apply { gravity = Gravity.CENTER }, top = 6)
             add(app.row {
@@ -337,9 +343,13 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         }
     }
 
-    private fun showResult(won: Boolean, stats: GameStats, newBest: Boolean = false) {
+    private fun showResult(won: Boolean, stats: GameStats, newBest: Boolean = false, reward: Int = 0, balance: Int = 0) {
+        val total = coinLabel(balance)
         page {
             gravity = Gravity.CENTER
+            if (won) add(total, WRAP, app.dp(36)).also {
+                (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
+            }
             space()
             add(app.text(if (won) "Level complete" else "You missed one", 28f, Color.WHITE, 780, 1)
                 .apply { gravity = Gravity.CENTER })
@@ -356,6 +366,8 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     }
                 }, top = 14)
             } else {
+                add(app.text(starText(stats.stars), 24f, 0xFFFFC53D.toInt(), 780, 1)
+                    .apply { gravity = Gravity.CENTER }, top = 12)
                 add(app.text("${(stats.progress * 100).toInt()}% of the song", 15f, alpha(Color.WHITE, 170), 600, 1)
                     .apply { gravity = Gravity.CENTER }, top = 10)
             }
@@ -366,14 +378,80 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                 add(statColumn("ACCURACY", "${(stats.accuracy * 100).toInt()}%"), 0, WRAP, 1f)
                 add(statColumn("BEST COMBO", "${stats.maxCombo}"), 0, WRAP, 1f)
                 add(statColumn("PERFECT", "${stats.perfect}"), 0, WRAP, 1f)
-            }, top = 28)
+            }, top = 24)
             space()
-            add(gameButton(if (won) "Play again" else "Try again", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
+            if (won) {
+                lateinit var collect: TextView
+                collect = gameButton("Collect  +$reward coins", true) {
+                    collect.isEnabled = false
+                    collect.text = "Collected  ✓"
+                    collect.animate().alpha(0.55f).setDuration(200).start()
+                    flyCoins(collect, total, balance, reward)
+                }
+                add(collect, MATCH, app.dp(54), left = 8, right = 8)
+            }
+            add(gameButton(if (won) "Play again" else "Try again", !won) { startRound() }, MATCH, app.dp(54),
+                left = 8, right = 8, top = if (won) 12 else 0)
             add(gameButton("Back to songs", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
         }
     }
 
     // Pieces ----------------------------------------------------------------------
+
+    private fun coinFace(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(0xFFFFC53D.toInt())
+        setStroke(app.dp(3), 0xFFD9921A.toInt())
+    }
+
+    /** The coin balance in the corner of the result page. */
+    private fun coinLabel(value: Int): TextView =
+        app.text("%,d".format(value), 17f, Color.WHITE, 780, 1).apply {
+            gravity = Gravity.CENTER
+            setPadding(app.dp(12), 0, app.dp(16), 0)
+            background = app.box(alpha(Color.WHITE, 30), 18)
+            val icon = coinFace().apply { setBounds(0, 0, app.dp(18), app.dp(18)) }
+            setCompoundDrawables(icon, null, null, null)
+            compoundDrawablePadding = app.dp(8)
+        }
+
+    /** Coins burst out of the button and move up into the balance, which counts up as each one lands. */
+    private fun flyCoins(from: View, to: TextView, start: Int, reward: Int) {
+        val scrim = overlay as? FrameLayout ?: return
+        val home = IntArray(2).also { scrim.getLocationInWindow(it) }
+        val a = IntArray(2).also { from.getLocationInWindow(it) }
+        val b = IntArray(2).also { to.getLocationInWindow(it) }
+        val size = app.dp(24)
+        val x0 = a[0] - home[0] + from.width / 2f - size / 2f
+        val y0 = a[1] - home[1] + from.height / 2f - size / 2f
+        val x1 = b[0] - home[0] + app.dp(9).toFloat()
+        val y1 = b[1] - home[1] + (to.height - size) / 2f
+        val n = 12
+        var landed = 0
+        for (i in 0 until n) {
+            val coin = View(app).apply { background = coinFace(); translationX = x0; translationY = y0 }
+            scrim.addView(coin, FrameLayout.LayoutParams(size, size))
+            // First a small scatter, then up to the balance.
+            val scatterX = x0 + (i % 4 - 1.5f) * app.dp(34)
+            val scatterY = y0 - app.dp(24 + (i * 29) % 60)
+            coin.animate().translationX(scatterX).translationY(scatterY).setStartDelay(i * 25L).setDuration(220)
+                .withEndAction {
+                    coin.animate().translationX(x1).translationY(y1).scaleX(0.7f).scaleY(0.7f)
+                        .setStartDelay(i * 45L).setDuration(520)
+                        .setInterpolator(android.view.animation.AccelerateInterpolator(1.4f))
+                        .withEndAction {
+                            scrim.removeView(coin)
+                            landed++
+                            to.text = "%,d".format(start + reward * landed / n)
+                            to.animate().cancel()
+                            to.scaleX = 1.18f
+                            to.scaleY = 1.18f
+                            to.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                            to.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                        }.start()
+                }.start()
+        }
+    }
 
     private fun starText(n: Int) = "★".repeat(n.coerceIn(0, 3)) + "☆".repeat(3 - n.coerceIn(0, 3))
 

@@ -22,18 +22,11 @@ import kotlin.random.Random
 /** What a round came to, for the result page and the saved best. */
 internal class GameStats(
     val score: Int, val maxCombo: Int, val perfect: Int, val great: Int, val good: Int,
-    val tiles: Int, val judged: Int, val progress: Float
+    val tiles: Int, val judged: Int, val progress: Float, val stars: Int
 ) {
     /** Share of the tiles played so far that were hit cleanly, with credit for near misses. */
     val accuracy: Float
         get() = if (judged == 0) 0f else (perfect + great * 0.75f + good * 0.5f) / judged
-    val stars: Int
-        get() = when {
-            progress < 0.999f -> 0
-            accuracy >= 0.92f -> 3
-            accuracy >= 0.75f -> 2
-            else -> 1
-        }
 }
 
 /**
@@ -244,6 +237,7 @@ internal class GameView(context: Context) : View(context) {
         good = 0
         judged = 0
         failIndex = -1
+        clearedFor = 0f
         nowMs = 0.0
         fever = 0f
         kick = 0f
@@ -265,8 +259,21 @@ internal class GameView(context: Context) : View(context) {
 
     fun stats(): GameStats {
         val progress = if (phase == DONE) 1f else if (lastTile > 0) (nowMs / lastTile).toFloat().coerceIn(0f, 0.998f) else 0f
-        return GameStats(score, maxCombo, perfect, great, good, count, judged, progress)
+        return GameStats(score, maxCombo, perfect, great, good, count, judged, progress, starsReached())
     }
+
+    /** How far along the bar at the top the round is. */
+    private fun barProgress(): Float = when {
+        phase == DONE -> 1f
+        lastTile > 0 -> (nowMs / (lastTile + 1400)).toFloat().coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    private fun starsReached(): Int = (1..3).count { barProgress() >= it / 3f - 0.001f }
+
+    /** Every tile has been hit, so the round is won even if the song stops before the bar fills. */
+    val cleared: Boolean get() = count > 0 && head >= count
+    private var clearedFor = 0f
 
     private fun layoutMetrics() {
         if (w == 0 || h == 0) return
@@ -463,7 +470,8 @@ internal class GameView(context: Context) : View(context) {
             }
             i++
         }
-        if (nowMs > lastTile + 1400) {
+        if (cleared) clearedFor += dt
+        if (nowMs > lastTile + 1400 || clearedFor > 1.5f) {
             phase = DONE
             post { onComplete?.invoke() }
         }
@@ -611,7 +619,7 @@ internal class GameView(context: Context) : View(context) {
         fill.color = alpha(Color.WHITE, 40)
         rect.set(16f * density, barY, w - 16f * density, barY + 4f * density)
         canvas.drawRoundRect(rect, 2f * density, 2f * density, fill)
-        val progress = if (lastTile > 0) (nowMs / (lastTile + 1400)).toFloat().coerceIn(0f, 1f) else 0f
+        val progress = barProgress()
         if (progress > 0f) {
             fill.color = accent
             rect.set(16f * density, barY, 16f * density + (w - 32f * density) * progress, barY + 4f * density)

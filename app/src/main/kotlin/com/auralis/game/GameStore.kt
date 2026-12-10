@@ -189,6 +189,10 @@ internal object GameStore {
 }
 
 /** Best scores, per song and difficulty. */
+/** Coins for finishing a round: more for stars and clean hits, doubled on Normal and tripled on Hard. */
+internal fun coinReward(stars: Int, level: Int, perfect: Int, tiles: Int): Int =
+    (stars * 10 + if (tiles > 0) perfect * 20 / tiles else 0) * (level + 1)
+
 internal class GameScores(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("auralis.game", Context.MODE_PRIVATE)
 
@@ -202,6 +206,10 @@ internal class GameScores(context: Context) {
 
     fun best(key: String, level: Int): Int = p.getInt("best_${key}_$level", 0)
     fun stars(key: String, level: Int): Int = p.getInt("stars_${key}_$level", 0)
+
+    /** Coins collected from every finished round. */
+    val coins: Int get() = p.getInt("coins", 0)
+    fun addCoins(n: Int) = p.edit().putInt("coins", coins + n.coerceAtLeast(0)).apply()
 
     /** Keeps the result when it beats the old one. */
     fun record(key: String, level: Int, score: Int, stars: Int) {

@@ -136,4 +136,11 @@ class GameTest {
         val loud = times.count { it in 25000 until 41000 }
         org.junit.Assert.assertTrue("calm=$calm loud=$loud", calm <= 18 && loud >= calm * 2)
     }
+
+    @Test fun coinsGrowWithStarsCleanHitsAndDifficulty() {
+        assertEquals(50, coinReward(3, LEVEL_EASY, 100, 100))
+        assertEquals(150, coinReward(3, LEVEL_HARD, 100, 100))
+        assertEquals(60, coinReward(3, LEVEL_NORMAL, 0, 100))
+        assertEquals(0, coinReward(0, LEVEL_NORMAL, 0, 0))
+    }
 }
