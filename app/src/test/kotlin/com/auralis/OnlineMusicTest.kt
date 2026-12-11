@@ -163,7 +163,52 @@ class OnlineMusicTest {
         assertEquals(listOf("Top hits", "South American", "International"), first("br"))
         assertEquals(listOf("Top hits", "African", "International", "Hip-Hop"),
             ChartGenres.forCountry("ug", setOf(18)).map { it.name })
-        assertTrue(ChartCountry.choices.all { Regions.of(it) != null })
+    }
+
+    @Test fun everyCountryCanBeChosenAndHasAContinent() {
+        assertTrue(Countries.all.size > 240)
+        assertEquals(emptyList<String>(), Countries.all.filter { it.continent.isEmpty() }.map { it.code })
+        assertEquals(Countries.all.size, Countries.all.map { it.code }.toSet().size)
+        assertTrue((Regions.world + "ug").all { ChartStores.has(it) })
+    }
+
+    @Test fun typingFindsTheCountry() {
+        fun first(typed: String) = Countries.search(typed).firstOrNull()?.code
+        assertEquals("ug", first("Uga"))
+        assertEquals("gb", first("uk"))
+        assertEquals("us", first("usa"))
+        assertEquals("ci", first("ivory"))
+        assertEquals("ci", first("cote d"))
+        assertEquals("cd", first("dr co"))
+        assertEquals(listOf("ne", "ng"), Countries.search("niger").map { it.code })
+        assertTrue(Countries.search("africa").any { it.code == "ke" })
+        assertTrue(Countries.search("africa").none { it.code == "fr" })
+        assertEquals(Countries.all.size, Countries.search("  ").size)
+        assertTrue(Countries.search("zzzz").isEmpty())
+    }
+
+    @Test fun appleSayingErrorForACountryItHasNoChartForIsNotAFault() {
+        val none = music { HttpResult(500, "") }.chart("so", ChartGenres.ALL.id)
+        assertTrue(none.noChart)
+        assertNull(none.problem)
+        val fault = music { HttpResult(500, "") }.chart("ug", ChartGenres.ALL.id)
+        assertEquals(OnlineProblem.UNAVAILABLE, fault.problem)
+    }
+
+    @Test fun aRefreshWithNoConnectionSaysSo() {
+        var online = true
+        val service = OnlineMusic(HttpFetcher {
+            if (!online) HttpResult(-1, "")
+            else if ("/search?" in it) HttpResult(200, results(song("S", "2026-01-01")))
+            else HttpResult(200, feed(entry("S", "A")))
+        }, MemoryCache(), { 1_000L })
+        assertNull(service.chart("ug", 0).failure)
+        service.search("ug", "s")
+        online = false
+        val chart = service.chart("ug", 0, true)
+        assertEquals(OnlineProblem.OFFLINE, chart.failure)
+        assertEquals(1, chart.value!!.size)
+        assertEquals(OnlineProblem.OFFLINE, service.search("ug", "s", true).failure)
     }
 
     @Test fun recognisesASongTheListenerAlreadyHas() {

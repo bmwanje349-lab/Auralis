@@ -16,17 +16,22 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * The Discover tab, also opened to search online: what is most popular where the listener is, by genre, and a search over
- * artists and songs on the internet.
+ * The Discover tab, also opened to search online: what is most popular in the country the listener chose,
+ * by genre, and a search over artists and songs on the internet. The first visit asks for the country.
  */
 internal class MusicScreen(app: MainActivity, private val startQuery: String = "",
                            private val isTab: Boolean = false) : Screen(app) {
     private lateinit var field: EditText
     private lateinit var clear: ImageView
     private lateinit var place: TextView
+    private lateinit var refreshArrow: ImageView
+    private lateinit var spin: Spin
     private lateinit var chips: FrameLayout
     private lateinit var scroll: ScrollView
     private lateinit var body: LinearLayout
+    /** The search box, genres and list; hidden while the country is still being asked. */
+    private lateinit var page: LinearLayout
+    private lateinit var question: FrameLayout
     private val handler = Handler(Looper.getMainLooper())
     private val search = Runnable { runSearch() }
     private val rows = ArrayList<OnlineRow>()
@@ -34,25 +39,31 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     /** Answers that arrive after the page has moved on are ignored. */
     private var wanted = 0
     private var shownCountry = ""
+    /** Whether songs or results are on the page, which a failed refresh must leave alone. */
+    private var filled = false
     /** Genres that have songs in [presentFor]'s chart, once it has loaded. */
     private var present: Set<Int>? = null
     private var presentFor = ""
 
-    private fun country(): String = app.prefs.chartCountry.ifEmpty { Online.detectedCountry(app) }
+    /** The chosen country, or empty until the listener has chosen one. There is no default. */
+    private fun country(): String = app.prefs.chartCountry
 
     override fun create(): View = app.column {
         place = app.text("", 13f, Theme.c.text, 700, 1).apply {
             setPadding(dp(13), dp(9), dp(13), dp(9))
+            maxWidth = dp(180)
             contentDescription = "Change country"
             pressable(app.box(Theme.c.raised, 18), 18) { chooseCountry() }
         }
+        refreshArrow = app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { refreshPage() }
+        spin = Spin(refreshArrow)
         add(app.row {
             setPadding(dp(8), dp(10), dp(12), 0)
             if (!isTab) add(app.iconButton(R.drawable.ic_back, "Back") { app.pop() }, dp(46), dp(46))
             add(app.text(if (isTab) "Discover" else "Music", if (isTab) 30f else 28f, Theme.c.text, 780, 1),
                 0, WRAP, 1f, left = if (isTab) 12 else 4)
             add(place, WRAP, WRAP)
-            add(app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { reload(true) }, dp(42), dp(42), left = 2)
+            add(refreshArrow, dp(42), dp(42), left = 2)
         })
         field = app.inputField("Search any artist or song", startQuery, InputType.TYPE_CLASS_TEXT).apply {
             background = null
@@ -61,18 +72,23 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         }
         clear = app.iconButton(R.drawable.ic_close, "Clear search", Theme.c.muted, 40, 18) { field.setText("") }
         clear.visibility = if (startQuery.isEmpty()) View.INVISIBLE else View.VISIBLE
-        add(app.row {
-            background = context.box(Theme.c.surface, 18, Theme.c.line)
-            setPadding(dp(16), 0, dp(6), 0)
-            add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 10)
-            add(field, 0, WRAP, 1f)
-            add(clear, dp(40), dp(40))
-        }, left = 20, right = 20, top = 10, bottom = 10)
         chips = FrameLayout(app)
-        add(chips, MATCH, WRAP, bottom = 4)
         body = app.column { setPadding(0, 0, 0, dp(18)) }
         scroll = app.scroller(body)
-        add(scroll, MATCH, 0, 1f)
+        page = app.column {
+            add(app.row {
+                background = context.box(Theme.c.surface, 18, Theme.c.line)
+                setPadding(dp(16), 0, dp(6), 0)
+                add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 10)
+                add(field, 0, WRAP, 1f)
+                add(clear, dp(40), dp(40))
+            }, left = 20, right = 20, top = 10, bottom = 10)
+            add(chips, MATCH, WRAP, bottom = 4)
+            add(scroll, MATCH, 0, 1f)
+        }
+        add(page, MATCH, 0, 1f)
+        question = FrameLayout(app)
+        add(question, MATCH, 0, 1f)
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -81,7 +97,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
                 handler.removeCallbacks(search)
                 // Wait for a pause in typing: the service allows only a few searches a minute.
                 if (query().length >= 2) handler.postDelayed(search, 700L)
-                else if (query().isEmpty()) showChart(false)
+                else if (query().isEmpty()) showChart()
             }
         })
         field.setOnEditorActionListener { _, _, _ ->
@@ -90,22 +106,82 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
             if (query().isNotEmpty()) runSearch()
             true
         }
-        reload(false)
+        if (country().isEmpty()) askCountry() else {
+            showPage()
+            reload()
+        }
     }
 
     private fun query() = field.text.toString().trim()
 
-    private fun reload(force: Boolean) {
-        if (query().isNotEmpty()) runSearch() else showChart(force)
+    private fun askCountry() {
+        page.visibility = View.GONE
+        place.visibility = View.GONE
+        refreshArrow.visibility = View.GONE
+        question.visibility = View.VISIBLE
+        question.removeAllViews()
+        question.addView(app.column {
+            add(app.text("Select your country", 20f, Theme.c.text, 760), left = 20, right = 20, top = 12)
+            add(app.text("Discover shows the charts of the country you pick. You can change it at any time.",
+                13.5f, Theme.c.muted), left = 20, right = 20, top = 8, bottom = 6)
+            add(app.countryPicker("", false) { setCountry(it) }, MATCH, 0, 1f)
+        })
+    }
+
+    private fun showPage() {
+        question.removeAllViews()
+        question.visibility = View.GONE
+        page.visibility = View.VISIBLE
+        place.visibility = View.VISIBLE
+        refreshArrow.visibility = View.VISIBLE
+        showPlace()
+    }
+
+    private fun showPlace() {
+        place.text = "${ChartCountry.flag(country())} ${Online.countryName(country())} ▾"
+    }
+
+    private fun reload() {
+        if (query().isNotEmpty()) runSearch() else showChart()
+    }
+
+    /** The refresh arrow: it turns while asking, and what is on the page stays until there is something new. */
+    private fun refreshPage() {
+        if (country().isEmpty() || !spin.start()) return
+        handler.removeCallbacks(search)
+        if (Online.isOffline(app)) {
+            spin.finish { app.toast(Online.OFFLINE_MESSAGE) }
+            return
+        }
+        val request = wanted
+        val term = query()
+        val code = country()
+        val chosen = genre
+        val failed = { spin.finish { app.toast(Online.problemMessage(OnlineProblem.UNAVAILABLE)) } }
+        if (term.isNotEmpty()) Online.load(app, { it.search(code, term, true) }, failed) { result ->
+            spin.finish { settle(request, result.failure, result.value != null) { renderSearch(term, result) } }
+        } else Online.load(app, { it.chart(code, chosen, true) }, failed) { result ->
+            spin.finish { settle(request, result.failure, result.value != null) { renderChart(code, chosen, result) } }
+        }
+    }
+
+    private fun settle(request: Int, failure: OnlineProblem?, answered: Boolean, render: () -> Unit) {
+        // The listener has moved to another list while the arrow was turning.
+        if (request != wanted) return
+        if (failure != null) app.toast(Online.problemMessage(failure))
+        if (!filled || (answered && failure == null)) render()
     }
 
     private fun buildChips(code: String) {
         chips.removeAllViews()
-        chips.addView(app.strip(20, 8, ChartGenres.forCountry(code, present.takeIf { presentFor == code }).map { g ->
+        var genres = ChartGenres.forCountry(code, present.takeIf { presentFor == code })
+        // Without a chart of its own there are no top hits or genres to offer, only the wider charts.
+        if (code in withoutChart) genres = genres.filter { it.id < 0 }
+        chips.addView(app.strip(20, 8, genres.map { g ->
             app.chip(g.name, g.id == genre) {
                 if (genre != g.id) {
                     genre = g.id
-                    showChart(false)
+                    showChart()
                 }
             }
         }))
@@ -120,32 +196,45 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
 
     private fun start(): Int {
         rows.clear()
+        filled = false
         body.removeAllViews()
         scroll.scrollTo(0, 0)
         return ++wanted
     }
 
-    private fun showChart(force: Boolean) {
+    private fun widerChart(code: String): Int =
+        if (Regions.of(code) != null) ChartGenres.CONTINENT else ChartGenres.INTERNATIONAL
+
+    private fun showChart() {
         val code = country()
+        if (code.isEmpty()) return
+        if (code in withoutChart && genre >= 0) genre = widerChart(code)
         val chosen = genre
         shownCountry = code
-        place.text = "${ChartCountry.flag(code)} ${Online.countryName(code)} ▾"
+        showPlace()
         chips.visibility = View.VISIBLE
         showChips(code)
         val request = start()
         body.add(app.loadingShapes(true))
-        Online.load(app, { it.chart(code, chosen, force) }) { result ->
+        Online.load(app, { it.chart(code, chosen, false) }) { result ->
             if (request != wanted) return@load
             renderChart(code, chosen, result)
         }
     }
 
     private fun renderChart(asked: String, chosen: Int, result: Loaded<List<OnlineSong>>) {
+        if (result.noChart && chosen >= 0) {
+            withoutChart.add(asked)
+            genre = widerChart(asked)
+            showChart()
+            return
+        }
         body.removeAllViews()
         rows.clear()
+        filled = false
         val songs = result.value
         if (songs == null) {
-            body.add(app.problemState(result.problem) { showChart(true) })
+            body.add(app.problemState(result.problem) { refreshPage() })
             return
         }
         val genreName = ChartGenres.forCountry(asked).firstOrNull { it.id == chosen }?.name ?: ChartGenres.ALL.name
@@ -154,11 +243,14 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
                 "Apple Music has no $genreName list for ${Online.countryName(asked)} at the moment."))
             return
         }
+        filled = true
         if (chosen == ChartGenres.ALL.id) {
             present = songs.flatMap { it.genres }.toSet()
             presentFor = asked
             showChips(asked)
         }
+        if (asked in withoutChart) note("Apple Music publishes no chart for ${Online.countryName(asked)}, " +
+            "so this is what is popular ${if (chosen == ChartGenres.CONTINENT) "across ${Regions.of(asked)?.place}" else "worldwide"}.")
         if (result.stale) note("Couldn't refresh. Showing a chart saved earlier on your phone.")
 
         val top = songs[0]
@@ -228,8 +320,10 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
 
     private fun runSearch() {
         val term = query()
-        if (term.isEmpty()) return
         val code = country()
+        if (term.isEmpty() || code.isEmpty()) return
+        shownCountry = code
+        showPlace()
         chips.visibility = View.GONE
         val request = start()
         body.add(app.loadingShapes(false))
@@ -242,15 +336,17 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     private fun renderSearch(term: String, result: Loaded<SearchFound>) {
         body.removeAllViews()
         rows.clear()
+        filled = false
         val found = result.value
         if (found == null) {
-            body.add(app.problemState(result.problem) { runSearch() })
+            body.add(app.problemState(result.problem) { refreshPage() })
             return
         }
         if (found.artists.isEmpty() && found.songs.isEmpty()) {
             body.add(app.emptyState(R.drawable.ic_search, "No matches", "Nothing online matches “$term”. Check the spelling."))
             return
         }
+        filled = true
         fun pictureFor(artist: OnlineArtist) = found.songs.firstOrNull { it.artistId == artist.id }?.artUrl.orEmpty()
         if (found.artists.isNotEmpty()) {
             body.add(app.sectionTitle("Artists"))
@@ -270,28 +366,34 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     }
 
     private fun chooseCountry() {
-        val chosen = app.prefs.chartCountry
-        val here = Online.detectedCountry(app)
-        val items = ArrayList<MenuItem>()
-        items.add(MenuItem(R.drawable.ic_refresh, "Automatic · ${Online.countryName(here)}", checked = chosen.isEmpty()) { setCountry("") })
-        ChartCountry.choices.sortedBy { Online.countryName(it) }.forEach { code ->
-            items.add(MenuItem(R.drawable.ic_chart, "${ChartCountry.flag(code)}  ${Online.countryName(code)}", checked = chosen == code) {
-                setCountry(code)
-            })
+        app.sheets.show(fill = true) { close ->
+            add(app.text("Select your country", 18f, Theme.c.text, 760), left = 22, right = 22, bottom = 4)
+            add(app.countryPicker(country(), true) { code ->
+                close()
+                if (code != country()) setCountry(code)
+            }, MATCH, 0, 1f)
         }
-        app.sheets.menu("Whose charts?", "Automatic follows the country your phone is in.", null, items)
     }
 
     private fun setCountry(code: String) {
         app.prefs.chartCountry = code
         genre = ChartGenres.ALL.id
         chips.removeAllViews()
-        reload(false)
+        showPage()
+        reload()
     }
 
     override fun refresh() {
-        // The phone may have crossed a border since the page was opened.
-        if (::body.isInitialized && query().isEmpty() && shownCountry.isNotEmpty() && shownCountry != country()) showChart(false)
+        if (!::body.isInitialized || country().isEmpty()) return
+        // The country may have been chosen or changed on another copy of this page.
+        if (question.visibility == View.VISIBLE) {
+            showPage()
+            reload()
+        } else if (shownCountry != country()) {
+            genre = ChartGenres.ALL.id
+            chips.removeAllViews()
+            reload()
+        }
     }
 
     override fun previewChanged() {
@@ -299,8 +401,13 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     }
 
     override fun back(): Boolean {
-        if (!::field.isInitialized || startQuery.isNotEmpty() || query().isEmpty()) return false
+        if (!::field.isInitialized || startQuery.isNotEmpty() || country().isEmpty() || query().isEmpty()) return false
         field.setText("")
         return true
+    }
+
+    private companion object {
+        /** Countries found to have no chart, so they are not asked again while the app is open. */
+        val withoutChart: MutableSet<String> = HashSet()
     }
 }

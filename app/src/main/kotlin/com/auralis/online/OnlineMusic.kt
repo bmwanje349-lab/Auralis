@@ -57,7 +57,11 @@ internal enum class OnlineProblem { OFFLINE, BUSY, UNAVAILABLE }
  * [sources] is how many countries' charts were combined, or 0 for a single country.
  */
 internal class Loaded<T>(val value: T?, val problem: OnlineProblem?, val stale: Boolean, val country: String,
-                         val sources: Int = 0)
+                         val sources: Int = 0,
+                         /** Why nothing fresh could be had, also when a saved copy is shown. */
+                         val failure: OnlineProblem? = problem,
+                         /** Apple publishes no chart for [country]. */
+                         val noChart: Boolean = false)
 
 /** Saved answers, so the page opens at once and still works without a connection. */
 internal interface PageCache {
@@ -84,7 +88,7 @@ internal object Regions {
             "ad al at ax ba be bg by ch cy cz de dk ee es fi fo fr gb gg gi gr hr hu ie im is it je li lt lu lv mc md " +
                 "me mk mt nl no pl pt ro rs ru se si sj sk sm ua va xk"),
         Region("Asia", "Asian", list("jp in id ph th my sg vn kr hk ae sa"),
-            "ae af am az bd bh bn bt cn ge hk id il in iq ir jo jp kg kh kp kr kw kz la lb lk mm mn mo mv my np om ph " +
+            "ae af am az bd bh bn bt cn ge hk id il in io iq ir jo jp kg kh kp kr kw kz la lb lk mm mn mo mv my np om ph " +
                 "pk ps qa sa sg sy th tj tl tm tr tw uz vn ye"),
         Region("North America", "North American", list("us ca mx do gt cr jm"),
             "ag ai aw bb bl bm bq bs bz ca cr cu cw dm do gd gl gp gt hn ht jm kn ky lc mf mq ms mx ni pa pm pr sv sx " +
@@ -92,13 +96,25 @@ internal object Regions {
         Region("South America", "South American", list("br ar co cl pe ec uy bo py"),
             "ar bo br cl co ec fk gf gy pe py sr uy ve"),
         Region("Oceania", "Oceanian", list("au nz fj pg"),
-            "as au ck fj fm gu ki mh mp nc nr nu nz pf pg pw sb tk to tv vu wf ws")
+            "as au cc ck cx fj fm gu ki mh mp nc nf nr nu nz pf pg pn pw sb tk to tv vu wf ws")
     )
 
     /** The big markets of every continent, for the international chart. */
     val world = list("us gb de fr br mx ng za in jp au ca")
 
     fun of(country: String): Region? = all.firstOrNull { country.lowercase() in it.members }
+}
+
+/** The countries Apple Music keeps a chart for, as checked in December 2026. Others are still asked once. */
+internal object ChartStores {
+    private val codes = ("ae ag ai al am ao ar at au az ba bb be bf bg bh bj bm bn bo br bs bt bw by bz ca cd cg ch " +
+        "ci cl cm cn co cr cv cy cz de dk dm do dz ec ee eg es fi fj fm fr ga gb gd ge gh gm gr gt " +
+        "gw gy hk hn hr hu id ie il in iq is it jm jo jp ke kg kh kn kr kw ky kz la lb lc lk lr lt " +
+        "lu lv ly ma md me mg mk ml mm mn mo mr ms mt mu mv mw mx my mz na ne ng ni nl no np nz om " +
+        "pa pe pg ph pk pl pt py qa ro rs ru rw sa sb sc se sg si sk sl sn sr st sv sz tc td th tj " +
+        "tm tn to tr tt tw tz ua ug us uy uz vc ve vg vn vu xk ye za zm zw ").split(' ').filter { it.isNotEmpty() }.toSet()
+
+    fun has(country: String): Boolean = country.lowercase() in codes
 }
 
 internal object ChartGenres {
@@ -154,10 +170,6 @@ internal object ChartCountry {
         listOf(network, sim, timeZone, locale)
             .map { it.orEmpty().trim().lowercase() }
             .firstOrNull { code -> code.length == 2 && code.all { it in 'a'..'z' } } ?: "us"
-
-    /** Countries offered when someone wants to look at another chart. */
-    val choices = ("ae ar at au be br ca cd ch ci cl cm co cz de dk dz eg es et fi fr gb gh gr hk hu id ie il in it jm jp " +
-        "ke kr ma mx my mz ng nl no nz pe ph pk pl pt ro rw sa se sg sn th tr tz ua ug us vn za zm zw").split(' ')
 
     fun flag(code: String): String {
         if (code.length != 2) return ""
@@ -356,6 +368,7 @@ internal class OnlineMusic(
         val old = saved?.let { AppleMusicParser.chart(it.first) }
         if (!force && saved != null && old != null && now() - saved.second in 0..CHART_MS) return Chart(old, false, 200)
         var code = -1
+        var empty = false
         // The long list sometimes times out on Apple's side while a shorter one answers at once.
         for (limit in intArrayOf(100, 50, 25)) {
             val answer = http.get("$charts/api/v2/${Urls.segment(country)}/music/most-played/$limit/songs.json")
@@ -365,8 +378,12 @@ internal class OnlineMusic(
                 cache.write(key, answer.body)
                 return Chart(songs, false, 200)
             }
-            if (noStore(code) || code == 429) break
+            if (songs != null) empty = true
+            // Apple answers 500, not 404, for most countries it keeps no chart for.
+            if (noStore(code) || code == 429 || (code == 500 && !ChartStores.has(country))) break
         }
+        if (old == null && (empty || noStore(code) || (code == 500 && !ChartStores.has(country))))
+            return Chart(null, false, NO_CHART)
         return Chart(old, old != null, code)
     }
 
@@ -377,7 +394,10 @@ internal class OnlineMusic(
             val missing = songs.map { it.id }.filter { it > 0 && it !in found }
             if (missing.isEmpty()) break
             val url = "$base/lookup?id=${missing.joinToString(",")}&country=${Urls.encode(store)}"
-            val body = page(url, ARTIST_MS, false) { ItunesParser.songs(it) != null }.body ?: break
+            val answer = page(url, ARTIST_MS, false) { ItunesParser.songs(it) != null }
+            // With no connection the second store would not answer either.
+            if (answer.body == null && answer.code == -1) break
+            val body = answer.body ?: continue
             ItunesParser.songs(body)?.forEach { found[it.id] = it }
         }
         return songs.map { s -> found[s.id]?.let { s.copy(previewUrl = it.previewUrl, album = it.album) } ?: s }
@@ -387,11 +407,16 @@ internal class OnlineMusic(
         val answers = fanOut.invokeAll(codes.map { code -> Callable { mostPlayed(code, force) } }, 30, TimeUnit.SECONDS)
             .mapNotNull { runCatching { it.get() }.getOrNull() }
         val got = answers.filter { it.songs != null }
+        val codesFailed = answers.filter { it.songs == null || it.stale }.map { it.code }.filter { it != NO_CHART }
+        // No connection explains the rest, whatever else went wrong.
+        val worst = if (-1 in codesFailed) -1 else codesFailed.firstOrNull()
         // Too few countries would not be a fair picture of a continent or of the world.
         if (got.size < (codes.size / 3).coerceAtLeast(2))
-            return failed(answers.firstOrNull { it.songs == null }?.code ?: -1, country)
+            return failed(worst ?: -1, country)
         val songs = CombinedChart.merge(got.map { it.songs.orEmpty() })
-        return Loaded(withPreviews(country, songs), null, got.any { it.stale }, country, got.size)
+        val stale = got.any { it.stale }
+        return Loaded(withPreviews(country, songs), null, stale, country, got.size,
+            if (stale) worst?.let(::problem) else null)
     }
 
     /** [genre] is Top hits, [ChartGenres.CONTINENT], [ChartGenres.INTERNATIONAL] or a genre number. */
@@ -402,10 +427,12 @@ internal class OnlineMusic(
         }
         if (genre == ChartGenres.INTERNATIONAL) return combined(country, Regions.world, force)
         val top = mostPlayed(country, force)
-        val songs = top.songs ?: return if (noStore(top.code)) Loaded(emptyList(), null, false, country)
-        else failed(top.code, country)
+        val songs = top.songs
+            ?: return if (top.code == NO_CHART) Loaded(emptyList(), null, false, country, noChart = true)
+            else failed(top.code, country)
         val wanted = if (genre == ChartGenres.ALL.id) songs else songs.filter { genre in it.genres }
-        return Loaded(withPreviews(country, wanted), null, top.stale, country)
+        return Loaded(withPreviews(country, wanted), null, top.stale, country,
+            failure = if (top.stale) problem(top.code) else null)
     }
 
     private fun <T> list(country: String, path: String, keepMs: Long, force: Boolean,
@@ -415,22 +442,23 @@ internal class OnlineMusic(
         val items = page.body?.let(parse)
         if (items == null && country != FALLBACK && noStore(page.code)) return list(FALLBACK, path, keepMs, force, parse)
         if (items == null) return failed(page.code, country)
-        return Loaded(items, null, page.stale, country)
+        return Loaded(items, null, page.stale, country, failure = if (page.stale) problem(page.code) else null)
     }
 
-    fun searchArtists(country: String, term: String, limit: Int = 6): Loaded<List<OnlineArtist>> = list(
+    fun searchArtists(country: String, term: String, limit: Int = 6, force: Boolean = false): Loaded<List<OnlineArtist>> = list(
         country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "musicArtist", "limit" to "$limit"),
-        SEARCH_MS, false, ItunesParser::artists)
+        SEARCH_MS, force, ItunesParser::artists)
 
-    fun search(country: String, term: String): Loaded<SearchFound> {
-        val artists = searchArtists(country, term)
+    fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
+        val artists = searchArtists(country, term, force = force)
         // With no connection there is no point in asking twice.
         if (artists.problem == OnlineProblem.OFFLINE || artists.problem == OnlineProblem.BUSY)
             return Loaded(null, artists.problem, false, country)
         val songs = list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
-            SEARCH_MS, false, ItunesParser::songs)
+            SEARCH_MS, force, ItunesParser::songs)
         if (artists.value == null && songs.value == null) return Loaded(null, songs.problem, false, country)
-        return Loaded(SearchFound(artists.value.orEmpty(), songs.value.orEmpty()), null, artists.stale || songs.stale, songs.country)
+        return Loaded(SearchFound(artists.value.orEmpty(), songs.value.orEmpty()), null, artists.stale || songs.stale,
+            songs.country, failure = artists.failure ?: songs.failure)
     }
 
     fun artist(country: String, id: Long, force: Boolean = false): Loaded<ArtistPage> {
@@ -442,7 +470,7 @@ internal class OnlineMusic(
         val recent = list(store, "lookup?id=$id&entity=song&limit=40&sort=recent", ARTIST_MS, force, ItunesParser::songs)
         val albums = list(store, "lookup?id=$id&entity=album&limit=60&sort=recent", ARTIST_MS, force, ItunesParser::albums)
         val page = ArtistShelves.arrange(popular.value, recent.value.orEmpty(), albums.value.orEmpty())
-        return Loaded(page, null, popular.stale, store)
+        return Loaded(page, null, popular.stale, store, failure = popular.failure)
     }
 
     fun albumSongs(country: String, albumId: Long): Loaded<List<OnlineSong>> =
@@ -450,6 +478,8 @@ internal class OnlineMusic(
 
     private companion object {
         const val FALLBACK = "us"
+        /** Not an HTTP answer: this country has no chart. */
+        const val NO_CHART = -2
         const val CHART_MS = 3L * 60 * 60 * 1000
         const val SEARCH_MS = 30L * 60 * 1000
         const val ARTIST_MS = 6L * 60 * 60 * 1000

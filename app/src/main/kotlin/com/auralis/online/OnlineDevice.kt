@@ -7,6 +7,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.telephony.TelephonyManager
@@ -14,7 +16,6 @@ import android.util.LruCache
 import android.widget.ImageView
 import java.io.File
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.Executors
 
 // The phone side of the online Music page: where it saves things, which country it is in,
@@ -62,12 +63,31 @@ internal object Online {
         FileCache(File(context.applicationContext.cacheDir, "online-pages"))
     ).also { music = it }
 
+    const val OFFLINE_MESSAGE = "You're offline. Check your connection and try again."
+
+    fun problemMessage(problem: OnlineProblem): String = when (problem) {
+        OnlineProblem.OFFLINE -> OFFLINE_MESSAGE
+        OnlineProblem.BUSY -> "The music service is busy. Try again in a minute."
+        OnlineProblem.UNAVAILABLE -> "Couldn't refresh. Try again in a moment."
+    }
+
+    /** True when the phone has no network at all, known at once without asking anyone. */
+    fun isOffline(context: Context): Boolean = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        manager.getNetworkCapabilities(manager.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
+    }.getOrDefault(false)
+
     /** Runs [work] away from the screen and hands the answer back on the screen's thread. */
-    fun <T> load(app: MainActivity, work: (OnlineMusic) -> T, done: (T) -> Unit) {
+    fun <T> load(app: MainActivity, work: (OnlineMusic) -> T, failed: () -> Unit = {}, done: (T) -> Unit) {
         val repository = music(app)
         executor.execute {
-            val result = runCatching { work(repository) }.getOrNull() ?: return@execute
-            main.post { if (!app.isDestroyed) done(result) }
+            val result = runCatching { work(repository) }.getOrNull()
+            main.post {
+                if (!app.isDestroyed) {
+                    if (result == null) failed() else done(result)
+                }
+            }
         }
     }
 
@@ -81,8 +101,7 @@ internal object Online {
             context.resources.configuration.locales[0]?.country)
     }
 
-    fun countryName(code: String): String =
-        Locale("", code.uppercase()).getDisplayCountry(Locale.ENGLISH).ifBlank { code.uppercase() }
+    fun countryName(code: String): String = Countries.name(code)
 }
 
 /** Online covers, kept in memory and in a small folder so they are not downloaded again. */

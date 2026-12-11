@@ -59,7 +59,7 @@ prefs() {
   adb shell am force-stop "$PKG"
   printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" "<map>" \
     "<boolean name=\"welcomed\" value=\"true\" />" "<int name=\"theme\" value=\"$1\" />" \
-    "<int name=\"accent\" value=\"$2\" />" "</map>" |
+    "<int name=\"accent\" value=\"$2\" />" ${3:+"<string name=\"chart_country\">$3</string>"} "</map>" |
     adb shell "run-as $PKG sh -c 'cat > shared_prefs/auralis.prefs.xml'"
 }
 prefs 0 0
@@ -95,7 +95,11 @@ open "library:1";   shot 08-albums 6
 open "library:2";   shot 09-artists 6
 open "library:3";   shot 10-playlists 6
 open "album:0";     shot 11-album 6
-open "discover";    shot 12-discover 14
+# Discover has no country until one is chosen: it asks, and typing narrows the list.
+open "discover";    shot 12c-choose-country 6
+tap "Type your country"; sleep 2
+adb shell input text "ug"; shot 12d-typed-country 3
+tap "Uganda";       shot 12-discover 20
 open "librarysearch"; shot 12b-library-search 6
 adb shell input text "n"; shot 13-search-results 4
 open "sound:0";     shot 14-equalizer 6
@@ -114,12 +118,23 @@ adb shell input swipe 540 1800 540 500 300; shot 30-artist-songs 5
 open "musicfind:Azawi";     shot 31-music-search 14
 # Another country must give other charts.
 adb shell am force-stop "$PKG"
-adb shell "run-as $PKG sed -i 's#</map>#<string name=\"chart_country\">ug</string></map>#' shared_prefs/auralis.prefs.xml"
-open "music";               shot 32-music-uganda 14
+adb shell "run-as $PKG sed -i 's#>ug</string>#>ng</string>#' shared_prefs/auralis.prefs.xml"
+open "music";               shot 32-music-nigeria 14
 tap "African";              shot 34-music-african 25
 tap "International";        shot 35-music-international 25
+# Offline, the refresh arrow turns and says so, and the page stays as it was.
+open "music"; sleep 12
+adb shell svc wifi disable; adb shell svc data disable; sleep 5
+tap "Refresh";              shot 36-offline-refresh 1
+open "musicfind:Qwxz";      shot 37-offline-search 8
+tap "Refresh";              shot 38-offline-search-refresh 1
+adb shell svc wifi enable; adb shell svc data enable; sleep 8
+# A country Apple has no chart for gets its continent's, and is told so.
+adb shell am force-stop "$PKG"
+adb shell "run-as $PKG sed -i 's#>ng</string>#>so</string>#' shared_prefs/auralis.prefs.xml"
+open "music";               shot 39-music-no-chart 30
 
-prefs 1 1
+prefs 1 1 ug
 open "music";               shot 33-dark-music 14
 open "mini:3";      shot 21-dark-home 7
 open "play:6";      shot 22-dark-now-playing 9

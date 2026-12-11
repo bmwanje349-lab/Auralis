@@ -202,9 +202,24 @@ internal fun MainActivity.loadingShapes(hero: Boolean): LinearLayout = column {
     })
 }
 
+/** The offline page: its curved arrow, and the button, turn the arrow while trying again. */
+private fun MainActivity.offlineState(retry: () -> Unit): View {
+    var arrow: View? = null
+    val again = {
+        arrow?.animate()?.rotationBy(360f)?.setDuration(700L)?.start()
+        retry()
+    }
+    val state = emptyState(R.drawable.ic_refresh, "You're offline",
+        "Turn on mobile data or Wi-Fi to see what is popular. Your own music still plays.", "Try again", again)
+    arrow = state.getChildAt(0).apply {
+        contentDescription = "Try again"
+        setOnClickListener { again() }
+    }
+    return state
+}
+
 internal fun MainActivity.problemState(problem: OnlineProblem?, retry: () -> Unit): View = when (problem) {
-    OnlineProblem.OFFLINE -> emptyState(R.drawable.ic_refresh, "You're offline",
-        "Turn on mobile data or Wi-Fi to see what is popular. Your own music still plays.", "Try again", retry)
+    OnlineProblem.OFFLINE -> offlineState(retry)
     OnlineProblem.BUSY -> emptyState(R.drawable.ic_clock, "One moment",
         "The music service is busy. Wait a minute and try again.", "Try again", retry)
     else -> emptyState(R.drawable.ic_note, "Nothing to show",

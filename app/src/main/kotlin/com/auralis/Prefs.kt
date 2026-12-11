@@ -51,7 +51,7 @@ internal class Prefs(context: Context) {
     var lyricsFolders: List<String>
         get() = p.getString("lyrics_folders", "")!!.split('\n').filter { it.isNotBlank() }
         set(v) = p.edit().putString("lyrics_folders", v.distinct().joinToString("\n")).apply()
-    /** The country whose charts the Music page shows; empty follows the phone. */
+    /** The country whose charts Discover shows; empty until the listener has chosen one. */
     var chartCountry: String
         get() = p.getString("chart_country", "")!!
         set(v) = p.edit().putString("chart_country", v).apply()

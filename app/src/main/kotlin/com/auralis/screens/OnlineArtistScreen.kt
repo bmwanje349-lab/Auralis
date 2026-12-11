@@ -12,6 +12,9 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
     private val rows = ArrayList<OnlineRow>()
     private var wanted = 0
     private var allLatest = false
+    private lateinit var spin: Spin
+    /** Whether the artist is on the page, which a failed refresh must leave alone. */
+    private var filled = false
 
     private fun country(): String = app.prefs.chartCountry.ifEmpty { Online.detectedCountry(app) }
 
@@ -20,21 +23,52 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             setPadding(dp(8), dp(8), dp(12), 0)
             add(app.iconButton(R.drawable.ic_back, "Back") { app.pop() }, dp(46), dp(46))
             add(app.text(name, 18f, Theme.c.text, 760, 1), 0, WRAP, 1f, left = 4)
-            add(app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { load(true) }, dp(42), dp(42))
+            val arrow = app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { refreshPage() }
+            spin = Spin(arrow)
+            add(arrow, dp(42), dp(42))
         })
         body = app.column { setPadding(0, 0, 0, dp(18)) }
         scroll = app.scroller(body)
         add(scroll, MATCH, 0, 1f)
-        load(false)
+        load()
     }
 
-    private fun load(force: Boolean) {
+    private fun load() {
         val request = ++wanted
-        val code = country()
-        val known = artistId
         rows.clear()
+        filled = false
         body.removeAllViews()
         body.add(app.loadingShapes(true))
+        fetch(false, { render(Loaded(null, OnlineProblem.UNAVAILABLE, false, country())) }) { result ->
+            if (request == wanted) render(result)
+        }
+    }
+
+    /** The refresh arrow: it turns while asking, and the page stays until there is something new. */
+    private fun refreshPage() {
+        if (!spin.start()) return
+        if (Online.isOffline(app)) {
+            spin.finish { app.toast(Online.OFFLINE_MESSAGE) }
+            return
+        }
+        val request = wanted
+        val failed = { spin.finish { app.toast(Online.problemMessage(OnlineProblem.UNAVAILABLE)) } }
+        fetch(true, failed) { result ->
+            spin.finish {
+                if (request != wanted) return@finish
+                result.failure?.let { app.toast(Online.problemMessage(it)) }
+                if (!filled || (result.value != null && result.failure == null)) {
+                    val at = scroll.scrollY
+                    render(result)
+                    scroll.post { scroll.scrollTo(0, at) }
+                }
+            }
+        }
+    }
+
+    private fun fetch(force: Boolean, failed: () -> Unit, done: (Loaded<ArtistPage>) -> Unit) {
+        val code = country()
+        val known = artistId
         Online.load(app, { music ->
             // Songs from a chart or the library may only carry the artist's name.
             var id = known
@@ -46,10 +80,9 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             }
             if (id <= 0L) id to Loaded<ArtistPage>(null, problem ?: OnlineProblem.UNAVAILABLE, false, code)
             else id to music.artist(code, id, force)
-        }) { (id, result) ->
-            if (request != wanted) return@load
+        }, failed) { (id, result) ->
             artistId = id
-            render(result)
+            done(result)
         }
     }
 
@@ -57,8 +90,9 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         rows.clear()
         body.removeAllViews()
         val page = result.value
+        filled = page != null && !page.isEmpty
         if (page == null || page.isEmpty) {
-            body.add(app.problemState(result.problem) { load(true) })
+            body.add(app.problemState(result.problem) { refreshPage() })
             return
         }
         val songs = page.hits + page.latest
@@ -132,7 +166,13 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             Online.load(app, { it.albumSongs(code, album.id) }) { result ->
                 list.removeAllViews()
                 val tracks = result.value
-                if (tracks.isNullOrEmpty()) list.add(app.problemState(result.problem) { close(); openAlbum(album) })
+                if (tracks.isNullOrEmpty()) list.add(app.problemState(result.problem) {
+                    if (Online.isOffline(app)) app.toast(Online.OFFLINE_MESSAGE)
+                    else {
+                        close()
+                        openAlbum(album)
+                    }
+                })
                 else tracks.forEachIndexed { i, song ->
                     val row = OnlineRow(app, song, i + 1, fromArtist = true)
                     rows.add(row)
