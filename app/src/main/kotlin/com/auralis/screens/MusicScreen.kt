@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -12,6 +13,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -215,7 +217,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         chips.visibility = View.VISIBLE
         showChips(code)
         val request = start()
-        body.add(app.loadingShapes(true))
+        body.add(loadingCircle(), MATCH, app.dp(280))
         Online.load(app, { it.chart(code, chosen, false) }) { result ->
             if (request != wanted) return@load
             renderChart(code, chosen, result)
@@ -305,6 +307,15 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         body.add(app.onlineCredit("$from Covers and previews courtesy of iTunes."))
     }
 
+    /** The circle that turns while songs are on their way. */
+    private fun loadingCircle(): View = FrameLayout(app).apply {
+        contentDescription = "Loading"
+        addView(ProgressBar(app).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(Theme.c.accent)
+        }, FrameLayout.LayoutParams(app.dp(44), app.dp(44), Gravity.CENTER))
+    }
+
     private fun note(text: String) {
         body.add(app.text(text, 12.5f, Theme.c.text, 550).apply {
             background = app.box(alpha(Theme.c.accent, 28), 14)
@@ -326,7 +337,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         showPlace()
         chips.visibility = View.GONE
         val request = start()
-        body.add(app.loadingShapes(false))
+        body.add(loadingCircle(), MATCH, app.dp(280))
         Online.load(app, { it.search(code, term) }) { result ->
             if (request != wanted) return@load
             renderSearch(term, result)

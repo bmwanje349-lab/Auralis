@@ -58,9 +58,16 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
         listsChanged()
     })
     items.add(MenuItem(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(track)) })
-    if (!fromPlayer) items.add(
-        if (GameStore.isReady(this, track)) MenuItem(R.drawable.ic_game, "Play the game") { playGame(track) }
-        else MenuItem(R.drawable.ic_game, "Make a game level") { makeGameLevels(listOf(track)) })
+    if (!fromPlayer) items.add(when {
+        GameQueue.current?.id == track.id ->
+            MenuItem(R.drawable.ic_game, "Making game… ${(GameQueue.progress * 100).toInt().coerceIn(0, 100)}%") {
+                toast("This song's game is being made. It will appear in Songs with game.")
+            }
+        GameQueue.isQueued(track) ->
+            MenuItem(R.drawable.ic_game, "Waiting to make game") { toast("This song is waiting for its turn to be made.") }
+        GameStore.isReady(this, track) -> MenuItem(R.drawable.ic_game, "Play the game") { playGame(track) }
+        else -> MenuItem(R.drawable.ic_game, "Make a game level") { makeGameLevels(listOf(track)) }
+    })
     if (inPlaylist != null) items.add(MenuItem(R.drawable.ic_close, "Remove from this playlist") {
         playlists.removeFromPlaylist(inPlaylist, track.id)
         listsChanged()
@@ -488,7 +495,21 @@ internal fun MainActivity.makeGameLevels(tracks: List<MusicTrack>) {
         toast(if (tracks.size == 1) "This song already has a game level" else "Those songs already have game levels")
         return
     }
-    GameQueue.enqueue(this, todo)
-    toast(if (todo.size == 1) "Making a game level. It will appear in Songs with game."
-    else "Making ${todo.size} game levels, one at a time. They will appear in Songs with game.")
+    val fresh = todo.filter { !GameQueue.isQueued(it) }
+    if (fresh.isEmpty()) {
+        toast(when {
+            todo.size == 1 && GameQueue.current?.id == todo[0].id -> "This song's game is already being made"
+            todo.size == 1 -> "This song is already waiting its turn"
+            else -> "Those songs are already being made or waiting"
+        })
+        return
+    }
+    val wasBusy = GameQueue.busy
+    GameQueue.enqueue(this, fresh)
+    toast(when {
+        wasBusy && fresh.size == 1 -> "Waiting. It will be made after the song being made now."
+        wasBusy -> "${fresh.size} songs are waiting. They will be made one at a time."
+        fresh.size == 1 -> "Making a game level. It will appear in Songs with game."
+        else -> "Making ${fresh.size} game levels, one at a time. They will appear in Songs with game."
+    })
 }

@@ -258,6 +258,9 @@ internal object GameQueue {
     fun hasFailed(track: MusicTrack) = track.id in failed
     fun isQueued(track: MusicTrack) = track.id in waiting || track.id == current?.id
 
+    /** The song being made now, then the ones waiting, in the order they will be made. Main thread. */
+    fun pendingTracks(): List<MusicTrack> = listOfNotNull(current) + waiting.values
+
     private fun changed(force: Boolean = true) {
         val now = android.os.SystemClock.uptimeMillis()
         if (!force && now - lastNotify < 250) return

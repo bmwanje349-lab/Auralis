@@ -439,7 +439,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         })
         val ready = GameStore.readyTracks(app, data.tracks).size
         val gameLine = when {
-            GameQueue.busy -> "Making levels… ${songCount(ready)} ready"
+            GameQueue.busy -> "Making ${GameQueue.pendingTracks().size} · ${songCount(ready)} ready"
             ready == 0 -> "Tap along to your own music"
             else -> "${songCount(ready)} ready to play"
         }
