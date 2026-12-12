@@ -206,7 +206,11 @@ internal class NowPlaying(private val app: MainActivity) {
         val stage = FrameLayout(app).apply {
             clipChildren = false
             addView(artHolder, FrameLayout.LayoutParams(MATCH, MATCH))
-            addView(lyricsBox, FrameLayout.LayoutParams(MATCH, MATCH))
+            // The stage lets the cover spill past its edges; the words must not. This frame cuts them
+            // off at its own edge, a little above the song title.
+            addView(FrameLayout(app).apply {
+                addView(lyricsBox, FrameLayout.LayoutParams(MATCH, MATCH))
+            }, FrameLayout.LayoutParams(MATCH, MATCH).apply { bottomMargin = app.dp(12) })
         }
         column.clipChildren = false
         column.add(stage, MATCH, 0, 1f)
@@ -611,9 +615,7 @@ internal class NowPlaying(private val app: MainActivity) {
             lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46), top = 10)
             return
         }
-        lyricsInfo?.let { info -> lyricsColumn.add(app.text(
-            if (found.synced) info.caption() else info.caption() + " \u00B7 scrolls with the song, timing is approximate",
-            12f, Theme.c.muted, 650), bottom = 12) }
+        lyricsInfo?.let { info -> lyricsColumn.add(app.text(info.caption(), 12f, Theme.c.muted, 650), bottom = 12) }
         for (line in found.lines) {
             val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
                 Theme.c.text, if (found.synced) 760 else 500)
@@ -649,10 +651,8 @@ internal class NowPlaying(private val app: MainActivity) {
         val found = lyrics ?: return
         // Nothing can be placed until the page has been laid out.
         if (lyricsBox.height == 0 || lyricLines.firstOrNull()?.height == 0) return
-        if (!found.synced) {
-            scrollPlain(at)
-            return
-        }
+        // Plain words have no times, so the listener scrolls them.
+        if (!found.synced) return
         var index = -1
         for (i in found.lines.indices) if (found.lines[i].timeMs <= at + 250) index = i else break
         val browsing = System.currentTimeMillis() - scrolledAt < 3_000L
@@ -664,23 +664,6 @@ internal class NowPlaying(private val app: MainActivity) {
         if (!browsing) {
             lyricsBox.smoothScrollTo(0, (line.top - lyricsBox.height / 3).coerceAtLeast(0))
         }
-    }
-
-    /** Words with no times move in step with the song, allowing a little for the intro and the ending. */
-    private fun scrollPlain(at: Long) {
-        val service = app.service ?: return
-        val total = service.playbackDurationMs()
-        if (total <= 0L || !service.isPlaying()) return
-        if (System.currentTimeMillis() - scrolledAt < 3_000L) return
-        val intro = minOf(total / 10, 15_000L)
-        val span = total - intro - total / 20
-        val part = ((at - intro).toFloat() / span.coerceAtLeast(1L)).coerceIn(0f, 1f)
-        val first = lyricLines.firstOrNull() ?: return
-        val last = lyricLines.last()
-        val end = (last.bottom - lyricsBox.height * 2 / 3).coerceAtLeast(0)
-        val start = first.top.coerceAtMost(end)
-        val target = if (part == 0f) 0 else (start + (end - start) * part).toInt()
-        if (abs(target - lyricsBox.scrollY) > 1) lyricsBox.smoothScrollTo(0, target)
     }
 }
 
