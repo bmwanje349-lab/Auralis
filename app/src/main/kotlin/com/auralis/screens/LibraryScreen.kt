@@ -39,13 +39,15 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var sortLabel: TextView
 
     private val songs: TrackAdapter by lazy {
-        TrackAdapter(app, onClick = { i -> app.play(songs.tracks, i) }, onMore = { app.trackMenu(it) },
+        TrackAdapter(app, onClick = { i -> seekPlaying = false; app.play(songs.tracks, i) }, onMore = { app.trackMenu(it) },
             onLong = { startSelecting(it) })
     }
     private val songList by lazy {
         app.plainList().apply {
             addHeaderView(songsHeader(), null, false)
             adapter = songs
+            // Once the listener scrolls, the list is theirs and is not moved for them.
+            setOnTouchListener { _, _ -> seekPlaying = false; false }
         }
     }
     private val songsPage by lazy { songList }
@@ -118,7 +120,33 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         showTab(tab)
     }
 
+    /** Set on coming to the page; cleared once the list is on the song that is playing. */
+    private var seekPlaying = true
+
+    override fun arrived() {
+        seekPlaying = true
+        if (::content.isInitialized) content.post { showPlaying() }
+    }
+
+    /** Puts the song list where the playing song is, unless that song is already in view. */
+    private fun showPlaying() {
+        if (!seekPlaying || searching || tab != SONGS || songs.selection != null) return
+        val uri = app.currentUri() ?: return
+        val index = songs.tracks.indexOfFirst { it.uri == uri }
+        if (index < 0) return
+        seekPlaying = false
+        songList.post {
+            val row = index + songList.headerViewsCount
+            when {
+                row > songList.firstVisiblePosition && row < songList.lastVisiblePosition -> Unit
+                index < 3 -> songList.setSelection(0)
+                else -> songList.setSelectionFromTop(row, if (songList.height > 0) songList.height / 3 else app.dp(160))
+            }
+        }
+    }
+
     fun showTab(index: Int) {
+        if (index == SONGS) seekPlaying = true
         tab = index
         app.prefs.libraryTab = index
         if (!::content.isInitialized) return
@@ -168,6 +196,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 songList
                 songCountLabel.text = if (data.tracks.isEmpty()) emptyText() else songCount(data.tracks.size)
                 sortLabel.text = SORTS[sort]
+                showPlaying()
             }
             ALBUMS -> albums.submit(data.albums)
             ARTISTS -> groups.submit(data.artists, GroupKind.ARTIST)
@@ -210,7 +239,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun playbackChanged() {
         if (!::content.isInitialized) return
-        if (searching) found.notifyDataSetChanged() else if (tab == SONGS) songs.notifyDataSetChanged()
+        if (searching) found.notifyDataSetChanged() else if (tab == SONGS) {
+            songs.notifyDataSetChanged()
+            // After a restart the player connects later than the page is drawn.
+            showPlaying()
+        }
     }
 
     private fun songsHeader(): View {

@@ -38,7 +38,7 @@ internal class Prefs(context: Context) {
         get() = p.getInt("library_tab", 0)
         set(v) = p.edit().putInt("library_tab", v).apply()
     var songSort: Int
-        get() = p.getInt("song_sort", 0)
+        get() = p.getInt("song_sort", 3) // Date added: newest first
         set(v) = p.edit().putInt("song_sort", v).apply()
     /** Words typed in the Library search, newest first. */
     var searchHistory: List<String>

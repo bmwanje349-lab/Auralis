@@ -309,6 +309,7 @@ class MainActivity : Activity() {
         }
         content.removeAllViews()
         content.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
+        screen.arrived()
         screen.refresh()
         if (animate) {
             view.alpha = 0f
@@ -395,7 +396,10 @@ class MainActivity : Activity() {
     }
 
     internal fun closePlayer() = nowPlaying.close()
-    internal fun nowPlayingClosed() = applyScreenOn()
+    internal fun nowPlayingClosed() {
+        applyScreenOn()
+        current()?.arrived()
+    }
 
     private fun applyScreenOn() {
         if (immersive || (prefs.keepScreenOn && nowPlaying.isOpen)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

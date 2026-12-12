@@ -35,6 +35,9 @@ internal abstract class Screen(protected val app: MainActivity) {
     /** The app went to the background. */
     open fun paused() {}
 
+    /** The listener has come to this page, or back to it. */
+    open fun arrived() {}
+
     /** Lyrics were found or removed, so marks and counts may have changed. */
     open fun lyricsFound() = playbackChanged()
 
