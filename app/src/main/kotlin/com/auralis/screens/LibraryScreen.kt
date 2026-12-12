@@ -69,10 +69,15 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var searchBar: LinearLayout
     private lateinit var field: EditText
     private var titles: List<Pair<MusicTrack, String>> = emptyList()
+    private var details: List<Pair<MusicTrack, String>> = emptyList()
     private var indexed: LibraryData? = null
     private val searchTop by lazy { app.column { layoutParams = AbsListView.LayoutParams(MATCH, WRAP) } }
     private val found: TrackAdapter by lazy {
-        TrackAdapter(app, onClick = { i -> app.sheets.hideKeyboard(field); app.play(found.tracks, i) },
+        TrackAdapter(app, onClick = { i ->
+            app.sheets.hideKeyboard(field)
+            found.tracks.getOrNull(i)?.let { app.prefs.searchHistory = listOf(it.id) + app.prefs.searchHistory }
+            app.play(found.tracks, i)
+        },
             onMore = { app.trackMenu(it) }, onLong = { app.trackMenu(it) })
     }
     private val searchList by lazy {
@@ -300,27 +305,32 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         showTab(tab)
     }
 
-    /** The online search entry on top, then the songs on the phone whose titles match. */
+    /** Songs that match what is typed; with nothing typed, the songs searched for before. */
     private fun runSearch() {
         val data = Library.data
         if (indexed !== data) {
             indexed = data
             titles = data.tracks.map { it to foldTitle(it.title) }
+            details = data.tracks.sortedBy { it.title.lowercase() }.map { t ->
+                val artist = t.artist.takeUnless { it == "<unknown>" }.orEmpty()
+                t to foldTitle("${t.title} $artist ${t.album} ${t.folderName} ${t.path.substringAfterLast('/')}")
+            }
         }
         val typed = field.text.toString().trim()
-        val songs = searchTitles(titles, typed)
-        found.submit(songs)
         searchTop.removeAllViews()
         if (typed.isEmpty()) {
-            searchTop.add(searchNote("Type the name of a song."))
+            val history = app.prefs.searchHistory.mapNotNull { data.byId[it] }
+            found.submit(history)
+            if (history.isEmpty()) searchTop.add(searchNote("Type a song, artist, album or folder. Songs you pick are kept here."))
+            else searchTop.add(app.sectionTitle("Search history", "Clear") {
+                app.prefs.searchHistory = emptyList()
+                runSearch()
+            })
             return
         }
-        searchTop.add(app.groupRow(app.iconTile(R.drawable.ic_search, Theme.c.accent, Theme.c.accent2, 14, 16),
-            "Search online", "Latest songs and hits for “$typed”") {
-            app.sheets.hideKeyboard(field)
-            app.openMusic(typed)
-        })
-        if (songs.isEmpty()) searchTop.add(searchNote("No song on your phone has that name."))
+        val songs = searchSongs(titles, details, typed)
+        found.submit(songs)
+        if (songs.isEmpty()) searchTop.add(searchNote("No song on your phone matches that."))
         else searchTop.add(app.sectionTitle("Songs · ${songs.size}", "Play all") {
             app.sheets.hideKeyboard(field)
             app.play(songs, 0, false)

@@ -30,3 +30,16 @@ internal fun <T> searchTitles(titles: List<Pair<T, String>>, typed: String): Lis
         .sortedWith(compareBy({ it.third }, { it.second }))
         .map { it.first }
 }
+
+/**
+ * Songs for what was typed. Title matches come first (see [searchTitles]); after them, songs whose
+ * artist, album, folder or file name has every typed word. [details] pairs a song with that text.
+ */
+internal fun <T> searchSongs(titles: List<Pair<T, String>>, details: List<Pair<T, String>>, typed: String): List<T> {
+    val query = foldTitle(typed)
+    if (query.isEmpty()) return emptyList()
+    val words = query.split(spaces)
+    val byTitle = searchTitles(titles, typed)
+    val seen = byTitle.toHashSet()
+    return byTitle + details.filter { (item, text) -> item !in seen && words.all { it in text } }.map { it.first }
+}

@@ -22,6 +22,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
@@ -180,7 +181,7 @@ class PlaybackService : Service() {
         sound = soundStore.load()
         speed = Prefs(this).speed
         val powerManager = getSystemService(PowerManager::class.java)
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback")
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback").apply { setReferenceCounted(false) }
         createNotificationChannel()
         createMediaSession()
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
@@ -489,10 +490,10 @@ class PlaybackService : Service() {
             if (index >= 0) startQueueEntry(index, 0L)
             return
         }
+        active.autoPlay = true
         // Still opening the file: start as soon as it is ready.
         synchronized(sessionLock) {
             if (!active.running.get()) {
-                active.autoPlay = true
                 return
             }
         }
@@ -528,7 +529,8 @@ class PlaybackService : Service() {
     fun skipToNext() = advanceQueue(userInitiated = true)
 
     fun skipToPrevious() {
-        val wasPlaying = wantsToPlay()
+        retriedUri = null
+        failuresInRow = 0
         val position = playbackPositionMs()
         val target = synchronized(queueLock) {
             when {
@@ -541,7 +543,7 @@ class PlaybackService : Service() {
         }
         if (target < 0) return
         val fade = if (target == currentQueueIndex()) 0 else transitionSettings.manualCrossfadeMs()
-        requestManualQueueChange(target, fade, wasPlaying)
+        requestManualQueueChange(target, fade, true)
     }
 
     @Volatile private var seekTargetMs = -1L
@@ -661,10 +663,8 @@ class PlaybackService : Service() {
             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             if (channels > 8) throw IOException("Unsupported channel layout")
 
-            codec = MediaCodec.createDecoderByType(mime)
+            codec = openDecoder(mime, format)
             s.codec = codec
-            codec.configure(format, null, null, 0)
-            codec.start()
             val replayGainTags = ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()
             val nativeEngine = NativeAudioEngine(sampleRate)
             s.engine = nativeEngine
@@ -710,7 +710,10 @@ class PlaybackService : Service() {
                         track!!.play()
                     } else {
                         pausedForFocus = s.autoPlay
-                        if (s.autoPlay) acquireWakeLock()
+                        if (s.autoPlay) {
+                            acquireWakeLock()
+                            main.post { toast("Another app or a call is using the sound. Press play again.") }
+                        }
                     }
                 }
                 s.dspThread = Thread({ runDsp(s) }, "Auralis-DSP")
@@ -750,7 +753,16 @@ class PlaybackService : Service() {
                 abandonAudioFocus()
                 updatePlaybackState(PlaybackState.STATE_STOPPED)
                 updateNotification()
-                skipBrokenTrack(s)
+                if (retriedUri != s.uri) {
+                    retriedUri = s.uri
+                    main.postDelayed({
+                        if (session == null && currentEntry()?.uri == s.uri) {
+                            startQueueEntry(queueIndex, s.startPositionMs, s.autoPlay)
+                        }
+                    }, 300L)
+                } else {
+                    skipBrokenTrack(s, t.message ?: t.javaClass.simpleName)
+                }
             }
             if (failedPreload) preloadBlockedUntil = SystemClock.elapsedRealtime() + 5_000L
             if (failedPreload && pendingManualTarget >= 0) {
@@ -764,16 +776,48 @@ class PlaybackService : Service() {
     }
 
     /** A song that cannot be played is reported and skipped instead of stopping the music. */
-    private fun skipBrokenTrack(s: PlaybackSession) {
+    private fun skipBrokenTrack(s: PlaybackSession, reason: String) {
         failuresInRow++
         main.post {
-            android.widget.Toast.makeText(this, "Can't play ${s.entry.title}", android.widget.Toast.LENGTH_SHORT).show()
-            if (s.autoPlay && failuresInRow <= 3 && session == null) {
-                val next = synchronized(queueLock) { if (queueIndex + 1 < queue.size) queueIndex + 1 else -1 }
+            toast("Can't play ${s.entry.title} ($reason)")
+            if (s.autoPlay && failuresInRow <= 8 && session == null) {
+                val next = synchronized(queueLock) {
+                    when {
+                        queueIndex + 1 < queue.size -> queueIndex + 1
+                        repeatMode == REPEAT_ALL && queue.size > 1 -> 0
+                        else -> -1
+                    }
+                }
                 if (next >= 0) startQueueEntry(next, 0L, true)
             }
         }
     }
+
+    /** The phone's preferred decoder first; if it refuses the file, every other one it has for that type. */
+    private fun openDecoder(mime: String, format: MediaFormat): MediaCodec {
+        fun open(create: () -> MediaCodec): MediaCodec {
+            val codec = create()
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
+            } catch (t: Throwable) {
+                codec.release()
+                throw t
+            }
+            return codec
+        }
+        return try {
+            open { MediaCodec.createDecoderByType(mime) }
+        } catch (first: Exception) {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { info -> !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }
+                .firstNotNullOfOrNull { info -> runCatching { open { MediaCodec.createByCodecName(info.name) } }.getOrNull() }
+                ?: throw first
+        }
+    }
+
+    private fun toast(message: String) =
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
 
     private fun runDecoder(s: PlaybackSession, sourceChannels: Int) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -850,19 +894,28 @@ class PlaybackService : Service() {
                 }
             }
             publishStaging()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             // Stop requests and codec shutdown can interrupt dequeue operations.
             if (s.running.get()) {
                 s.running.set(false)
                 val at = playbackPositionMs()
                 main.post {
+                    if (preloadedSession === s) {
+                        // A broken next song must not leave the Next button waiting for it.
+                        val target = pendingManualTarget
+                        pendingManualTarget = -1
+                        cancelPreload()
+                        preloadBlockedUntil = SystemClock.elapsedRealtime() + 5_000L
+                        if (target >= 0) startQueueEntry(target, 0L, true)
+                        return@post
+                    }
                     if (session !== s) return@post
                     if (retriedUri != s.uri) {
                         retriedUri = s.uri
                         startQueueEntry(queueIndex, at, s.autoPlay)
                     } else {
                         stopCurrent()
-                        skipBrokenTrack(s)
+                        skipBrokenTrack(s, t.message ?: t.javaClass.simpleName)
                     }
                 }
             }
@@ -1005,7 +1058,7 @@ class PlaybackService : Service() {
                         val dead = session
                         val at = playbackPositionMs()
                         outputGeneration++
-                        main.post { if (session === dead) startQueueEntry(queueIndex, at, true) }
+                        main.post { if (session === dead) startQueueEntry(queueIndex, at, dead?.autoPlay != false) }
                     }
                     break
                 }
@@ -1232,6 +1285,10 @@ class PlaybackService : Service() {
                     try { Thread.sleep(1) } catch (_: InterruptedException) { break }
                     continue
                 }
+                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    try { Thread.sleep(10) } catch (_: InterruptedException) { break }
+                    continue
+                }
                 val old = active
                 outputGeneration++
                 try {
@@ -1371,7 +1428,11 @@ class PlaybackService : Service() {
             return
         }
         if (target >= 0) {
-            if (userInitiated) requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), wantsToPlay())
+            if (userInitiated) {
+                retriedUri = null
+                failuresInRow = 0
+                requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), true)
+            }
             else startQueueEntry(target, 0L, true)
         } else if (!userInitiated) {
             stopCurrent()
@@ -1392,7 +1453,8 @@ class PlaybackService : Service() {
 
     private fun requestManualQueueChange(index: Int, crossfadeMs: Int, autoPlay: Boolean) {
         val entry = synchronized(queueLock) { queue.getOrNull(index) } ?: return
-        if (crossfadeMs <= 0 || !autoPlay || !isPlaying()) {
+        // A pause still fading out must not pause the song that was just asked for.
+        if (crossfadeMs <= 0 || !autoPlay || !isPlaying() || pauseAfterFade) {
             startQueueEntry(index, 0L, autoPlay)
             return
         }
@@ -1551,6 +1613,7 @@ class PlaybackService : Service() {
 
     private fun finishPause(track: AudioTrack) {
         try { track.pause() } catch (_: Throwable) { }
+        session?.autoPlay = false
         releaseWakeLock()
         persistSession()
         updatePlaybackState(PlaybackState.STATE_PAUSED)
@@ -1566,6 +1629,7 @@ class PlaybackService : Service() {
 
     private fun onPlaybackEnded(s: PlaybackSession) {
         if (session !== s) return
+        retriedUri = null
         advanceQueue(userInitiated = false)
     }
 
@@ -1637,6 +1701,7 @@ class PlaybackService : Service() {
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && (pausedForFocus || isPlaying())
+                if (change == AudioManager.AUDIOFOCUS_LOSS) session?.autoPlay = false
                 outputTrack?.pause()
                 releaseWakeLock()
                 persistSession()
@@ -1677,7 +1742,7 @@ class PlaybackService : Service() {
 
     private fun acquireWakeLock() {
         val lock = wakeLock ?: return
-        if (!lock.isHeld) runCatching { lock.acquire(4 * 60 * 60 * 1000L) }
+        runCatching { lock.acquire(4 * 60 * 60 * 1000L) }
     }
 
     private fun releaseWakeLock() {

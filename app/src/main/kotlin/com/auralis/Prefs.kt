@@ -35,6 +35,10 @@ internal class Prefs(context: Context) {
     var songSort: Int
         get() = p.getInt("song_sort", 0)
         set(v) = p.edit().putInt("song_sort", v).apply()
+    /** Songs the listener picked from the Library search, newest first. */
+    var searchHistory: List<Long>
+        get() = p.getString("search_history", "")!!.split(',').mapNotNull { it.toLongOrNull() }
+        set(v) = p.edit().putString("search_history", v.distinct().take(30).joinToString(",")).apply()
     /** Whether lyrics may be looked up online (LRCLIB, lyrics.ovh). Anything found is kept on the phone. */
     var onlineLyrics: Boolean
         get() = flag("online_lyrics", true)

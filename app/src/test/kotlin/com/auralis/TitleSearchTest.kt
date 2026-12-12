@@ -24,4 +24,10 @@ class TitleSearchTest {
     @Test fun nothingTypedFindsNothing() {
         assertEquals(emptyList<String>(), searchTitles(titles, "  "))
     }
+
+    @Test fun artistOrAlbumFindsTheSongsAfterTitleMatches() {
+        val details = listOf("Tonight" to "tonight nandi party mix", "Morning" to "morning sun nandi")
+        assertEquals(listOf("Nandi", "Tonight", "Morning"), searchSongs(titles, details, "nandi"))
+        assertEquals(listOf("Tonight"), searchSongs(titles, details, "party mix"))
+    }
 }
