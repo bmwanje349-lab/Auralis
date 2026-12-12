@@ -26,7 +26,10 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         const val FOLDERS = 4
         const val GENRES = 5
         private val TABS = arrayOf("Songs", "Albums", "Artists", "Playlists", "Folders", "Genres")
-        private val SORTS = arrayOf("Title", "Artist", "Album", "Date added", "Longest first", "File name")
+        // Indexed by the saved sort id, so choices saved by earlier builds still apply.
+        private val SORTS = arrayOf("A to Z", "Artist", "Album", "Newest", "Longest first", "Z to A")
+        /** The order the sort ids are offered in. */
+        private val SORT_MENU = intArrayOf(3, 0, 5, 1, 2, 4)
     }
 
     private var tab = app.prefs.libraryTab.coerceIn(0, TABS.lastIndex)
@@ -183,14 +186,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                     2 -> data.tracks.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }))
                     3 -> data.recentlyAdded
                     4 -> data.tracks.sortedByDescending { it.durationMs }
-                    5 -> data.tracks.sortedBy { it.path.substringAfterLast('/').lowercase() }
+                    5 -> data.tracks.sortedByDescending { it.title.lowercase() }
                     else -> data.tracks.sortedBy { it.title.lowercase() }
                 }
                 songs.submit(sorted, when (sort) {
                     0 -> { t -> t.title }
                     1 -> { t -> t.artist }
                     2 -> { t -> t.album }
-                    5 -> { t -> t.path.substringAfterLast('/') }
+                    5 -> { t -> t.title }
                     else -> null
                 })
                 songList
@@ -271,8 +274,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
 
     private fun chooseSort() {
-        app.sheets.menu("Sort songs", null, null, SORTS.mapIndexed { i, name ->
-            MenuItem(R.drawable.ic_sort, name, checked = app.prefs.songSort == i) {
+        app.sheets.menu("Sort songs", null, null, SORT_MENU.map { i ->
+            MenuItem(R.drawable.ic_sort, SORTS[i], checked = app.prefs.songSort == i) {
                 app.prefs.songSort = i
                 refresh()
                 songList.setSelection(0)
