@@ -369,6 +369,14 @@ class MainActivity : Activity() {
     internal fun openGameFolder() = push(GameFolderScreen(this))
     internal fun openGame(track: MusicTrack, chart: GameChart) = push(GamePlayScreen(this, track, chart))
 
+    /** Leaves the game and lands on "Songs with game". */
+    internal fun backToGameSongs() {
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+        val top = stack.lastOrNull()
+        if (top is GameFolderScreen) present(top, true)
+        else push(GameFolderScreen(this))
+    }
+
     /** Hides the tab bar and mini player, darkens the bars and keeps the screen on while a game is shown. */
     internal fun setGameMode(on: Boolean) {
         if (immersive == on) return
