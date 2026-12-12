@@ -13,10 +13,71 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     private val body by lazy { app.column { setPadding(0, 0, 0, dp(20)) } }
     private var signature = ""
 
+    /** The search box in the page itself; null while the page has nothing to search. */
+    private var search: View? = null
+
+    /** The same box kept at the top of the screen, brought back when the listener scrolls up. */
+    private val floating by lazy {
+        app.column {
+            setBackgroundColor(Theme.c.bg)
+            setPadding(0, dp(8), 0, dp(8))
+            visibility = View.GONE
+            isClickable = true
+            add(searchBox(), MATCH, dp(52), left = 20, right = 20)
+        }
+    }
+    private var floatingShown = false
+    private var travelled = 0
+
     override fun create(): View {
-        val view = app.scroller(body)
+        val scroll = app.scroller(body)
         refresh()
-        return view
+        scroll.setOnScrollChangeListener { _, _, y, _, oldY -> followScroll(y, y - oldY) }
+        return FrameLayout(app).apply {
+            addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(floating, FrameLayout.LayoutParams(MATCH, WRAP))
+        }
+    }
+
+    private fun searchBox(): View = app.row {
+        setPadding(dp(16), 0, dp(16), 0)
+        add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 12)
+        add(app.text("Search your songs", 14f, Theme.c.muted, 500, 1), 0, WRAP, 1f)
+        pressable(app.box(Theme.c.surface, 18, Theme.c.line), 18) { app.openLibrarySearch() }
+    }
+
+    /** Scrolling down puts the search box away; scrolling up brings it back without going to the top. */
+    private fun followScroll(y: Int, moved: Int) {
+        val inPage = search
+        // Freshly rebuilt and not yet laid out: its place is not known.
+        if (inPage != null && inPage.height == 0) return
+        // Where the floating box would sit exactly over the one in the page, the page's own takes over.
+        if (inPage == null || y <= inPage.top - app.dp(8)) {
+            travelled = 0
+            floatingShown = false
+            floating.animate().cancel()
+            floating.visibility = View.GONE
+            return
+        }
+        // Small back and forth movements of a finger are not a change of direction.
+        travelled = if ((moved > 0) == (travelled > 0)) travelled + moved else moved
+        if (travelled > app.dp(8)) slide(false)
+        else if (travelled < -app.dp(8) && y > inPage.bottom) slide(true)
+    }
+
+    private fun slide(show: Boolean) {
+        if (show == floatingShown) return
+        floatingShown = show
+        floating.animate().cancel()
+        val away = -app.dpf(68f)
+        if (show) {
+            if (floating.visibility != View.VISIBLE) floating.translationY = away
+            floating.visibility = View.VISIBLE
+            floating.animate().translationY(0f).setDuration(180).withEndAction(null).start()
+        } else {
+            floating.animate().translationY(away).setDuration(180)
+                .withEndAction { if (!floatingShown) floating.visibility = View.GONE }.start()
+        }
     }
 
     private fun greeting() = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -33,6 +94,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         if (next == signature) return
         signature = next
         body.removeAllViews()
+        search = null
 
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
@@ -62,12 +124,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             return
         }
 
-        body.add(app.row {
-            setPadding(dp(16), 0, dp(16), 0)
-            add(app.icon(R.drawable.ic_search, Theme.c.muted), dp(20), dp(20), right = 12)
-            add(app.text("Search your songs", 14f, Theme.c.muted, 500, 1), 0, WRAP, 1f)
-            pressable(app.box(Theme.c.surface, 18, Theme.c.line), 18) { app.openLibrarySearch() }
-        }, MATCH, app.dp(52), left = 20, right = 20, top = 12)
+        search = searchBox().also { body.add(it, MATCH, app.dp(52), left = 20, right = 20, top = 12) }
 
         body.add(hero(data), MATCH, app.dp(148), left = 20, right = 20, top = 16)
 
