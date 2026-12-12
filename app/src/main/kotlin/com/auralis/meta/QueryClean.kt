@@ -11,6 +11,8 @@ internal object QueryClean {
 
     private val spaces = Regex("\\s+")
     private val emptyBrackets = Regex("[(\\[{]\\s*[)\\]}]")
+    // Emoji, flags, joiners and variation marks: a catalogue knows none of them.
+    private val symbols = Regex("[\\p{So}\\p{Cf}\\uFE0F\\u20E3]+")
     private val channelTail = Regex("\\s*[|\\u2502\\u29F8\\uFF5C]\\s*.*$")
 
     // "www.site.com", "site.com.ng", "site.co.ug": a web address is never part of a song's name.
@@ -21,7 +23,8 @@ internal object QueryClean {
 
     // Phrases that say where a file came from or how good it is. Removed wherever they stand.
     private val phrases = listOf(
-        "official\\s+(?:music\\s+|lyrics?\\s+|full\\s+|hd\\s+)?(?:video|audio|visuali[sz]er|mv|clip)(?:\\s+song)?",
+        "(?:(?:video|audio|clip|v[i\\u00ED]deo)\\s+)?(?:official|offical|oficial|officail)(?:\\s+(?:music|lyrics?|lyrical|full|hd|hq|4k|uhd|new|dance|visual|audio|video|" +
+            "visuali[sz]er|visualiser|mv|clip|song|version|performance|channel|youtube|page))*",
         "(?:music|lyrics?|lyrical|hd|full)\\s+(?:video|clip)",
         "(?:video|audio|clip|v[i\\u00ED]deo)\\s+(?:oficial|officiel|ufficiale)",
         "(?:oficial|officiel)\\s+(?:video|audio|clip)",
@@ -32,6 +35,11 @@ internal object QueryClean {
         "(?:world\\s+)?premiere",
         "out\\s+now",
         "\\d{2,3}\\s*kbps",
+        "(?:64|96|112|128|160|192|224|256|320)\\s*k",
+        "(?:east\\s+african|south\\s+african|ugandan|nigerian|kenyan|ghanaian|tanzanian|african|afro|naija)\\s+music(?:\\s+20\\d\\d)?(?=\\s*(?:[(\\[{]\\s*[)\\]}]\\s*)*$)",
+        // "Song Lyrics ft. Someone" and "(Lyrics)": the word is a label, not part of the title.
+        "lyrics?(?=\\s+(?:ft|feat|featuring|x)\\b)",
+        "(?<=[(\\[{])\\s*(?:lyrics?|audio|video|hd|hq|4k)\\s*(?=[)\\]}])",
         "\\b(?:1080|720|480|360|240)p\\b",
         "(?:copyright\\s+free|no\\s+copyright|ncs\\s+release)"
     ).map { Regex("(?i)(?<![\\p{L}\\p{N}])(?:$it)(?![\\p{L}\\p{N}])") }
@@ -60,14 +68,14 @@ internal object QueryClean {
     }
 
     private fun separate(text: String): String {
-        var out = text.replace('_', ' ')
+        var out = symbols.replace(text, " ").replace('_', ' ')
         // "Mr.Eazi.Leg.Over" is words joined by dots; "A.R. Rahman" has spaces and is left alone.
         if (!out.contains(' ') && out.count { it == '.' } >= 2) out = out.replace('.', ' ')
         return out
     }
 
     private fun tidy(text: String): String {
-        val trimmed = spaces.replace(emptyBrackets.replace(text, " "), " ").trim()
+        val trimmed = spaces.replace(emptyBrackets.replace(text, " "), " ").replace(" ,", ",").trim()
         return trimmed.trim('-', '\u2013', '\u2014', '|', ':', ',', ' ', '.').trim()
     }
 

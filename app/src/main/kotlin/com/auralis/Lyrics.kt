@@ -90,11 +90,23 @@ internal object LyricsStore {
             val http = UrlFetcher(AGENT)
             listOf(LrclibProvider(http), LyricsOvhProvider(http))
         }
-        val outcome = LyricsResolver.resolve(track, sources, onlineCache(app), providers, mode, stillWanted)
+        var used = track
+        var outcome = LyricsResolver.resolve(track, sources, onlineCache(app), providers, mode, stillWanted)
+        // A file named "Title - Artist" is first read as "Artist - Title"; when that finds nothing, read it the other way.
+        if (outcome.found == null && outcome.online == OnlineStatus.NO_MATCH && stillWanted()) {
+            MetaEngine.alternateFor(uri)?.let { other ->
+                val second = LyricsMatch.info(other.title, other.artist, album, durationMs, "")
+                val again = LyricsResolver.resolve(second, sources, onlineCache(app), providers, mode, stillWanted)
+                if (again.found != null) {
+                    outcome = again
+                    used = second
+                }
+            }
+        }
         if (stillWanted()) {
             val online = outcome.found?.source
             shownOnline = if (online == LyricsSource.CACHED || online == LyricsSource.LRCLIB || online == LyricsSource.LYRICS_OVH)
-                Pair(uri, track) else null
+                Pair(uri, used) else null
         }
         return outcome
     }

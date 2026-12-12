@@ -24,8 +24,8 @@ internal object Names {
  */
 internal object TitleSplitter {
     // A dash with a space on each side. "Jay-Z" and "Anti-Hero" have none, so they are never cut.
-    private val separator = Regex("\\s+[-\\u2010-\\u2015\\u2212]\\s+")
-    private val channelTail = Regex("\\s+[|\\u2502\\u29F8]\\s+.*$")
+    private val separator = Regex("\\s+[-\\u2010-\\u2015\\u2212]\\s*|\\s*[-\\u2010-\\u2015\\u2212]\\s+")
+    private val channelTail = Regex("\\s+[|\\u2502\\u29F8\\uFF5C]\\s+.*$")
     private val site = Regex("(?i)\\bwww\\.[a-z0-9.-]+\\.[a-z]{2,}\\b|\\b[a-z0-9-]+\\.(?:com|net|org|info)\\b")
     private val emptyBrackets = Regex("[(\\[]\\s*[)\\]]")
     private val spaces = Regex("\\s+")
@@ -36,6 +36,7 @@ internal object TitleSplitter {
         // "Artist_-_Title" and "Title_official_video" are names written without spaces.
         text = text.replace('_', ' ')
         text = LyricsMatch.stripTrackNumber(text)
+        // "Ceaserous_-Dangerous" has a space on one side only once its underscores are spaces.
         text = channelTail.replace(text, "")
         text = site.replace(text, " ")
         text = emptyBrackets.replace(text, " ")

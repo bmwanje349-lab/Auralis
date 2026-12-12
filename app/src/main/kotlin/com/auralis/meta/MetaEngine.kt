@@ -129,6 +129,18 @@ internal object MetaEngine {
         }
     }
 
+    /**
+     * The other way a name such as "Title - Artist" can be read, for a song whose artist no catalogue has
+     * confirmed yet. Null when the artist is known or confirmed, or the name has no second reading.
+     */
+    fun alternateFor(uri: Uri): Identity? {
+        val track = raw[uri] ?: return null
+        if (!Names.isUnknownArtist(track.artist)) return null
+        val saved = app?.let { storeOf(it).get(keyOf(track)) }
+        if (saved != null && saved.artist.isNotBlank()) return null
+        return TitleSplitter.guesses(track.title, fileNameOf(track)).getOrNull(1)?.let { Identity(it.title, it.artist) }
+    }
+
     /** Called after every library scan. Queues the songs whose artist is still unknown. */
     fun onLibrary(context: Context, tracks: List<MusicTrack>) {
         val application = context.applicationContext
@@ -334,7 +346,7 @@ internal object MetaEngine {
         val caps = if (manager != null && network != null) manager.getNetworkCapabilities(network) else null
         caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             (!wifiOnly || !manager!!.isActiveNetworkMetered)
-    }.getOrDefault(false)
+    }.getOrDefault(true)
 
     private fun startWatching(application: Context) {
         if (started) return
