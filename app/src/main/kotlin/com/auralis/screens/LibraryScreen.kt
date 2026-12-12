@@ -75,7 +75,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private val found: TrackAdapter by lazy {
         TrackAdapter(app, onClick = { i ->
             app.sheets.hideKeyboard(field)
-            found.tracks.getOrNull(i)?.let { app.prefs.searchHistory = listOf(it.id) + app.prefs.searchHistory }
+            rememberSearch(field.text.toString())
             app.play(found.tracks, i)
         },
             onMore = { app.trackMenu(it) }, onLong = { app.trackMenu(it) })
@@ -260,7 +260,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 }
             }
         })
-        field.setOnEditorActionListener { _, _, _ -> app.sheets.hideKeyboard(field); true }
+        field.setOnEditorActionListener { _, _, _ ->
+            app.sheets.hideKeyboard(field)
+            rememberSearch(field.text.toString())
+            true
+        }
         return app.row {
             setPadding(dp(8), dp(8), dp(16), dp(8))
             visibility = View.GONE
@@ -305,7 +309,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         showTab(tab)
     }
 
-    /** Songs that match what is typed; with nothing typed, the songs searched for before. */
+    /** Songs that match what is typed; with nothing typed, the words searched for before. */
     private fun runSearch() {
         val data = Library.data
         if (indexed !== data) {
@@ -319,12 +323,15 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         val typed = field.text.toString().trim()
         searchTop.removeAllViews()
         if (typed.isEmpty()) {
-            val history = app.prefs.searchHistory.mapNotNull { data.byId[it] }
-            found.submit(history)
-            if (history.isNotEmpty()) searchTop.add(app.sectionTitle("Search history", "Clear") {
-                app.prefs.searchHistory = emptyList()
-                runSearch()
-            })
+            found.submit(emptyList())
+            val history = app.prefs.searchHistory
+            if (history.isNotEmpty()) {
+                searchTop.add(app.sectionTitle("Recent searches", "Clear") {
+                    app.prefs.searchHistory = emptyList()
+                    runSearch()
+                })
+                history.forEach { searchTop.add(historyRow(it)) }
+            }
             return
         }
         val songs = searchSongs(titles, details, typed)
@@ -334,6 +341,29 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             app.sheets.hideKeyboard(field)
             app.play(songs, 0, false)
         })
+    }
+
+    /** Keeps the words that were searched for, newest first, once. */
+    private fun rememberSearch(typed: String) {
+        val word = typed.trim()
+        if (word.length < 2) return
+        app.prefs.searchHistory = listOf(word) + app.prefs.searchHistory.filter { !it.equals(word, ignoreCase = true) }
+    }
+
+    /** One earlier search: tap to type it again, the cross forgets it. */
+    private fun historyRow(word: String): View = app.row {
+        minimumHeight = dp(52)
+        setPadding(dp(20), 0, dp(8), 0)
+        add(app.icon(R.drawable.ic_history, Theme.c.muted), dp(20), dp(20), right = 16)
+        add(app.text(word, 15f, Theme.c.text, 500, 1), 0, WRAP, 1f)
+        add(app.iconButton(R.drawable.ic_close, "Remove from recent searches", Theme.c.muted, 40, 18) {
+            app.prefs.searchHistory = app.prefs.searchHistory.filter { it != word }
+            runSearch()
+        }, dp(40), dp(40))
+        pressable(null, 12) {
+            field.setText(word)
+            field.setSelection(field.text.length)
+        }
     }
 
     private fun searchNote(text: String): View = app.text(text, 13.5f, Theme.c.muted, 500).apply {

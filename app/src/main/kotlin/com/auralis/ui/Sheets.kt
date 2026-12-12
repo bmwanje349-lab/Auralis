@@ -84,7 +84,8 @@ internal class Sheets(private val context: Context, val host: FrameLayout) {
             }
             scroll.isVerticalScrollBarEnabled = false
             scroll.addView(content)
-            content.setPadding(0, 0, 0, context.dp(14))
+            content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight,
+                content.paddingBottom.coerceAtLeast(context.dp(14)))
             panel.addView(scroll, LinearLayout.LayoutParams(MATCH, WRAP))
         }
         overlay.addView(panel, FrameLayout.LayoutParams(MATCH, if (fill) MATCH else WRAP, Gravity.BOTTOM).apply {
