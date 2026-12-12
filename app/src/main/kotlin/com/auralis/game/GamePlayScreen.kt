@@ -241,7 +241,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         game.onComplete = null
         app.service?.pausePlayback()
         app.setGameMode(false)
-        app.pop()
+        app.backToGameSongs()
     }
 
     // Pages -----------------------------------------------------------------------
@@ -268,7 +268,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
 
     /** A dim page over the game with [build] inside it. */
     private fun page(build: LinearLayout.() -> Unit) {
-        hideOverlay()
+        val old = overlay
         pauseButton.visibility = View.GONE
         val scrim = FrameLayout(app).apply {
             setBackgroundColor(alpha(0xFF0B0712.toInt(), 215))
@@ -281,9 +281,14 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         }
         scrim.addView(column, FrameLayout.LayoutParams(MATCH, MATCH).apply { gravity = Gravity.CENTER })
         frame.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
-        scrim.alpha = 0f
-        scrim.animate().alpha(1f).setDuration(160).start()
         overlay = scrim
+        if (old == null) {
+            scrim.alpha = 0f
+            scrim.animate().alpha(1f).setDuration(160).start()
+        } else {
+            // Swap in the same frame: no gap and no fade, so changing level does not blink.
+            frame.removeView(old)
+        }
     }
 
     private fun showReady() {
@@ -339,7 +344,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             space()
             add(gameButton("Resume", true) { resume() }, MATCH, app.dp(54), left = 8, right = 8)
             add(gameButton("Restart", false) { startRound() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
-            add(gameButton("Quit", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
+            add(gameButton("Back to songs", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
         }
     }
 
