@@ -321,8 +321,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (typed.isEmpty()) {
             val history = app.prefs.searchHistory.mapNotNull { data.byId[it] }
             found.submit(history)
-            if (history.isEmpty()) searchTop.add(searchNote("Type a song, artist, album or folder. Songs you pick are kept here."))
-            else searchTop.add(app.sectionTitle("Search history", "Clear") {
+            if (history.isNotEmpty()) searchTop.add(app.sectionTitle("Search history", "Clear") {
                 app.prefs.searchHistory = emptyList()
                 runSearch()
             })
