@@ -65,7 +65,6 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var play: ImageView
     private lateinit var repeat: ImageView
     private lateinit var repeatBadge: TextView
-    private lateinit var lyricsButton: ImageView
     private lateinit var timerLabel: TextView
     private lateinit var timerButton: ImageView
     private lateinit var speedButton: TextView
@@ -153,7 +152,48 @@ internal class NowPlaying(private val app: MainActivity) {
             addView(art, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         }
         lyricsColumn = app.column { setPadding(dp(28), dp(28), dp(28), dp(120)) }
-        lyricsBox = ScrollView(app).apply {
+        lyricsBox = object : ScrollView(app) {
+            private var downX = 0f
+            private var downY = 0f
+            private var swiping = false
+
+            /** Swiping the lyrics to the right slides them away and shows the cover again. */
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; swiping = false }
+                    MotionEvent.ACTION_MOVE -> if (!swiping) {
+                        val sideways = e.rawX - downX
+                        val upDown = e.rawY - downY
+                        if (sideways > app.dp(16) && sideways > abs(upDown) * 1.5f) {
+                            swiping = true
+                            scrolledAt = System.currentTimeMillis()
+                            val cancel = MotionEvent.obtain(e)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            super.dispatchTouchEvent(cancel)
+                            cancel.recycle()
+                        }
+                    }
+                }
+                if (!swiping) return super.dispatchTouchEvent(e)
+                val moved = (e.rawX - downX).coerceAtLeast(0f)
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        translationX = moved
+                        alpha = (1f - moved / width * 1.2f).coerceIn(0f, 1f)
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        swiping = false
+                        if (moved > width * 0.25f) showLyrics(false)
+                        else animate().translationX(0f).alpha(1f).setDuration(160).start()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        swiping = false
+                        animate().translationX(0f).alpha(1f).setDuration(160).start()
+                    }
+                }
+                return true
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength(app.dp(96))
@@ -257,7 +297,6 @@ internal class NowPlaying(private val app: MainActivity) {
             add(repeatBox, dp(52), dp(52))
         }, left = 18, right = 18, top = 6)
 
-        lyricsButton = app.iconButton(R.drawable.ic_lyrics, "Lyrics", Theme.c.muted, 48, 23) { showLyrics(!lyricsOpen) }
         timerButton = app.iconButton(R.drawable.ic_timer, "Sleep timer", Theme.c.muted, 48, 23) { app.sleepSheet() }
         timerLabel = app.text("", 9.5f, Theme.c.muted, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }
         speedButton = app.text("1×", 14f, Theme.c.muted, 760, 1).apply {
@@ -275,8 +314,6 @@ internal class NowPlaying(private val app: MainActivity) {
             addView(timerLabel, FrameLayout.LayoutParams(app.dp(48), WRAP, Gravity.BOTTOM))
         }
         column.add(app.row {
-            add(lyricsButton, dp(48), dp(48))
-            space()
             add(timerBox, dp(48), dp(54))
             space()
             add(speedButton, dp(48), dp(48))
@@ -293,11 +330,6 @@ internal class NowPlaying(private val app: MainActivity) {
         var startY = 0f
         var axis = 0
         val taps = GestureDetector(app, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                showLyrics(true)
-                return true
-            }
-
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val service = app.service ?: return true
                 val forward = e.x > artHolder.width / 2f
@@ -321,7 +353,15 @@ internal class NowPlaying(private val app: MainActivity) {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val up = e.actionMasked == MotionEvent.ACTION_UP
-                    if (axis == 1 && up && abs(dx) > artHolder.width * 0.24f) {
+                    if (axis == 1 && up && dx < 0 && abs(dx) > artHolder.width * 0.24f) {
+                        // Swiping the cover to the left shows the lyrics.
+                        art.animate().translationX(-artHolder.width * 0.3f).alpha(0f).setDuration(140).withEndAction {
+                            art.translationX = 0f
+                            art.rotation = 0f
+                            art.alpha = 1f
+                            showLyrics(true)
+                        }.start()
+                    } else if (axis == 1 && up && abs(dx) > artHolder.width * 0.24f) {
                         val direction = if (dx < 0) -1f else 1f
                         art.animate().translationX(direction * artHolder.width).alpha(0f).setDuration(150).withEndAction {
                             if (direction < 0) app.service?.skipToNext() else app.service?.skipToPrevious()
@@ -480,10 +520,19 @@ internal class NowPlaying(private val app: MainActivity) {
     fun showLyrics(show: Boolean) {
         if (!built) return
         lyricsOpen = show
+        lyricsBox.animate().cancel()
+        lyricsBox.translationX = 0f
+        lyricsBox.alpha = 1f
         lyricsBox.visibility = if (show) View.VISIBLE else View.GONE
         artHolder.visibility = if (show) View.GONE else View.VISIBLE
-        lyricsButton.tint(if (show) Theme.c.accent else Theme.c.muted)
-        if (show) loadLyrics()
+        if (show) {
+            lyricsBox.alpha = 0f
+            lyricsBox.animate().alpha(1f).setDuration(220).start()
+            loadLyrics()
+        } else {
+            artHolder.alpha = 0f
+            artHolder.animate().alpha(1f).setDuration(220).start()
+        }
         update()
     }
 
