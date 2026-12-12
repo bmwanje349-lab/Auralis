@@ -324,4 +324,36 @@ class LyricsTest {
         assertEquals(OnlineStatus.OFF, ask(web, null, OnlineMode.OFF).online)
         assertTrue(web.asked.isEmpty())
     }
+
+    // Timed words are preferred -----------------------------------------------
+
+    @Test fun plainExactAnswerStillLooksForTimedWords() {
+        val web = Web { url ->
+            if ("/get?" in url) HttpResult(200, JSONObject(record(timed, "plain words")).apply { remove("syncedLyrics") }.toString())
+            else HttpResult(200, "[${record(timed, "plain")}]")
+        }
+        assertTrue(ask(web).found!!.lyrics.synced)
+    }
+
+    @Test fun onlineTimedWordsBeatAPlainFile() {
+        val web = Web { HttpResult(200, record(timed, "plain")) }
+        val found = LyricsResolver.resolve(track, sources(files = listOf("plain")), null, providers(web), OnlineMode.AUTO).found!!
+        assertTrue(found.lyrics.synced)
+        val offline = LyricsResolver.resolve(track, sources(files = listOf("plain")), null, providers(Web { HttpResult(-1, "") }), OnlineMode.AUTO)
+        assertEquals(LyricsSource.SIDECAR, offline.found!!.source)
+        assertTrue(offline.unreachable)
+    }
+
+    @Test fun savedSongWordsSurviveARenamedSong() {
+        val book = LyricsBook(folder())
+        val words = LyricsText.format(LyricsText.parse(timed)!!)
+        assertTrue(book.put("/music/a.mp3", KeptLyrics(LyricsSource.LRCLIB, "", true, words)))
+        assertTrue(book.has("/music/a.mp3"))
+        val kept = LyricsSources({ null }, { emptySequence() }, { null }, { book.get("/music/a.mp3") })
+        val found = LyricsResolver.resolve(track, kept, null, emptyList(), OnlineMode.OFF).found!!
+        assertEquals(LyricsSource.CACHED, found.source)
+        assertTrue(found.lyrics.synced)
+        assertEquals(1, book.removeOnline())
+        assertFalse(book.has("/music/a.mp3"))
+    }
 }

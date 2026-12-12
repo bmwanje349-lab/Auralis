@@ -28,15 +28,54 @@ internal object LyricsStore {
 
     private fun onlineCache(context: Context) = LyricsCache(File(context.filesDir, "lyrics-online"))
 
+    @Volatile private var shelf: LyricsBook? = null
+
+    private fun book(context: Context): LyricsBook = shelf ?: synchronized(this) {
+        shelf ?: LyricsBook(File(context.applicationContext.filesDir, "lyrics-songs")).also { shelf = it }
+    }
+
+    /** Whether words have been found or added for this song. */
+    fun has(context: Context, track: MusicTrack) = book(context).has(MetaEngine.keyOf(track))
+
+    fun hasTimed(context: Context, track: MusicTrack) = book(context).get(MetaEngine.keyOf(track))?.synced == true
+
+    private fun songKey(context: Context, uri: Uri): String =
+        MetaEngine.keyFor(uri) ?: LyricsFiles.pathOf(context, uri).ifBlank { uri.toString() }
+
+    /** Told on the main thread, at most every couple of seconds, that the set of songs with lyrics changed. */
+    @Volatile var onChanged: (() -> Unit)? = null
+    private var telling = false
+    private val tell = Runnable {
+        telling = false
+        onChanged?.invoke()
+    }
+
+    private fun changed() {
+        main.post {
+            if (!telling) {
+                telling = true
+                main.postDelayed(tell, 2_500L)
+            }
+        }
+    }
+
     fun hasOwn(context: Context, title: String, artist: String) = file(context, title, artist).exists()
 
-    fun save(context: Context, title: String, artist: String, text: String): Boolean = runCatching {
+    fun save(context: Context, uri: Uri, title: String, artist: String, text: String): Boolean = runCatching {
         val clean = text.take(LyricsText.TEXT_LIMIT).trim()
-        if (LyricsText.parse(clean) == null) false else { file(context, title, artist).writeText(clean); true }
+        val words = LyricsText.parse(clean)
+        if (words == null) false else {
+            file(context, title, artist).writeText(clean)
+            book(context).put(songKey(context, uri), KeptLyrics(LyricsSource.YOURS, "", words.synced, clean))
+            changed()
+            true
+        }
     }.getOrDefault(false)
 
-    fun remove(context: Context, title: String, artist: String) {
+    fun remove(context: Context, uri: Uri, title: String, artist: String) {
         file(context, title, artist).delete()
+        book(context).remove(songKey(context, uri))
+        changed()
     }
 
     /** The song whose online lyrics are on screen, if they came from online. */
@@ -47,11 +86,18 @@ internal object LyricsStore {
     fun reject(context: Context, uri: Uri) {
         val shown = shownOnline?.takeIf { it.first == uri } ?: return
         onlineCache(context.applicationContext).reject(shown.second)
+        book(context).remove(songKey(context.applicationContext, uri))
         shownOnline = null
+        changed()
     }
 
-    /** Forgets every lyric fetched online and returns how many files went. */
-    fun clearOnline(context: Context): Int = runCatching { onlineCache(context.applicationContext).clear() }.getOrDefault(0)
+    /** Forgets every lyric fetched online and returns how many songs or files went. */
+    fun clearOnline(context: Context): Int = runCatching {
+        val songs = book(context).removeOnline()
+        val files = onlineCache(context.applicationContext).clear()
+        changed()
+        maxOf(songs, files)
+    }.getOrDefault(0)
 
     /** Looks on a background thread and answers on the main thread. Starting a new look makes older ones stand down. */
     fun load(
@@ -62,7 +108,13 @@ internal object LyricsStore {
         val ticket = latest.incrementAndGet()
         executor.execute {
             val outcome = try {
-                resolve(app, uri, title, artist, album, durationMs, mode) { latest.get() == ticket }
+                val (result, used) = resolve(app, uri, title, artist, album, durationMs, mode) { latest.get() == ticket }
+                if (latest.get() == ticket) {
+                    val source = result.found?.source
+                    shownOnline = if (source == LyricsSource.CACHED || source == LyricsSource.LRCLIB || source == LyricsSource.LYRICS_OVH)
+                        Pair(uri, used) else null
+                }
+                result
             } catch (_: Exception) {
                 LyricsOutcome(null, OnlineStatus.NOT_USED)
             }
@@ -70,21 +122,27 @@ internal object LyricsStore {
         }
     }
 
+    /** Finds and saves a song's words without showing them. Call off the main thread. */
+    fun fetch(context: Context, track: MusicTrack, mode: OnlineMode): LyricsOutcome =
+        resolve(context.applicationContext, track.uri, track.title, track.artist, track.album, track.durationMs, mode) { true }.first
+
     private fun resolve(
         app: Context, uri: Uri, title: String, artist: String, album: String, durationMs: Long,
         mode: OnlineMode, stillWanted: () -> Boolean
-    ): LyricsOutcome {
+    ): Pair<LyricsOutcome, TrackInfo> {
         val path = LyricsFiles.pathOf(app, uri)
         val name = path.substringAfterLast('/', "").ifBlank { LyricsFiles.displayName(app, uri) }
         val track = LyricsMatch.info(title, artist, album, durationMs, name)
         val folders = Prefs(app).lyricsFolders
+        val key = MetaEngine.keyFor(uri) ?: path.ifBlank { uri.toString() }
         val sources = LyricsSources(
             own = {
                 val own = file(app, title, artist)
                 if (own.isFile) own.readText() else null
             },
             sidecars = { LyricsFiles.sidecars(app, path, name, track, folders) },
-            embedded = { LyricsFiles.embedded(app, uri) }
+            embedded = { LyricsFiles.embedded(app, uri) },
+            kept = { book(app).get(key) }
         )
         val providers = if (mode == OnlineMode.OFF) emptyList() else {
             val http = UrlFetcher(AGENT)
@@ -103,11 +161,10 @@ internal object LyricsStore {
                 }
             }
         }
-        if (stillWanted()) {
-            val online = outcome.found?.source
-            shownOnline = if (online == LyricsSource.CACHED || online == LyricsSource.LRCLIB || online == LyricsSource.LYRICS_OVH)
-                Pair(uri, used) else null
+        outcome.found?.let { found ->
+            val words = KeptLyrics(found.source, found.detail, found.lyrics.synced, LyricsText.format(found.lyrics))
+            if (book(app).put(key, words)) changed()
         }
-        return outcome
+        return Pair(outcome, used)
     }
 }

@@ -10,8 +10,12 @@ internal class CachedLyrics(
     val synced: Boolean,
     val title: String,
     val artist: String,
-    val savedAt: Long
-)
+    val savedAt: Long,
+    private val version: Int = LyricsCache.VERSION
+) {
+    /** Plain words saved long ago, or by the older search that could miss timed ones. */
+    fun dueForTimed(now: Long): Boolean = !synced && (version < LyricsCache.VERSION || now - savedAt > LyricsCache.MISS_TTL_MS)
+}
 
 internal sealed class CacheEntry {
     class Hit(val lyrics: CachedLyrics) : CacheEntry()
@@ -44,7 +48,7 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
                 "hit" -> CacheEntry.Hit(
                     CachedLyrics(
                         LyricsSource.valueOf(o.getString("source")), o.getString("text"), o.optBoolean("synced", false),
-                        o.optString("title", ""), o.optString("artist", ""), o.optLong("savedAt", 0L)
+                        o.optString("title", ""), o.optString("artist", ""), o.optLong("savedAt", 0L), o.optInt("v", 1)
                     )
                 )
                 "miss" -> {
@@ -70,10 +74,12 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
         if (existing is CacheEntry.Hit && existing.lyrics.synced && !hit.synced) return
         write(
             file(track),
-            JSONObject().put("v", 1).put("kind", "hit").put("source", hit.source.name).put("text", hit.text)
+            JSONObject().put("v", VERSION).put("kind", "hit").put("source", hit.source.name).put("text", hit.text)
                 .put("synced", hit.synced).put("title", hit.title).put("artist", hit.artist).put("savedAt", clock())
         )
     }
+
+    fun now(): Long = clock()
 
     fun putMiss(track: TrackInfo) {
         if (get(track) is CacheEntry.Hit) return
@@ -116,6 +122,7 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
     }
 
     companion object {
+        const val VERSION = 2
         const val MISS_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_FILES = 3000
     }

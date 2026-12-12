@@ -311,7 +311,7 @@ internal fun MainActivity.speedSheet() {
 internal fun MainActivity.lyricsSheet() {
     val entry = service?.currentEntry() ?: return
     val items = arrayListOf(
-        MenuItem(R.drawable.ic_folder, "Import an .lrc or text file") { importLyrics(entry.title, entry.artist) },
+        MenuItem(R.drawable.ic_folder, "Import an .lrc or text file") { importLyrics(entry.uri, entry.title, entry.artist) },
         MenuItem(R.drawable.ic_edit, "Type or paste lyrics") {
             sheets.show { close ->
                 setPadding(dp(22), 0, dp(22), dp(14))
@@ -323,7 +323,7 @@ internal fun MainActivity.lyricsSheet() {
                 field.maxLines = 12
                 add(field, top = 14)
                 add(pillButton("Save lyrics", R.drawable.ic_check, true) {
-                    if (LyricsStore.save(this@lyricsSheet, entry.title, entry.artist, field.text.toString())) {
+                    if (LyricsStore.save(this@lyricsSheet, entry.uri, entry.title, entry.artist, field.text.toString())) {
                         close()
                         lyricsChanged()
                     } else toast("There are no words to save")
@@ -340,7 +340,7 @@ internal fun MainActivity.lyricsSheet() {
     }
     if (LyricsStore.hasOwn(this, entry.title, entry.artist)) {
         items.add(MenuItem(R.drawable.ic_delete, "Remove added lyrics", danger = true) {
-            LyricsStore.remove(this, entry.title, entry.artist)
+            LyricsStore.remove(this, entry.uri, entry.title, entry.artist)
             lyricsChanged()
         })
     }

@@ -178,9 +178,10 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
 
         section("Lyrics") {
             toggle("Find lyrics online",
-                "Looks songs up on LRCLIB and lyrics.ovh using the title, artist, album and length. Lyrics that are found are saved on this phone.",
+                "Looks up your songs on LRCLIB and lyrics.ovh by title, artist, album and length, automatically. Lyrics that are found are saved on this phone.",
                 prefs.onlineLyrics) {
                 prefs.onlineLyrics = it
+                if (it) LyricsEngine.kick(app)
                 app.lyricsChanged()
             }
             val allowed = prefs.lyricsFolders.size
@@ -197,9 +198,12 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 prefs.onlineArtwork = it
                 if (it) MetaEngine.kick(app)
             }
-            toggle("Wi-Fi only", "Does not look for covers while you are on mobile data.", prefs.onlineWifiOnly) {
+            toggle("Wi-Fi only", "Does not look for covers, or lyrics for your whole library, while you are on mobile data.", prefs.onlineWifiOnly) {
                 prefs.onlineWifiOnly = it
-                if (!it) MetaEngine.kick(app)
+                if (!it) {
+                    MetaEngine.kick(app)
+                    LyricsEngine.kick(app)
+                }
             }
             link(R.drawable.ic_refresh, "Look for covers again", "Tries the songs that had no cover once more") {
                 MetaEngine.lookAgain(app)

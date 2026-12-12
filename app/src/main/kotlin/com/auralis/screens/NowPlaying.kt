@@ -87,6 +87,8 @@ internal class NowPlaying(private val app: MainActivity) {
         if (app.service?.currentEntry() == null) return
         if (!built) build()
         if (isOpen) return
+        // The player always opens on the cover, not on the lyrics page it was left on.
+        if (lyricsOpen) showLyrics(false)
         isOpen = true
         view.animate().cancel()
         view.visibility = View.VISIBLE
@@ -542,6 +544,13 @@ internal class NowPlaying(private val app: MainActivity) {
         if (isOpen && lyricsOpen) loadLyrics(searchOnline)
     }
 
+    /** Words were saved in the background: a page still saying there are none reads again. */
+    fun lyricsArrived() {
+        if (!isOpen || !lyricsOpen || lyrics != null) return
+        val track = currentTrack() ?: return
+        if (LyricsStore.has(app, track)) loadLyrics()
+    }
+
     /** Opens the lyrics and asks the online services now. */
     fun searchLyrics() {
         if (!built) return
@@ -551,6 +560,8 @@ internal class NowPlaying(private val app: MainActivity) {
 
     private fun loadLyrics(searchOnline: Boolean = false) {
         val entry = app.service?.currentEntry() ?: return
+        lyrics = null
+        lyricLines.clear()
         lyricsColumn.removeAllViews()
         lyricsColumn.add(app.text(if (searchOnline) "Searching online\u2026" else "Looking for lyrics\u2026", 16f, Theme.c.muted, 600))
         val mode = when {
@@ -600,7 +611,9 @@ internal class NowPlaying(private val app: MainActivity) {
             lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46), top = 10)
             return
         }
-        lyricsInfo?.let { info -> lyricsColumn.add(app.text(info.caption(), 12f, Theme.c.muted, 650), bottom = 12) }
+        lyricsInfo?.let { info -> lyricsColumn.add(app.text(
+            if (found.synced) info.caption() else info.caption() + " \u00B7 scrolls with the song, timing is approximate",
+            12f, Theme.c.muted, 650), bottom = 12) }
         for (line in found.lines) {
             val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
                 Theme.c.text, if (found.synced) 760 else 500)
@@ -634,7 +647,12 @@ internal class NowPlaying(private val app: MainActivity) {
 
     private fun followLyrics(at: Long) {
         val found = lyrics ?: return
-        if (!found.synced) return
+        // Nothing can be placed until the page has been laid out.
+        if (lyricsBox.height == 0 || lyricLines.firstOrNull()?.height == 0) return
+        if (!found.synced) {
+            scrollPlain(at)
+            return
+        }
         var index = -1
         for (i in found.lines.indices) if (found.lines[i].timeMs <= at + 250) index = i else break
         val browsing = System.currentTimeMillis() - scrolledAt < 3_000L
@@ -646,6 +664,23 @@ internal class NowPlaying(private val app: MainActivity) {
         if (!browsing) {
             lyricsBox.smoothScrollTo(0, (line.top - lyricsBox.height / 3).coerceAtLeast(0))
         }
+    }
+
+    /** Words with no times move in step with the song, allowing a little for the intro and the ending. */
+    private fun scrollPlain(at: Long) {
+        val service = app.service ?: return
+        val total = service.playbackDurationMs()
+        if (total <= 0L || !service.isPlaying()) return
+        if (System.currentTimeMillis() - scrolledAt < 3_000L) return
+        val intro = minOf(total / 10, 15_000L)
+        val span = total - intro - total / 20
+        val part = ((at - intro).toFloat() / span.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val first = lyricLines.firstOrNull() ?: return
+        val last = lyricLines.last()
+        val end = (last.bottom - lyricsBox.height * 2 / 3).coerceAtLeast(0)
+        val start = first.top.coerceAtMost(end)
+        val target = if (part == 0f) 0 else (start + (end - start) * part).toInt()
+        if (abs(target - lyricsBox.scrollY) > 1) lyricsBox.smoothScrollTo(0, target)
     }
 }
 

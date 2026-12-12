@@ -52,6 +52,8 @@ internal class LrclibProvider(private val http: HttpFetcher, private val base: S
         val title = LyricsMatch.cleanTitle(track.title)
         val artist = LyricsMatch.searchArtist(track.artist)
         if (title.search.isBlank()) return ProviderAnswer(null, false)
+        // Plain words are held on to while the searches look for timed ones.
+        var plain: OnlineHit? = null
         // The exact lookup comes first. It needs the artist, and the length makes it precise.
         if (artist.isNotBlank()) {
             val duration = if (track.durationSec > 0) track.durationSec.toString() else ""
@@ -61,8 +63,11 @@ internal class LrclibProvider(private val http: HttpFetcher, private val base: S
                 )
             )
             if (answer.code == 200) {
-                val found = single(answer.body, track)
-                if (found != null) return ProviderAnswer(fitted(found, track), false)
+                val found = single(answer.body, track)?.let { fitted(it, track) }
+                if (found != null) {
+                    if (found.synced) return ProviderAnswer(found, false)
+                    plain = found
+                }
             } else if (answer.code != 404) {
                 return ProviderAnswer(null, true)
             }
@@ -72,16 +77,24 @@ internal class LrclibProvider(private val http: HttpFetcher, private val base: S
         searches.add(Urls.query("q" to listOf(artist, title.search).filter { it.isNotBlank() }.joinToString(" ")))
         for (search in searches) {
             val answer = http.get("$base/api/search?$search")
-            if (answer.code != 200) return ProviderAnswer(null, true)
-            val best = LyricsMatch.pick(track, parseAll(answer.body), { Candidate(it.title, it.artist, it.album, it.durationSec) }, { it.synced })
-            if (best != null) return ProviderAnswer(fitted(best, track), false)
+            if (answer.code != 200) return ProviderAnswer(plain, plain == null)
+            val hits = parseAll(answer.body)
+            val timed = best(track, hits.filter { it.synced && fits(it, track) })
+            if (timed != null) return ProviderAnswer(timed, false)
+            if (plain == null) plain = best(track, hits)?.let { fitted(it, track) }
         }
-        return ProviderAnswer(null, false)
+        return ProviderAnswer(plain, false)
     }
+
+    private fun best(track: TrackInfo, hits: List<OnlineHit>): OnlineHit? =
+        LyricsMatch.pick(track, hits, { Candidate(it.title, it.artist, it.album, it.durationSec) }, { it.synced })
+
+    private fun fits(hit: OnlineHit, track: TrackInfo): Boolean =
+        track.durationSec <= 0 || hit.durationSec <= 0 || abs(track.durationSec - hit.durationSec) <= 4
 
     /** Times from a recording of a different length would drift, so only its words are used. */
     private fun fitted(hit: OnlineHit, track: TrackInfo): OnlineHit {
-        if (!hit.synced || track.durationSec <= 0 || hit.durationSec <= 0 || abs(track.durationSec - hit.durationSec) <= 4) return hit
+        if (!hit.synced || fits(hit, track)) return hit
         return OnlineHit(hit.source, LyricsText.withoutTimes(hit.text), false, hit.title, hit.artist, hit.album, hit.durationSec)
     }
 

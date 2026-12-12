@@ -35,6 +35,9 @@ internal abstract class Screen(protected val app: MainActivity) {
     /** The app went to the background. */
     open fun paused() {}
 
+    /** Lyrics were found or removed, so marks and counts may have changed. */
+    open fun lyricsFound() = playbackChanged()
+
     /** The multi-selection changed. */
     open fun selectionChanged() {}
 
@@ -71,6 +74,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
     private val bars: PlayingBars
     private val title: TextView
     private val subtitle: TextView
+    private val words: TextView
     private val time: TextView
     private val check: ImageView
     val more: ImageView
@@ -97,9 +101,17 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         add(artBox, dp(50), dp(50), right = 14)
         title = context.text("", 15f, Theme.c.text, 600, 1)
         subtitle = context.text("", 12.5f, Theme.c.muted, 400, 1)
+        words = context.text("LYRICS", 9f, Theme.c.accent, 760, 1).apply {
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            background = context.box(Color.TRANSPARENT, 5, Theme.c.accent)
+            contentDescription = "Has lyrics"
+        }
         add(context.column {
             add(title)
-            add(subtitle, top = 5)
+            add(context.row {
+                add(words, WRAP, WRAP, right = 6)
+                add(subtitle, 0, WRAP, 1f)
+            }, top = 5)
         }, 0, WRAP, 1f)
         time = context.text("", 12f, Theme.c.muted, 500, 1)
         add(time, WRAP, WRAP, left = 10)
@@ -127,6 +139,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         shade.visibility = if (current) VISIBLE else GONE
         bars.visibility = if (current) VISIBLE else GONE
         bars.moving = current && playing
+        words.visibility = if (LyricsStore.has(context, track)) VISIBLE else GONE
         title.text = track.title
         title.setTextColor(if (current) Theme.c.accent else Theme.c.text)
         subtitle.text = if (numbered) track.artist else "${track.artist} · ${track.album}"

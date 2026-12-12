@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private var bottomInset = 0
     private var pendingDelete: List<Uri> = emptyList()
     private var retryDelete = false
-    private var pendingLyrics: Pair<String, String>? = null
+    private var pendingLyrics: Triple<Uri, String, String>? = null
     private var askedAudio = false
     private var demo: String? = null
     private var immersive = false
@@ -142,6 +142,12 @@ class MainActivity : Activity() {
         bound = bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
         runCatching { contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver) }
         MetaEngine.addListener(metaListener)
+        LyricsStore.onChanged = {
+            if (!isDestroyed) {
+                current()?.lyricsFound()
+                nowPlaying.lyricsArrived()
+            }
+        }
         GameQueue.onFinished = { made, failed ->
             if (!isDestroyed) toast(when {
                 made > 0 && failed == 0 -> if (made == 1) "Game level ready in Songs with game" else "$made game levels ready in Songs with game"
@@ -431,7 +437,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private var lyricsAsked: Uri? = null
+
     internal fun playbackChanged() {
+        val playing = currentUri()
+        if (playing != null && playing != lyricsAsked) {
+            lyricsAsked = playing
+            LyricsEngine.request(this, playing)
+        }
         mini.update()
         nowPlaying.update()
         current()?.playbackChanged()
@@ -507,8 +520,8 @@ class MainActivity : Activity() {
 
     internal fun openFile() = pickDocument("audio/*", REQUEST_OPEN)
 
-    internal fun importLyrics(title: String, artist: String) {
-        pendingLyrics = title to artist
+    internal fun importLyrics(uri: Uri, title: String, artist: String) {
+        pendingLyrics = Triple(uri, title, artist)
         pickDocument("*/*", REQUEST_LYRICS)
     }
 
@@ -570,6 +583,7 @@ class MainActivity : Activity() {
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 prefs.lyricsFolders = prefs.lyricsFolders + uri.toString()
                 toast("Folder allowed for lyric files")
+                LyricsEngine.kick(this, again = true)
                 lyricsChanged()
                 current()?.refresh()
             }
@@ -577,7 +591,7 @@ class MainActivity : Activity() {
                 val uri = data?.data ?: return
                 val song = pendingLyrics ?: return
                 val words = runCatching { readText(uri, 200_000) }.getOrNull()
-                if (words != null && LyricsStore.save(this, song.first, song.second, words)) {
+                if (words != null && LyricsStore.save(this, song.first, song.second, song.third, words)) {
                     toast("Lyrics added")
                     lyricsChanged()
                 } else toast("That file has no readable lyrics")
@@ -681,6 +695,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         MetaEngine.removeListener(metaListener)
+        LyricsStore.onChanged = null
         GameQueue.onFinished = null
         preview.stop()
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }

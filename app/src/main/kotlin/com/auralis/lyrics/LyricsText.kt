@@ -56,6 +56,12 @@ internal object LyricsText {
         return m.groupValues[1].toLong() * 60_000L + m.groupValues[2].toLong() * 1000L + ms
     }
 
+    /** Parsed lyrics written back as text that [parse] reads the same way. */
+    fun format(lyrics: Lyrics): String = lyrics.lines.joinToString("\n") {
+        if (!lyrics.synced) it.text
+        else "[%02d:%02d.%03d]%s".format(java.util.Locale.US, it.timeMs / 60_000L, it.timeMs / 1000L % 60L, it.timeMs % 1000L, it.text)
+    }
+
     /** The words of timed lyrics without their times. */
     fun withoutTimes(raw: String): String = parse(raw)?.lines?.joinToString("\n") { it.text }.orEmpty()
 

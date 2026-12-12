@@ -128,6 +128,7 @@ internal object Library {
                 scanned = true
                 // The engine must know the songs before any cover view asks it for one.
                 MetaEngine.onLibrary(app, raw)
+                LyricsEngine.onLibrary(app, visible)
                 main.post { done(changed) }
             }
         }
@@ -142,6 +143,7 @@ internal object Library {
                 val result = MetaEngine.apply(app, raw)
                 val visible = LibraryFilter(app).apply(result)
                 if (visible != data.tracks || result != data.all) data = LibraryData(result, visible)
+                LyricsEngine.onLibrary(app, visible)
             }
             main.post { done() }
         }

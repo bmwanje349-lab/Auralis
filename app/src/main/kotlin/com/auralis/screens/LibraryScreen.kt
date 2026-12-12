@@ -88,6 +88,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
     private val playlistColumn by lazy { app.column { setPadding(0, dp(4), 0, dp(16)) } }
     private val playlistPage by lazy { app.scroller(playlistColumn) }
+    private var lyricsCount: TextView? = null
 
     override fun create(): View = app.column {
         header = app.row {
@@ -198,6 +199,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         } ?: return
         emptyView = app.emptyState(R.drawable.ic_library, message, if (tab == GENRES) "" else emptyText())
         content.addView(emptyView)
+    }
+
+    override fun lyricsFound() {
+        if (!::content.isInitialized) return
+        // Only the count changes, so the page is not rebuilt while lyrics are still coming in.
+        if (!searching && tab == PLAYLISTS) lyricsCount?.text = songCount(SmartList.WITH_LYRICS.tracks(app, Library.data).size)
+        else playbackChanged()
     }
 
     override fun playbackChanged() {
@@ -447,9 +455,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             GAME_FOLDER_NAME, gameLine) { app.openGameFolder() })
         for (list in SmartList.values()) {
             val n = list.tracks(app, data).size
-            playlistColumn.add(app.groupRow(app.iconTile(list.icon, list.from, list.to, 14, 16), list.title, songCount(n)) {
+            val row = app.groupRow(app.iconTile(list.icon, list.from, list.to, 14, 16), list.title, songCount(n)) {
                 app.openSmartList(list)
-            })
+            }
+            if (list == SmartList.WITH_LYRICS) lyricsCount = (row.getChildAt(1) as LinearLayout).getChildAt(1) as TextView
+            playlistColumn.add(row)
         }
         val names = app.playlists.playlists()
         if (names.isNotEmpty()) playlistColumn.add(app.sectionTitle("Your playlists"))

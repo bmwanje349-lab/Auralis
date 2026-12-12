@@ -12,12 +12,15 @@ internal enum class GroupKind { ALBUM, ARTIST, FOLDER, GENRE }
 
 /** Lists the app builds by itself. */
 internal enum class SmartList(val title: String, val icon: Int, val from: Int, val to: Int) {
+    // Listed first so that it sits straight below "Songs with game" in the playlists.
+    WITH_LYRICS("Songs with lyrics", R.drawable.ic_lyrics, 0xFF2FCB8F.toInt(), 0xFF0F8C86.toInt()),
     FAVOURITES("Favourites", R.drawable.ic_heart_filled, 0xFFFF5A8A.toInt(), 0xFFC026A8.toInt()),
     RECENTLY_PLAYED("Recently played", R.drawable.ic_history, 0xFF22B8E8.toInt(), 0xFF2563D9.toInt()),
     MOST_PLAYED("Most played", R.drawable.ic_chart, 0xFF8B6CFF.toInt(), 0xFF4B35C9.toInt()),
     RECENTLY_ADDED("Just added", R.drawable.ic_clock, 0xFFFFA31F.toInt(), 0xFFF0522B.toInt());
 
     fun tracks(app: MainActivity, data: LibraryData): List<MusicTrack> = when (this) {
+        WITH_LYRICS -> data.tracks.filter { LyricsStore.has(app, it) }.sortedBy { it.title.lowercase() }
         FAVOURITES -> {
             val ids = app.playlists.favourites()
             data.tracks.filter { it.id in ids }
@@ -134,6 +137,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             val hint = when {
                 s is DetailSource.Playlist -> "Use the ⋮ menu on any song and choose “Add to playlist”."
                 s is DetailSource.Smart && s.list == SmartList.FAVOURITES -> "Tap the heart while a song plays to keep it here."
+                s is DetailSource.Smart && s.list == SmartList.WITH_LYRICS -> "Songs appear here as their lyrics are found."
                 else -> "Songs will appear here as you listen."
             }
             headerBox.add(app.emptyState(R.drawable.ic_note, "Nothing here yet", hint))
@@ -180,6 +184,10 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
         }
         if (items.isEmpty()) app.toast("Nothing to do here yet")
         else app.sheets.menu(title(), songCount(songs.size), null, items)
+    }
+
+    override fun lyricsFound() {
+        if (source is DetailSource.Smart && source.list == SmartList.WITH_LYRICS) refresh() else playbackChanged()
     }
 
     override fun playbackChanged() {
