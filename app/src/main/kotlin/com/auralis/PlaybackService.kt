@@ -73,6 +73,14 @@ class PlaybackService : Service() {
     private val listeners = ArrayList<() -> Unit>()
     private var orderSeed = 0.0
     @Volatile private var speed = 1.0f
+    private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
+    @Volatile private var measuredSpeed = 0f
+    private val speedReadings = ArrayList<Double>()
+    private var meterTrack: AudioTrack? = null
+    private var meterFrames = 0L
+    private var meterNs = 0L
+    private var meterUnderruns = 0
+    private var meterFixes = 0
     @Volatile private var stopAtTrackEnd = false
     @Volatile private var failuresInRow = 0
     @Volatile private var inForeground = false
@@ -180,6 +188,11 @@ class PlaybackService : Service() {
         transitionSettings = PowerampTransitionSettings.read(this)
         sound = soundStore.load()
         speed = Prefs(this).speed
+        for (part in Prefs(this).speedTrims.split(';')) {
+            val key = part.substringBefore('=').toIntOrNull() ?: continue
+            val trim = part.substringAfter('=', "").toFloatOrNull() ?: continue
+            if (trim in 0.75f..1.33f) speedTrims[key] = trim
+        }
         val powerManager = getSystemService(PowerManager::class.java)
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback").apply { setReferenceCounted(false) }
         createNotificationChannel()
@@ -190,6 +203,7 @@ class PlaybackService : Service() {
         noisyReceiverRegistered = true
         audioManager?.registerAudioDeviceCallback(deviceCallback, main)
         main.postDelayed(autosave, 10_000L)
+        main.postDelayed(speedMeter, 1000L)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -276,12 +290,83 @@ class PlaybackService : Service() {
     fun setPlaybackSpeed(value: Float) {
         speed = value.coerceIn(0.5f, 2.0f)
         Prefs(this).speed = speed
+        resetSpeedMeter()
         outputTrack?.let { applySpeed(it) }
         refreshControls()
     }
 
+    private fun speedKey(value: Float): Int = Math.round(value * 100f)
+
+    /** Asks the phone for the speed, corrected by what it was seen to really do at that speed. */
     private fun applySpeed(track: AudioTrack) {
-        runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(speed).setPitch(1.0f) }
+        val effective = (speed * (speedTrims[speedKey(speed)] ?: 1.0f)).coerceIn(0.4f, 2.5f)
+        runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(effective).setPitch(1.0f) }
+    }
+
+    /** The speed the song is really playing at right now, or 0 when it has not been measured. */
+    fun measuredSpeed(): Float = measuredSpeed
+
+    private fun resetSpeedMeter() {
+        speedReadings.clear()
+        meterTrack = null
+        meterFixes = 0
+        measuredSpeed = 0f
+    }
+
+    private fun saveSpeedTrims() {
+        Prefs(this).speedTrims = speedTrims.entries.joinToString(";") { "${it.key}=${it.value}" }
+    }
+
+    // Watches how fast the song really moves against the clock. Some phones do not keep to the
+    // speed they are asked for, so when it is clearly off the request is corrected and remembered.
+    private val speedMeter = object : Runnable {
+        override fun run() {
+            try { checkSpeed() } catch (_: Throwable) { resetSpeedMeter() }
+            main.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun checkSpeed() {
+        val s = session
+        val track = outputTrack
+        val target = speed
+        if (s == null || track == null || s.sampleRate <= 0 || target == 1.0f || !isPlaying() ||
+            seekTargetMs >= 0L || transitionIncoming != null || pauseAfterFade) {
+            resetSpeedMeter()
+            return
+        }
+        val frames = track.playbackHeadPosition.toLong() and 0xffffffffL
+        val now = SystemClock.elapsedRealtimeNanos()
+        val underruns = if (Build.VERSION.SDK_INT >= 24) track.underrunCount else 0
+        val sameRun = meterTrack === track && frames > meterFrames && underruns == meterUnderruns
+        val wall = (now - meterNs) / 1e9
+        val media = (frames - meterFrames).toDouble() / s.sampleRate
+        meterTrack = track
+        meterFrames = frames
+        meterNs = now
+        meterUnderruns = underruns
+        if (!sameRun) {
+            speedReadings.clear()
+            return
+        }
+        if (wall < 0.8 || wall > 1.6) return
+        speedReadings.add(media / wall)
+        if (speedReadings.size > 9) speedReadings.removeAt(0)
+        if (speedReadings.size < 7) return
+        val actual = speedReadings.sorted()[speedReadings.size / 2]
+        measuredSpeed = actual.toFloat()
+        val ratio = actual / target
+        val clearlyOff = Math.abs(ratio - 1.0) > 0.03
+        // A reading of about 1x at another speed says nothing reliable, so it is left alone.
+        val looksUnscaled = Math.abs(target - 1.0f) > 0.05f && Math.abs(actual - 1.0) < 0.03
+        if (clearlyOff && !looksUnscaled && meterFixes < 3) {
+            val key = speedKey(target)
+            speedTrims[key] = ((speedTrims[key] ?: 1.0f) / ratio.toFloat()).coerceIn(0.75f, 1.33f)
+            meterFixes++
+            speedReadings.clear()
+            saveSpeedTrims()
+            applySpeed(track)
+        }
     }
 
     /** The audio frame now being heard on the current output, for the visualizer. */
