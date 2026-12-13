@@ -29,6 +29,9 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     private var lastPos = -1L
     private var lastTime = 0.0
     private var stalledFrames = 0
+    /** How late the sound is heard after the player counts it, as the phone reports it (smoothed). */
+    private var latencyMs = 0.0
+    private var latencyTick = 0
 
     // Starting and resuming -----------------------------------------------------
     private var countdownEnd = 0L
@@ -89,6 +92,11 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             return lastTime
         }
         val position = service.playbackPositionMs()
+        if (++latencyTick >= 20) {
+            latencyTick = 0
+            val reported = service.outputLatencyMs()
+            if (latencyMs == 0.0 || abs(reported - latencyMs) > 8.0) latencyMs = if (reported > 0) reported.toDouble() else latencyMs
+        }
         val now = SystemClock.elapsedRealtimeNanos()
         val speed = service.playbackSpeed().toDouble().coerceIn(0.25, 4.0)
         if (!clockReady) {
@@ -108,7 +116,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             }
             refNs = now
         }
-        lastTime = refPos + (now - refNs) / 1e6 * speed - scores.syncMs
+        lastTime = refPos + (now - refNs) / 1e6 * speed - scores.syncMs - latencyMs
         return lastTime
     }
 

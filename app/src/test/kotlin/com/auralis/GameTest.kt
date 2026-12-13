@@ -137,6 +137,15 @@ class GameTest {
         org.junit.Assert.assertTrue("calm=$calm loud=$loud", calm <= 18 && loud >= calm * 2)
     }
 
+    @Test fun tapsAreGradedByDistanceFromTheBeatNotByEarlyOrLate() {
+        // Easy-level windows: perfect 60 ms, great 110 ms.
+        assertEquals(0, tapGrade(0.0, 60, 110))
+        assertEquals(0, tapGrade(60.0, 60, 110))
+        assertEquals(1, tapGrade(100.0, 60, 110))
+        assertEquals(2, tapGrade(111.0, 60, 110))
+        assertEquals(2, tapGrade(900.0, 60, 110))
+    }
+
     @Test fun coinsGrowWithStarsCleanHitsAndDifficulty() {
         assertEquals(50, coinReward(3, LEVEL_EASY, 100, 100))
         assertEquals(150, coinReward(3, LEVEL_HARD, 100, 100))

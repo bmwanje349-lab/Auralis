@@ -29,6 +29,10 @@ internal class GameStats(
         get() = if (judged == 0) 0f else (perfect + great * 0.75f + good * 0.5f) / judged
 }
 
+/** How a tap is graded from its distance to the tile's beat, early or late alike: 0 perfect, 1 great, 2 good. */
+internal fun tapGrade(gapMs: Double, perfectMs: Int, greatMs: Int): Int =
+    if (gapMs <= perfectMs) 0 else if (gapMs <= greatMs) 1 else 2
+
 /**
  * The game itself: falling tiles, taps, scoring and every light and spark. It draws everything with the canvas and
  * allocates nothing while a round is running, so a long round never stutters on garbage collection.
@@ -331,13 +335,16 @@ internal class GameView(context: Context) : View(context) {
     /** A tile can be taken wherever it is on screen, but only by touching the tile itself. */
     private fun tap(lane: Int, touchY: Float, at: Double) {
         nowMs = at
+        // A tile can only be taken once it is close to the line: tapping ahead of the song earns nothing, so the
+        // round stays tied to the music instead of being run through as fast as the tiles can be touched.
+        val reachMs = goodWindow + (tileH / 2f / pxPerMs).toInt()
         var best = -1
         var i = head
         while (i < count) {
             val y = hitY - (times[i] - at).toFloat() * pxPerMs
             if (y < -tileH / 2f) break
             if (state[i].toInt() == 0 && lanes[i].toInt() == lane && times[i] >= at - goodWindow &&
-                abs(touchY - y) <= tileH * 0.65f) { best = i; break }
+                times[i] <= at + reachMs && abs(touchY - y) <= tileH * 0.65f) { best = i; break }
             i++
         }
         laneFlash[lane] = 1f
@@ -351,15 +358,14 @@ internal class GameView(context: Context) : View(context) {
         }
         state[best] = 1
         judged++
-        val late = at - times[best]
-        val bestGap = abs(late)
+        val bestGap = abs(at - times[best])
         val tileY = (hitY - (times[best] - at).toFloat() * pxPerMs).coerceIn(tileH / 2f, hitY)
         val base: Int
         val label: String
         val colour: Int
-        when {
-            bestGap <= perfectWindow -> { base = 100; label = "PERFECT"; colour = Color.WHITE; perfect++ }
-            late <= greatWindow -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
+        when (tapGrade(bestGap, perfectWindow, greatWindow)) {
+            0 -> { base = 100; label = "PERFECT"; colour = Color.WHITE; perfect++ }
+            1 -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
             else -> { base = 40; label = "GOOD"; colour = laneColor[lane]; good++ }
         }
         combo++
