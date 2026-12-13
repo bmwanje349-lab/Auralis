@@ -156,7 +156,10 @@ class MainActivity : Activity() {
             })
         }
 
-        tab = savedInstanceState?.getInt(STATE_TAB) ?: TAB_HOME
+        // The very first run begins on Home; every fresh start after it opens the library.
+        val returning = prefs.welcomed
+        if (hasAudioPermission()) prefs.welcomed = true
+        tab = savedInstanceState?.getInt(STATE_TAB) ?: if (returning) TAB_LIBRARY else TAB_HOME
         selectTab(tab)
         if (savedInstanceState?.getBoolean(STATE_SETTINGS) == true) openSettings()
         if (savedInstanceState == null) handleIntent(intent)
