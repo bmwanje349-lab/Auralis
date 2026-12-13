@@ -15,11 +15,19 @@ internal class NativeTransitionMixer(sampleRate: Int) : AutoCloseable {
                         blockFrames: Int = 1024): Boolean =
         nativeStartSingleFade(handle, startGain, endGain, durationMs, blockFrames)
 
-    @Synchronized fun processCrossfade(outgoing: ByteBuffer?, incoming: ByteBuffer?, output: ByteBuffer, frames: Int) =
+    /** False, with nothing written, when the mixer has already been closed. */
+    @Synchronized fun processCrossfade(outgoing: ByteBuffer?, incoming: ByteBuffer?, output: ByteBuffer, frames: Int): Boolean {
+        if (handle == 0L) return false
         nativeProcessCrossfade(handle, outgoing, incoming, output, frames)
+        return true
+    }
 
-    @Synchronized fun processSingle(input: ByteBuffer, output: ByteBuffer, frames: Int) =
+    /** False, with nothing written, when the mixer has already been closed. */
+    @Synchronized fun processSingle(input: ByteBuffer, output: ByteBuffer, frames: Int): Boolean {
+        if (handle == 0L) return false
         nativeProcessSingle(handle, input, output, frames)
+        return true
+    }
 
     val crossfadeComplete: Boolean @Synchronized get() = nativeCrossfadeComplete(handle)
     val singleFadeComplete: Boolean @Synchronized get() = nativeSingleFadeComplete(handle)

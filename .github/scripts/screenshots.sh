@@ -150,10 +150,39 @@ shot 24-after-home 2
 adb shell cmd statusbar expand-notifications; shot 25-notification 3
 adb shell cmd statusbar collapse
 
+# Songs at unusual sample rates must play too (they once failed with "Invalid audio buffer size").
+mkdir -p /tmp/odd-rates
+for spec in 8000:wav 11025:wav 22050:mp3 22050:m4a 32000:mp3 96000:flac; do
+  rate="${spec%:*}"; ext="${spec#*:}"; name="Odd-$rate.$ext"
+  ffmpeg -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=$rate:duration=30" \
+    -metadata "title=Odd $rate $ext" "/tmp/odd-rates/$name"
+done
+adb shell mkdir -p /sdcard/Music/AuralisOdd
+adb push /tmp/odd-rates/. /sdcard/Music/AuralisOdd/ >/dev/null
+adb shell content call --uri content://media/ --method scan_volume --arg external_primary >/dev/null
+sleep 8
+: > "$OUT/odd-rates.txt"
+for file in /tmp/odd-rates/*; do
+  name="$(basename "$file")"
+  id=$(adb shell "content query --uri content://media/external/audio/media --projection _id --where \"_display_name='$name'\"" |
+    sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -n 1)
+  if [ -z "$id" ]; then echo "$name not-indexed" >> "$OUT/odd-rates.txt"; continue; fi
+  adb shell am force-stop "$PKG"
+  adb shell am start -W -a android.intent.action.VIEW -d "content://media/external/audio/media/$id" -n "$ACTIVITY" >/dev/null
+  sleep 7
+  adb shell dumpsys media_session > /tmp/session.txt || true
+  if grep -A25 "com.auralis" /tmp/session.txt | grep -qE "state=(PLAYING\()?3"; then result=playing; else result=FAILED; fi
+  echo "$name $result" >> "$OUT/odd-rates.txt"
+done
+cat "$OUT/odd-rates.txt"
+
 adb logcat -d > /tmp/logcat.txt
 grep -E "FATAL EXCEPTION|Fatal signal|ANR in $PKG" -A30 /tmp/logcat.txt > "$OUT/crashes.txt" || true
 grep -E "auralis|Auralis" /tmp/logcat.txt | tail -300 > "$OUT/app-log.txt" || true
 adb emu kill || true
 if grep -q "$PKG" "$OUT/crashes.txt"; then
   echo "The app crashed:"; cat "$OUT/crashes.txt"; exit 1
+fi
+if grep -qE "FAILED|not-indexed" "$OUT/odd-rates.txt"; then
+  echo "Some songs did not play:"; cat "$OUT/odd-rates.txt"; grep -E "Can't play" /tmp/logcat.txt || true; exit 1
 fi

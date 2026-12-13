@@ -115,8 +115,13 @@ class PlaybackService : Service() {
     // blasting the track out of the phone speaker.
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying()) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            // Nothing may start later on the speaker: not after a call ends, not when a song finishes opening.
+            pausedForFocus = false
+            synchronized(sessionLock) { session?.takeIf { !it.running.get() }?.autoPlay = false }
+            if (isPlaying()) {
                 pausedByUnplugAt = SystemClock.elapsedRealtime()
+                cancelFades()
                 // At once, without the soft fade: the sound must not carry on through the phone speaker.
                 outputTrack?.let { if (it.playState == AudioTrack.PLAYSTATE_PLAYING) finishPause(it) }
             }
@@ -565,8 +570,21 @@ class PlaybackService : Service() {
     }
 
     fun pausePlayback() {
+        // A pause asked for while a call has the sound must stop it coming back by itself.
+        pausedForFocus = false
+        // The song may still be opening: it must then open paused.
+        val opening = synchronized(sessionLock) { session?.takeIf { !it.running.get() }?.also { it.autoPlay = false } }
+        if (opening != null) {
+            releaseWakeLock()
+            updatePlaybackState(PlaybackState.STATE_PAUSED)
+            updateNotification()
+            return
+        }
         val track = outputTrack ?: return
-        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) return
+        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+            session?.autoPlay = false
+            return
+        }
         if (transitionSettings.fadePlayPause && transitionSettings.shortFadeMs > 0) {
             requestOutputFade(1.0f, 0.0f, transitionSettings.shortFadeMs, pauseAfter = true)
         } else {
@@ -591,7 +609,7 @@ class PlaybackService : Service() {
         val track = outputTrack ?: active.audioTrack ?: return
         if (!requestAudioFocus()) {
             pausedForFocus = true
-            main.post { toast("Another app or a call is using the sound. Playback will continue when it is free.") }
+            main.post { toast("Another app or a call is using the sound. Press play again.") }
             return
         }
         acquireWakeLock()
@@ -750,16 +768,27 @@ class PlaybackService : Service() {
             extractor.selectTrack(selectedTrack)
             if (s.startPositionMs > 0L) extractor.seekTo(s.startPositionMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: throw IOException("Missing audio MIME type")
-            val sourceRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val sampleRate = if (forPreload && s.targetRate > 0) s.targetRate else sourceRate
-            s.sourceRate = sourceRate
-            s.sampleRate = sampleRate
             s.durationMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else s.entry.durationMs).coerceAtLeast(0L)
-            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-            if (channels > 8) throw IOException("Unsupported channel layout")
 
             codec = openDecoder(mime, format)
             s.codec = codec
+            // What the decoder really puts out is not always what the file declares (HE-AAC files say half
+            // their rate, some leave it out), so the output is set up from the first decoded sound.
+            val start = probeDecoder(s, codec, extractor, format)
+            if (start.channels > 8) throw IOException("Unsupported channel layout")
+            s.sourceRate = start.rate
+            var sampleRate = if (forPreload) OutputRules.preloadRate(start.rate, s.targetRate) else OutputRules.playableRate(start.rate)
+            val track = if (forPreload) null else try {
+                createOutputTrack(sampleRate)
+            } catch (e: Exception) {
+                // A rate this phone cannot open is converted to one every phone can.
+                if (sampleRate == OutputRules.FALLBACK_RATE) throw e
+                sampleRate = OutputRules.FALLBACK_RATE
+                createOutputTrack(sampleRate)
+            }
+            s.audioTrack = track
+            s.sampleRate = sampleRate
+
             val replayGainTags = ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()
             val nativeEngine = NativeAudioEngine(sampleRate)
             s.engine = nativeEngine
@@ -768,24 +797,6 @@ class PlaybackService : Service() {
                 soundApplier.apply(nativeEngine, sound, SoundPart.ALL)
             }
 
-            val track = if (forPreload) null else {
-                val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
-                val bufferBytes = max((if (minBytes > 0) minBytes else 16384) * 2, sampleRate * 2 * 4 / 4)
-                AudioTrack.Builder()
-                    .setAudioAttributes(AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build())
-                    .setAudioFormat(AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .build())
-                    .setBufferSizeInBytes(bufferBytes)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-            }
-            s.audioTrack = track
             synchronized(sessionLock) {
                 if (forPreload) {
                     if (preloadedSession !== s) throw IOException("Preload request was superseded")
@@ -812,7 +823,7 @@ class PlaybackService : Service() {
                     }
                 }
                 s.dspThread = Thread({ runDsp(s) }, "Auralis-DSP")
-                s.decoderThread = Thread({ runDecoder(s, channels) }, "Auralis-decoder")
+                s.decoderThread = Thread({ runDecoder(s, start) }, "Auralis-decoder")
                 s.dspThread?.start()
                 s.decoderThread?.start()
                 if (!forPreload) {
@@ -870,9 +881,70 @@ class PlaybackService : Service() {
         }
     }
 
+    private fun createOutputTrack(sampleRate: Int): AudioTrack {
+        val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build())
+            .setAudioFormat(AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .build())
+            .setBufferSizeInBytes(OutputRules.bufferBytes(sampleRate, minBytes))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            throw IOException("The phone could not open the audio output")
+        }
+        return track
+    }
+
+    /** Hands the decoder the next piece of the file; true once the end of the file has been handed over. */
+    private fun feedDecoder(decoder: MediaCodec, extractor: MediaExtractor): Boolean {
+        val index = decoder.dequeueInputBuffer(10_000)
+        if (index < 0) return false
+        val buffer = decoder.getInputBuffer(index) ?: throw IOException("Decoder returned an empty input buffer")
+        buffer.clear()
+        val size = extractor.readSampleData(buffer, 0)
+        if (size < 0) {
+            decoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            return true
+        }
+        decoder.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
+        extractor.advance()
+        return false
+    }
+
+    /** Decodes up to the first sound. That buffer is left with the decoder thread, so nothing is lost. */
+    private fun probeDecoder(s: PlaybackSession, decoder: MediaCodec, extractor: MediaExtractor, source: MediaFormat): DecoderStart {
+        val info = MediaCodec.BufferInfo()
+        var inputEos = false
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        while (true) {
+            if (session !== s && preloadedSession !== s) throw IOException("Playback request was superseded")
+            if (!inputEos) inputEos = feedDecoder(decoder, extractor)
+            val index = decoder.dequeueOutputBuffer(info, 10_000)
+            if (index >= 0) {
+                if (info.size > 0 || (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    val output = decoder.getOutputFormat(index)
+                    val rate = output.integerOr(MediaFormat.KEY_SAMPLE_RATE, source.integerOr(MediaFormat.KEY_SAMPLE_RATE, 44_100))
+                    val channels = output.integerOr(MediaFormat.KEY_CHANNEL_COUNT, source.integerOr(MediaFormat.KEY_CHANNEL_COUNT, 2))
+                    return DecoderStart(rate, channels.coerceAtLeast(1), index, info, inputEos)
+                }
+                decoder.releaseOutputBuffer(index, false)
+            }
+            if (SystemClock.elapsedRealtime() > deadline) throw IOException("The decoder produced no sound")
+        }
+    }
+
     /** A song that cannot be played is reported and skipped instead of stopping the music. */
     private fun skipBrokenTrack(s: PlaybackSession, reason: String) {
         failuresInRow++
+        android.util.Log.w("Auralis", "Can't play ${s.uri}: $reason")
         main.post {
             toast("Can't play ${s.entry.title} ($reason)")
             if (s.autoPlay && failuresInRow <= 8 && session == null) {
@@ -931,17 +1003,19 @@ class PlaybackService : Service() {
     private fun toast(message: String) =
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
 
-    private fun runDecoder(s: PlaybackSession, sourceChannels: Int) {
+    private fun runDecoder(s: PlaybackSession, start: DecoderStart) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val decoder = s.codec ?: return
         val extractor = s.extractor ?: return
         val staging = ByteBuffer.allocateDirect(1024 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
         var stagedFrames = 0
-        var inputEos = false
+        var inputEos = start.inputEos
         var outputEos = false
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
-        var actualChannels = sourceChannels.coerceAtLeast(1)
-        val info = MediaCodec.BufferInfo()
+        var actualChannels = start.channels
+        val info = start.info
+        var heldOutput = start.outputIndex
+        var decodedUpToMs = s.startPositionMs
         var decoderRate = if (s.sourceRate > 0) s.sourceRate else s.sampleRate
         var resampler: StreamResampler? =
             if (decoderRate != s.sampleRate) StreamResampler(decoderRate, s.sampleRate) else null
@@ -951,44 +1025,31 @@ class PlaybackService : Service() {
             staging.position(0)
             staging.limit(stagedFrames * 2 * 4)
             val engine = s.engine ?: return
-            while (s.running.get() && !engine.enqueueInput(staging, stagedFrames)) Thread.sleep(2)
+            while (s.running.get() && !engine.enqueueInput(staging, stagedFrames)) Thread.sleep(4)
             staging.clear()
             stagedFrames = 0
         }
 
         try {
             while (s.running.get() && !outputEos) {
-                if (!inputEos) {
-                    val inputIndex = decoder.dequeueInputBuffer(10_000)
-                    if (inputIndex >= 0) {
-                        val inputBuffer = decoder.getInputBuffer(inputIndex)
-                            ?: throw IOException("Decoder returned an empty input buffer")
-                        inputBuffer.clear()
-                        val size = extractor.readSampleData(inputBuffer, 0)
-                        if (size < 0) {
-                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputEos = true
-                        } else {
-                            decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
+                if (!inputEos) inputEos = feedDecoder(decoder, extractor)
 
-                val outputIndex = decoder.dequeueOutputBuffer(info, 10_000)
+                val outputIndex = if (heldOutput >= 0) heldOutput else decoder.dequeueOutputBuffer(info, 10_000)
+                heldOutput = -1
                 when {
                     outputIndex >= 0 -> {
                         val output = decoder.getOutputBuffer(outputIndex)
                         if (output != null && info.size > 0) {
                             val outputFormat = decoder.outputFormat
                             pcmEncoding = outputFormat.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                            actualChannels = outputFormat.integerOr(MediaFormat.KEY_CHANNEL_COUNT, sourceChannels).coerceAtLeast(1)
+                            actualChannels = outputFormat.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
                             if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
                             output.position(info.offset)
                             output.limit(info.offset + info.size)
                             convertPcmToStereo(output.slice().order(ByteOrder.LITTLE_ENDIAN), pcmEncoding, actualChannels,
                                 staging, { stagedFrames = it }, { publishStaging() }, s, resampler)
                         }
+                        if (info.size > 0) decodedUpToMs = info.presentationTimeUs / 1000L
                         decoder.releaseOutputBuffer(outputIndex, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputEos = true
                     }
@@ -1008,7 +1069,9 @@ class PlaybackService : Service() {
             publishStaging()
         } catch (t: Throwable) {
             // Stop requests and codec shutdown can interrupt dequeue operations.
-            if (s.running.get()) {
+            // Damage in the last seconds of a file (common in downloads) just ends the song normally.
+            val nearEnd = s.durationMs > 0L && decodedUpToMs >= s.durationMs - 3_000L
+            if (s.running.get() && !nearEnd) {
                 s.running.set(false)
                 val at = playbackPositionMs()
                 main.post {
@@ -1072,7 +1135,11 @@ class PlaybackService : Service() {
             val left = readPcmSample(pcm, encoding)
             var l = left
             var r = if (channels >= 2) readPcmSample(pcm, encoding) else left
-            if (channels > 2) {
+            if (channels == 4) {
+                // Front pair then rear pair: each rear goes to its own side.
+                l = (l + readPcmSample(pcm, encoding) * 0.707f) * 0.586f
+                r = (r + readPcmSample(pcm, encoding) * 0.707f) * 0.586f
+            } else if (channels > 2) {
                 // Surround files: fold the centre into both sides.
                 val centre = readPcmSample(pcm, encoding) * 0.707f
                 for (extra in 3 until channels) readPcmSample(pcm, encoding)
@@ -1112,7 +1179,8 @@ class PlaybackService : Service() {
             val result = engine.processOne()
             if (result > 0) continue
             if (result == 0 && inputFinished) break
-            try { Thread.sleep(1) } catch (_: InterruptedException) { break }
+            // Longer when the queue is full (always so while paused) to spare the battery.
+            try { Thread.sleep(if (result < 0) 5 else 2) } catch (_: InterruptedException) { break }
         }
         s.dspDone.set(true)
     }
@@ -1131,6 +1199,7 @@ class PlaybackService : Service() {
         var outputBytesWritten = 0L
         var fadeDrainTargetFrames = -1L
         var fadeStartFrame = -1L
+        var incomingOwner: PlaybackSession? = null
 
         fun takeStartFrame(): Long {
             val f = if (fadeStartFrame >= 0L) fadeStartFrame else outputBytesWritten / 8L
@@ -1152,18 +1221,15 @@ class PlaybackService : Service() {
         }
 
         fun writeBlock(source: ByteBuffer, frames: Int) {
+            var block = source
             val fade = outputFadeMixer
-            val block = if (fade != null && !fade.singleFadeComplete) {
+            if (fade != null && !fade.singleFadeComplete) {
                 fadeBuffer.clear()
-                fade.processSingle(source, fadeBuffer, frames)
-                fadeBuffer.position(0)
-                fadeBuffer.limit(frames * 8)
-                fadeBuffer
-            } else {
-                source.position(0)
-                source.limit(frames * 8)
-                source
+                // False when the fade was replaced or dropped just now: the music then goes out as it is.
+                if (fade.processSingle(source, fadeBuffer, frames)) block = fadeBuffer
             }
+            block.position(0)
+            block.limit(frames * 8)
             spectrum.push(block, frames, outputBytesWritten / 8L)
             var bytesRemaining = frames * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
@@ -1179,7 +1245,9 @@ class PlaybackService : Service() {
                     break
                 }
                 if (written == 0) {
-                    try { Thread.sleep(1) } catch (_: InterruptedException) { return }
+                    // Nothing is taken while paused, so there is no need to ask a thousand times a second.
+                    val rest = if (track.playState == AudioTrack.PLAYSTATE_PLAYING) 1L else 10L
+                    try { Thread.sleep(rest) } catch (_: InterruptedException) { return }
                 } else {
                     outputBytesWritten += written.toLong()
                     bytesRemaining -= written
@@ -1211,9 +1279,12 @@ class PlaybackService : Service() {
 
         while (outputGeneration == generation) {
             if (fadeDrainTargetFrames >= 0L) {
-                while (outputGeneration == generation) {
+                // Never wait for ever: a few phones stop reporting just short of the last frame.
+                val drainUntil = SystemClock.elapsedRealtime() + 2_000L
+                while (outputGeneration == generation && SystemClock.elapsedRealtime() < drainUntil) {
                     val head = track.playbackHeadPosition.toLong() and 0xffffffffL
-                    if (head >= fadeDrainTargetFrames) break
+                    // A pause from outside (call, unplug) stops the head; waiting on would never end.
+                    if (head >= fadeDrainTargetFrames || track.playState != AudioTrack.PLAYSTATE_PLAYING) break
                     try { Thread.sleep(1) } catch (_: InterruptedException) { break }
                 }
                 if (outputGeneration != generation) break
@@ -1272,6 +1343,15 @@ class PlaybackService : Service() {
 
             maybeBeginAutomaticCrossfade(active)
             val incoming = transitionIncoming
+            if (incomingOwner != null && incomingOwner !== incoming) {
+                // The song being faded in was changed or dropped: forget its half-done fade and audio.
+                incomingOwner = null
+                incomingFrames = 0
+                incomingOffset = 0
+                fadeStartFrame = -1L
+                transitionMixer?.close()
+                transitionMixer = null
+            }
 
             // Decided before reading the queue, so a last block that arrives in between is played, not skipped.
             val activeFinishedBeforeFill = active.decoderDone.get() && active.dspDone.get()
@@ -1286,6 +1366,7 @@ class PlaybackService : Service() {
                     transitionMixer?.close()
                     transitionMixer = null
                 } else {
+                    incomingOwner = incoming
                     if (incomingFrames == 0) {
                         incomingFrames = fill(incoming.engine, incomingBuffer)
                         incomingOffset = 0
@@ -1307,8 +1388,7 @@ class PlaybackService : Service() {
                         val inSlice = slice(incomingBuffer, incomingOffset, frames)
                         mixedBuffer.clear()
                         mixedBuffer.limit(frames * 8)
-                        transitionMixer?.processCrossfade(outSlice, inSlice, mixedBuffer, frames)
-                        if (transitionMixer == null) {
+                        if (transitionMixer?.processCrossfade(outSlice, inSlice, mixedBuffer, frames) != true) {
                             mixedBuffer.position(0)
                             mixedBuffer.put(inSlice)
                             mixedBuffer.flip()
@@ -1399,12 +1479,21 @@ class PlaybackService : Service() {
                     incomingOffset = 0
                     continue
                 }
-                if (readyNext != null && !readyNext.decoderDone.get() && !readyNext.dspDone.get()) {
+                // Wait for a next song still opening; one that needs its own output is started after this one.
+                if (readyNext != null && (!readyNext.running.get() || readyNext.sampleRate == active.sampleRate) &&
+                    !readyNext.decoderDone.get() && !readyNext.dspDone.get()) {
                     try { Thread.sleep(1) } catch (_: InterruptedException) { break }
                     continue
                 }
                 if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                     try { Thread.sleep(10) } catch (_: InterruptedException) { break }
+                    continue
+                }
+                // A pause or seek asked for in the last moment still counts.
+                if (pauseAfterFade || stopAfterFade || pendingSeekAfterFade != null) {
+                    outputFadeMixer?.close()
+                    outputFadeMixer = null
+                    fadeDrainTargetFrames = outputBytesWritten / 8L
                     continue
                 }
                 val old = active
@@ -1706,12 +1795,15 @@ class PlaybackService : Service() {
                                   pauseAfter: Boolean = false, stopAfter: Boolean = false) {
         val rate = session?.sampleRate ?: outputTrack?.sampleRate ?: return
         outputFadeMixer?.close()
+        outputFadeMixer = null
         val fade = NativeTransitionMixer(rate)
-        outputFadeMixer = fade
+        // Started before the output thread can see it, or it would look already finished.
+        val started = fade.startSingleFade(start, end, durationMs, 1024)
         pauseAfterFade = pauseAfter
         stopAfterFade = stopAfter
-        if (!fade.startSingleFade(start, end, durationMs, 1024)) {
-            outputFadeMixer = null
+        if (started) {
+            outputFadeMixer = fade
+        } else {
             fade.close()
             when {
                 pauseAfter -> outputTrack?.let { finishPause(it) }
@@ -1728,6 +1820,17 @@ class PlaybackService : Service() {
                 }
             }
         }
+    }
+
+    /** The output is being paused from outside: nothing half done may act after it carries on. */
+    private fun cancelFades() {
+        pauseAfterFade = false
+        stopAfterFade = false
+        pendingSeekAfterFade = null
+        seekTargetMs = -1L
+        fadeInOnStartMs = 0
+        outputFadeMixer?.close()
+        outputFadeMixer = null
     }
 
     private fun finishPause(track: AudioTrack) {
@@ -1819,7 +1922,9 @@ class PlaybackService : Service() {
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && (pausedForFocus || isPlaying())
+                pausedForFocus = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT &&
+                    (pausedForFocus || (isPlaying() && !pauseAfterFade))
+                cancelFades()
                 if (change == AudioManager.AUDIOFOCUS_LOSS) session?.autoPlay = false
                 outputTrack?.pause()
                 releaseWakeLock()
@@ -1967,6 +2072,10 @@ class PlaybackService : Service() {
     }
 
     internal data class QueueEntry(val uri: Uri, val title: String, val artist: String, val album: String, val durationMs: Long, val order: Double)
+
+    /** The decoder's first output buffer and the shape of the sound in it. */
+    private class DecoderStart(val rate: Int, val channels: Int, val outputIndex: Int,
+                               val info: MediaCodec.BufferInfo, val inputEos: Boolean)
 
     private inner class PlaybackSession(val entry: QueueEntry, val startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         @Volatile var autoPlay: Boolean = autoPlay
