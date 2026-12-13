@@ -22,6 +22,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -51,6 +52,10 @@ class PlaybackService : Service() {
     private val configLock = Any()
     private val cleanupExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Auralis-cleanup").apply { isDaemon = true }
+    }
+    // Cover loading can be slow; it must never delay releasing codecs and audio tracks.
+    private val artExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Auralis-art").apply { isDaemon = true }
     }
     private val sessionLock = Any()
     private val queueLock = Any()
@@ -112,7 +117,8 @@ class PlaybackService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying()) {
                 pausedByUnplugAt = SystemClock.elapsedRealtime()
-                pausePlayback()
+                // At once, without the soft fade: the sound must not carry on through the phone speaker.
+                outputTrack?.let { if (it.playState == AudioTrack.PLAYSTATE_PLAYING) finishPause(it) }
             }
         }
     }
@@ -583,7 +589,11 @@ class PlaybackService : Service() {
             }
         }
         val track = outputTrack ?: active.audioTrack ?: return
-        if (!requestAudioFocus()) return
+        if (!requestAudioFocus()) {
+            pausedForFocus = true
+            main.post { toast("Another app or a call is using the sound. Playback will continue when it is free.") }
+            return
+        }
         acquireWakeLock()
         pausedForFocus = false
         pauseAfterFade = false
@@ -891,14 +901,31 @@ class PlaybackService : Service() {
             }
             return codec
         }
-        return try {
-            open { MediaCodec.createDecoderByType(mime) }
-        } catch (first: Exception) {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-                .filter { info -> !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }
-                .firstNotNullOfOrNull { info -> runCatching { open { MediaCodec.createByCodecName(info.name) } }.getOrNull() }
-                ?: throw first
+        // Software decoders first: they behave the same on every phone, while some vendor audio
+        // decoders refuse files, return the wrong rate or go silent. The vendor ones remain as fallbacks.
+        var firstError: Throwable? = null
+        for (name in runCatching { decoderNames(mime) }.getOrDefault(emptyList())) {
+            try {
+                return open { MediaCodec.createByCodecName(name) }
+            } catch (t: Throwable) {
+                if (firstError == null) firstError = t
+            }
         }
+        try {
+            return open { MediaCodec.createDecoderByType(mime) }
+        } catch (t: Throwable) {
+            throw firstError ?: t
+        }
+    }
+
+    private fun decoderNames(mime: String): List<String> {
+        fun software(info: MediaCodecInfo): Boolean =
+            if (Build.VERSION.SDK_INT >= 29) info.isSoftwareOnly
+            else info.name.startsWith("OMX.google.") || info.name.startsWith("c2.android.")
+        return MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { info -> !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) } }
+            .sortedBy { if (software(it)) 0 else 1 }
+            .map { it.name }
     }
 
     private fun toast(message: String) =
@@ -1079,9 +1106,12 @@ class PlaybackService : Service() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val engine = s.engine ?: return
         while (s.running.get()) {
+            // Read the flag first: if the decoder finishes between the two calls, the last chunks
+            // would otherwise be dropped before they were processed.
+            val inputFinished = s.decoderDone.get()
             val result = engine.processOne()
             if (result > 0) continue
-            if (result == 0 && s.decoderDone.get()) break
+            if (result == 0 && inputFinished) break
             try { Thread.sleep(1) } catch (_: InterruptedException) { break }
         }
         s.dspDone.set(true)
@@ -1145,6 +1175,7 @@ class PlaybackService : Service() {
                         outputGeneration++
                         main.post { if (session === dead) startQueueEntry(queueIndex, at, dead?.autoPlay != false) }
                     }
+                    try { Thread.sleep(5) } catch (_: InterruptedException) { return }
                     break
                 }
                 if (written == 0) {
@@ -1242,6 +1273,8 @@ class PlaybackService : Service() {
             maybeBeginAutomaticCrossfade(active)
             val incoming = transitionIncoming
 
+            // Decided before reading the queue, so a last block that arrives in between is played, not skipped.
+            val activeFinishedBeforeFill = active.decoderDone.get() && active.dspDone.get()
             if (currentFrames == 0) {
                 currentFrames = fill(activeEngine, currentBuffer)
                 currentOffset = 0
@@ -1317,7 +1350,7 @@ class PlaybackService : Service() {
                 continue
             }
 
-            if (active.decoderDone.get() && active.dspDone.get()) {
+            if (activeFinishedBeforeFill) {
                 val fadingIn = transitionIncoming
                 if (fadingIn != null && transitionMixer?.crossfadeComplete == false &&
                     !(fadingIn.decoderDone.get() && fadingIn.dspDone.get())) {
@@ -1660,6 +1693,7 @@ class PlaybackService : Service() {
         endSilenceRemainingFrames = 0L
         endSilenceAppliedForSession = false
         old.running.set(false)
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) acquireWakeLock()
         updateNowPlaying(incoming.entry)
         updatePlaybackState(if (track.playState == AudioTrack.PLAYSTATE_PLAYING) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
         updateNotification()
@@ -1849,7 +1883,7 @@ class PlaybackService : Service() {
         notificationArtUri = uri
         notificationArt = null
         runCatching {
-            cleanupExecutor.execute {
+            artExecutor.execute {
                 val bitmap = CoverArt.load(this, uri, 512)
                 if (bitmap != null && notificationArtUri == uri) {
                     notificationArt = bitmap
@@ -1927,6 +1961,7 @@ class PlaybackService : Service() {
         mediaSession = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         cleanupExecutor.shutdown()
+        artExecutor.shutdown()
         persistExecutor.shutdown()
         super.onDestroy()
     }
