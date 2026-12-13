@@ -12,6 +12,8 @@ target_compile_options(auralis_dsp PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(ANDROID)
     add_library(auralis SHARED jni_bridge.cpp transition_jni.cpp)
     target_link_libraries(auralis PRIVATE auralis_dsp log android)
+    # Android 15 phones with 16 KB memory pages refuse libraries aligned to 4 KB.
+    target_link_options(auralis PRIVATE -Wl,-z,max-page-size=16384)
 else()
     enable_testing()
     add_executable(dsp_reference_tests tests/dsp_reference_tests.cpp)
