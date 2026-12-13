@@ -23,28 +23,28 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     fun enqueueInput(buffer: ByteBuffer, frames: Int): Boolean = nativeEnqueueInput(handle, buffer, frames)
     fun processOne(): Int = nativeProcessOne(handle)
     fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
-    fun setStereoWide(enabled: Boolean, sliderPercent: Double) = nativeSetStereoWide(handle, enabled, sliderPercent)
-    fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
-    fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
-    fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
-    fun setReverbEnabled(enabled: Boolean) = nativeSetReverbEnabled(handle, enabled)
-    fun setReverbParameter(index: Int, value: Double) {
+    @Synchronized fun setStereoWide(enabled: Boolean, sliderPercent: Double) = nativeSetStereoWide(handle, enabled, sliderPercent)
+    @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
+    @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
+    @Synchronized fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
+    @Synchronized fun setReverbEnabled(enabled: Boolean) = nativeSetReverbEnabled(handle, enabled)
+    @Synchronized fun setReverbParameter(index: Int, value: Double) {
         require(index in 0..2)
         nativeSetReverbParameter(handle, index, value.coerceIn(0.0, 1.0))
     }
-    fun setEqBand(index: Int, enabled: Boolean, type: Int, frequencyHz: Int, q: Double, gainDb: Double, channel: Int = 0): Boolean =
+    @Synchronized fun setEqBand(index: Int, enabled: Boolean, type: Int, frequencyHz: Int, q: Double, gainDb: Double, channel: Int = 0): Boolean =
         nativeSetEqBand(handle, index, enabled, type, frequencyHz, q, gainDb, channel)
-    fun setReplayGain(type: Int, source: Int, defaultGainMb: Int, preampMb: Int) =
+    @Synchronized fun setReplayGain(type: Int, source: Int, defaultGainMb: Int, preampMb: Int) =
         nativeSetReplayGain(handle, type, source, defaultGainMb, preampMb)
-    fun setMasterGainDb(db: Double) = nativeSetMasterGainDb(handle, db.coerceIn(-30.0, 30.0))
-    fun setEqVolumeMatch(enabled: Boolean) = nativeSetEqVolumeMatch(handle, enabled)
-    fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 12.0))
-    fun setReplayGainMetadata(tags: ReplayGainTags) = nativeSetReplayGainMetadata(
+    @Synchronized fun setMasterGainDb(db: Double) = nativeSetMasterGainDb(handle, db.coerceIn(-30.0, 30.0))
+    @Synchronized fun setEqVolumeMatch(enabled: Boolean) = nativeSetEqVolumeMatch(handle, enabled)
+    @Synchronized fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 12.0))
+    @Synchronized fun setReplayGainMetadata(tags: ReplayGainTags) = nativeSetReplayGainMetadata(
         handle, tags.albumAvailable, tags.albumGainDb ?: 0.0, tags.albumPeakLinear ?: 0.0,
         tags.trackAvailable, tags.trackGainDb ?: 0.0, tags.trackPeakLinear ?: 0.0
     )
 
-    override fun close() {
+    @Synchronized override fun close() {
         val old = handle
         if (old != 0L) {
             handle = 0L
