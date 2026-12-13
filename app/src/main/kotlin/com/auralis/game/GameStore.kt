@@ -10,6 +10,8 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.TreeSet
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.random.Random
 
 internal const val LEVEL_EASY = 0
@@ -29,11 +31,83 @@ internal class Level(
     val size: Int get() = timeMs.size
 }
 
+private const val GRID_MS = 10
+/** How far a hit may be from the pulse and still count as on the beat. */
+private const val ON_BEAT_MS = 55
+/** How strongly the pulse holds its tempo against hits that do not fit it. */
+private const val TIGHTNESS = 80f
+
+/**
+ * The song's beats in ms: the steady pulse, at about [BeatResult.bpm], that passes through the most and strongest hits
+ * (D. Ellis, "Beat tracking by dynamic programming"). It can bend a little, so it stays with a band whose tempo
+ * drifts, and it carries on through bars with no hit.
+ */
+internal fun beatTimes(r: BeatResult): IntArray {
+    if (r.onsetMs.isEmpty()) return IntArray(0)
+    val n = r.onsetMs.last() / GRID_MS + 4
+    val usual = r.strength.map { it.toInt() and 0xFF }.sorted()[r.strength.size / 2].coerceAtLeast(1).toFloat()
+    val hits = FloatArray(n)
+    for (i in r.onsetMs.indices) {
+        val at = (r.onsetMs[i] + GRID_MS / 2) / GRID_MS
+        val power = ((r.strength[i].toInt() and 0xFF) / usual).coerceAtMost(3f)
+        // Spread each hit a little, so a beat a few ms to either side still finds it.
+        for (k in -2..2) if (at + k in 0 until n) hits[at + k] = maxOf(hits[at + k], power * (1f - 0.3f * abs(k)))
+    }
+    val period = 60_000f / r.bpm.coerceIn(60f, 200f) / GRID_MS
+    val near = (period / 2f).toInt()
+    val far = (period * 2f).toInt()
+    val penalty = FloatArray(far + 1) {
+        if (it < near) 0f else ln(it / period).let { off -> TIGHTNESS * off * off }
+    }
+    val score = FloatArray(n)
+    val from = IntArray(n) { -1 }
+    for (i in 0 until n) {
+        var best = 0f
+        for (gap in near..minOf(far, i)) {
+            val value = score[i - gap] - penalty[gap]
+            if (value > best) { best = value; from[i] = i - gap }
+        }
+        score[i] = hits[i] + best
+    }
+    var at = n - 1
+    for (i in maxOf(0, n - far) until n) if (score[i] > score[at]) at = i
+    val beats = ArrayList<Int>()
+    while (at >= 0) {
+        beats.add(at * GRID_MS)
+        at = from[at]
+    }
+    beats.reverse()
+    return beats.toIntArray()
+}
+
+/**
+ * How well a hit at [t] sits on the pulse: 2 on a beat, 1.4 half way between two, 1 on a quarter (only when
+ * [quarters] are wanted), and 0 when it is off the beat.
+ */
+internal fun beatWeight(beats: IntArray, t: Int, quarters: Boolean): Float {
+    if (beats.size < 2) return 1f
+    var i = beats.binarySearch(t)
+    if (i < 0) i = -i - 2
+    i = i.coerceIn(0, beats.size - 2)
+    val start = beats[i]
+    val length = (beats[i + 1] - start).toFloat()
+    fun off(parts: Int): Pair<Int, Float> {
+        val step = Math.round((t - start) * parts / length)
+        return step to abs(t - start - step * length / parts)
+    }
+    val (half, fromHalf) = off(2)
+    if (fromHalf <= ON_BEAT_MS) return if (half % 2 == 0) 2f else 1.4f
+    return if (quarters && off(4).second <= ON_BEAT_MS) 1f else 0f
+}
+
 /** A finished analysis kept on the phone, and the way it is turned into tiles. */
 internal class GameChart(val key: String, val result: BeatResult) {
+    private val beats by lazy { beatTimes(result) }
+
     /**
-     * Picks the strongest hits that fit the difficulty and gives each one a lane. Low sounds go to the left lanes and
-     * high sounds to the right ones, so the tiles move up and down with the melody.
+     * Picks the strongest hits on the beat that fit the difficulty and gives each one a lane. Low sounds go to the left
+     * lanes and high sounds to the right ones, so the tiles move up and down with the melody. A tile keeps the time of
+     * its own hit, so it lands on the sound; hits off the beat make no tile.
      */
     fun level(level: Int): Level {
         val gap = intArrayOf(340, 215, 150)[level]
@@ -48,8 +122,9 @@ internal class GameChart(val key: String, val result: BeatResult) {
         val calmGap = maxOf(gap * 2, (120_000f / r.bpm.coerceAtLeast(60f)).toInt())
         fun energyAt(t: Int) = energy[(t / BeatResult.ENV_STEP_MS).coerceIn(0, energy.lastIndex)]
         fun gapAt(t: Int) = (calmGap + (gap - calmGap) * energyAt(t)).toInt()
-        val order = r.onsetMs.indices.filter { r.onsetMs[it] in first..last }
-            .sortedByDescending { (r.strength[it].toInt() and 0xFF) * (0.3f + energyAt(r.onsetMs[it])) }
+        val onBeat = FloatArray(r.onsetMs.size) { beatWeight(beats, r.onsetMs[it], level == LEVEL_HARD) }
+        val order = r.onsetMs.indices.filter { r.onsetMs[it] in first..last && onBeat[it] > 0f }
+            .sortedByDescending { (r.strength[it].toInt() and 0xFF) * (0.3f + energyAt(r.onsetMs[it])) * onBeat[it] }
         val chosen = TreeSet<Int>()
         val indexAt = HashMap<Int, Int>()
         for (i in order) {
