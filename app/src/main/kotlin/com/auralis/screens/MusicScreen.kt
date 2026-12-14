@@ -358,12 +358,15 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
             return
         }
         filled = true
-        fun pictureFor(artist: OnlineArtist) = found.songs.firstOrNull { it.artistId == artist.id }?.artUrl.orEmpty()
+        // The artist's own picture, found for each artist by itself. A cover from the song results is the backup:
+        // used when that picture cannot be loaded, and as the picture when none was found.
+        fun coverFor(artist: OnlineArtist) = found.songs.firstOrNull { it.artistId == artist.id }?.artUrl.orEmpty()
         if (found.artists.isNotEmpty()) {
             body.add(app.sectionTitle("Artists"))
             found.artists.forEach { artist ->
                 val art = ImageView(app).apply { roundCorners(28) }
-                RemoteArt.bind(art, pictureFor(artist), artist.name, app.dp(56))
+                val cover = coverFor(artist)
+                RemoteArt.bind(art, found.pictures[artist.id] ?: cover, artist.name, app.dp(56), fallback = cover)
                 body.add(app.groupRow(art, artist.name, artist.genre.ifEmpty { "Artist" }) {
                     app.openOnlineArtist(artist.id, artist.name)
                 })

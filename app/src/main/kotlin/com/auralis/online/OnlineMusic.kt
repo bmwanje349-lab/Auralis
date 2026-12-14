@@ -38,7 +38,9 @@ internal data class OnlineAlbum(
     val songs: Int
 )
 
-internal class SearchFound(val artists: List<OnlineArtist>, val songs: List<OnlineSong>)
+/** [pictures] maps an artist's id to the picture of that artist; an artist missing from it has none to show. */
+internal class SearchFound(val artists: List<OnlineArtist>, val songs: List<OnlineSong>,
+                           val pictures: Map<Long, String> = emptyMap())
 
 internal class ArtistPage(
     val latest: List<OnlineSong>,
@@ -300,6 +302,30 @@ internal object ItunesParser {
     }
 }
 
+internal object ArtistPictures {
+    /** A real Deezer artist photo has a 32 character hash in its address. Without one Deezer serves a grey default. */
+    private val realPhoto = Regex("/artist/[0-9a-f]{32}/")
+
+    /** True when [body] is a Deezer list answer, not an error page or a "quota exceeded" notice. */
+    fun valid(body: String): Boolean = runCatching { JSONObject(body).optJSONArray("data") != null }.getOrDefault(false)
+
+    /**
+     * The photo of the artist called [name] in a Deezer artist search, or empty. Only an artist whose name is
+     * the same is used (the best known one when several share it): a wrong face is worse than none.
+     */
+    fun fromDeezer(name: String, body: String): String = runCatching {
+        val wanted = SongNames.artist(name)
+        if (wanted.isEmpty()) return@runCatching ""
+        val found = objects(JSONObject(body).optJSONArray("data")).filter { SongNames.artist(it.optString("name", "")) == wanted }
+        found.sortedByDescending { it.optInt("nb_fan", 0) }
+            .map { o ->
+                listOf("picture_big", "picture_xl", "picture_medium").map { o.optString(it, "") }
+                    .firstOrNull { it.startsWith("https://") && realPhoto.containsMatchIn(it) }.orEmpty()
+            }
+            .firstOrNull { it.isNotEmpty() }.orEmpty()
+    }.getOrDefault("")
+}
+
 internal object ArtistShelves {
     /**
      * [popular] arrives in Apple's popularity order and gives the greatest hits; [recent] adds new songs
@@ -331,7 +357,8 @@ internal class OnlineMusic(
     private val cache: PageCache,
     private val now: () -> Long = System::currentTimeMillis,
     private val base: String = "https://itunes.apple.com",
-    private val charts: String = "https://rss.marketingtools.apple.com"
+    private val charts: String = "https://rss.marketingtools.apple.com",
+    private val photos: String = "https://api.deezer.com"
 ) {
     private class Page(val body: String?, val code: Int, val stale: Boolean)
 
@@ -449,6 +476,47 @@ internal class OnlineMusic(
         country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "musicArtist", "limit" to "$limit"),
         SEARCH_MS, force, ItunesParser::artists)
 
+    /**
+     * A picture for every artist found, whatever the songs found beside them. In this order: the artist's own
+     * photo (Deezer, only when the name is unambiguous), the cover of one of the songs found by the same search,
+     * then the cover of the artist's own newest songs. Everything here is best effort and never fails the search.
+     */
+    private fun pictures(country: String, artists: List<OnlineArtist>, songs: List<OnlineSong>): Map<Long, String> {
+        if (artists.isEmpty()) return emptyMap()
+        val sharedNames = artists.groupingBy { SongNames.artist(it.name) }.eachCount()
+        val portraits = fanOut.invokeAll(artists.map { artist ->
+            Callable {
+                if ((sharedNames[SongNames.artist(artist.name)] ?: 0) > 1) artist.id to ""
+                else artist.id to deezerPhoto(artist.name)
+            }
+        }, 4, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }.toMap()
+        val found = LinkedHashMap<Long, String>()
+        for (artist in artists) {
+            val own = songs.firstOrNull { it.artistId == artist.id && it.artUrl.isNotEmpty() }?.artUrl.orEmpty()
+            val best = portraits[artist.id].orEmpty().ifEmpty { own }
+            if (best.isNotEmpty()) found[artist.id] = best
+        }
+        // The service allows only a few searches a minute, so only the first few artists may ask for their own cover.
+        val missing = artists.filter { it.id !in found }.take(3)
+        if (missing.isNotEmpty()) {
+            fanOut.invokeAll(missing.map { artist ->
+                Callable { artist.id to ownCover(country, artist.id) }
+            }, 4, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
+                .forEach { (id, url) -> if (url.isNotEmpty()) found[id] = url }
+        }
+        return found
+    }
+
+    private fun deezerPhoto(name: String): String {
+        val url = "$photos/search/artist?" + Urls.query("q" to name, "limit" to "8")
+        val answer = page(url, PHOTO_MS, false) { ArtistPictures.valid(it) }
+        return answer.body?.let { ArtistPictures.fromDeezer(name, it) }.orEmpty()
+    }
+
+    private fun ownCover(country: String, artistId: Long): String =
+        list(country, "lookup?id=$artistId&entity=song&limit=5", ARTIST_MS, false, ItunesParser::songs)
+            .value?.firstOrNull { it.artUrl.isNotEmpty() }?.artUrl.orEmpty()
+
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
         val artists = searchArtists(country, term, force = force)
         // With no connection there is no point in asking twice.
@@ -457,8 +525,10 @@ internal class OnlineMusic(
         val songs = list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
             SEARCH_MS, force, ItunesParser::songs)
         if (artists.value == null && songs.value == null) return Loaded(null, songs.problem, false, country)
-        return Loaded(SearchFound(artists.value.orEmpty(), songs.value.orEmpty()), null, artists.stale || songs.stale,
-            songs.country, failure = artists.failure ?: songs.failure)
+        val artistList = artists.value.orEmpty()
+        val songList = songs.value.orEmpty()
+        val shown = SearchFound(artistList, songList, runCatching { pictures(country, artistList, songList) }.getOrDefault(emptyMap()))
+        return Loaded(shown, null, artists.stale || songs.stale, songs.country, failure = artists.failure ?: songs.failure)
     }
 
     fun artist(country: String, id: Long, force: Boolean = false): Loaded<ArtistPage> {
@@ -482,6 +552,7 @@ internal class OnlineMusic(
         const val NO_CHART = -2
         const val CHART_MS = 3L * 60 * 60 * 1000
         const val SEARCH_MS = 30L * 60 * 1000
+        const val PHOTO_MS = 7L * 24 * 60 * 60 * 1000
         const val ARTIST_MS = 6L * 60 * 60 * 1000
         val fanOut = Executors.newFixedThreadPool(6) { r -> Thread(r, "Auralis-charts").apply { isDaemon = true } }
     }

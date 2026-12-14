@@ -114,8 +114,14 @@ internal object RemoteArt {
     private val fetcher = UrlImageFetcher("Auralis/2.1 (Android music player)", 2_000_000)
     private var written = 0
 
-    fun bind(view: ImageView, url: String, seed: String, px: Int) {
-        val address = ArtUrls.sized(url, if (px <= 200) 200 else if (px <= 420) 400 else 800)
+    /**
+     * Shows the picture at [url] in [view]. When it cannot be had, [fallback] is tried, and until then, or when
+     * neither can be had, the coloured placeholder stays.
+     */
+    fun bind(view: ImageView, url: String, seed: String, px: Int, fallback: String = "") {
+        val size = if (px <= 200) 200 else if (px <= 420) 400 else 800
+        val addresses = listOf(url, fallback).filter { it.isNotEmpty() }.map { ArtUrls.sized(it, size) }.distinct()
+        val address = addresses.firstOrNull().orEmpty()
         view.scaleType = ImageView.ScaleType.CENTER_CROP
         if (view.tag == address && view.drawable is android.graphics.drawable.BitmapDrawable) return
         view.tag = address
@@ -129,19 +135,38 @@ internal object RemoteArt {
         val folder = File(view.context.applicationContext.cacheDir, "online-art")
         executor.execute {
             if (view.tag != address) return@execute
-            val bitmap = runCatching {
-                val file = File(folder, fileName(address))
-                val bytes = if (file.isFile) file.readBytes() else fetcher.get(address)?.also {
-                    folder.mkdirs()
-                    file.writeBytes(it)
-                    if (++written % 40 == 0) trim(folder, 25_000_000L)
-                }
-                bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            }.getOrNull() ?: return@execute
+            val bitmap = addresses.firstNotNullOfOrNull { load(folder, it) } ?: return@execute
             memory.put(address, bitmap)
             main.post { if (view.tag == address) view.setImageBitmap(bitmap) }
         }
     }
+
+    /** One picture from the saved copy or the internet; a damaged saved copy is thrown away, and one more try is made. */
+    private fun load(folder: File, address: String): Bitmap? {
+        val file = File(folder, fileName(address))
+        if (file.isFile) {
+            val saved = runCatching { decode(file.readBytes()) }.getOrNull()
+            if (saved != null) return saved
+            runCatching { file.delete() }
+        }
+        for (attempt in 0..1) {
+            val bytes = runCatching { fetcher.get(address) }.getOrNull()
+            val bitmap = bytes?.let { decode(it) }
+            if (bytes != null && bitmap != null) {
+                runCatching {
+                    folder.mkdirs()
+                    file.writeBytes(bytes)
+                    if (++written % 40 == 0) trim(folder, 25_000_000L)
+                }
+                return bitmap
+            }
+            if (attempt == 0) runCatching { Thread.sleep(400L) }
+        }
+        return null
+    }
+
+    private fun decode(bytes: ByteArray): Bitmap? =
+        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
 }
 
 /**
