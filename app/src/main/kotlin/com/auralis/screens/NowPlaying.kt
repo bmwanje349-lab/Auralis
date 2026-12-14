@@ -590,17 +590,12 @@ internal class NowPlaying(private val app: MainActivity) {
         val found = lyrics
         if (found == null) {
             val (title, detail) = when (lyricsStatus) {
-                OnlineStatus.OFF -> "No lyrics yet" to "Online lyrics are off. Add an .lrc or text file, paste the words yourself, or turn on online lyrics."
                 OnlineStatus.UNAVAILABLE -> "Couldn't reach the lyrics services" to "You may be offline."
                 OnlineStatus.NO_MATCH -> "No lyrics found" to "Nothing online matched this song. You can add them yourself."
                 else -> "No lyrics yet" to "Add an .lrc or text file, or paste the words yourself."
             }
             lyricsColumn.add(app.emptyState(R.drawable.ic_lyrics, title, detail, "Add lyrics") { app.lyricsSheet() })
             when (lyricsStatus) {
-                OnlineStatus.OFF -> lyricsColumn.add(app.pillButton("Turn on online lyrics", R.drawable.ic_refresh, false) {
-                    app.prefs.onlineLyrics = true
-                    reloadLyrics()
-                }, MATCH, app.dp(46), top = 10)
                 OnlineStatus.UNAVAILABLE, OnlineStatus.NO_MATCH -> lyricsColumn.add(app.pillButton("Search online again", R.drawable.ic_refresh, false) {
                     reloadLyrics(true)
                 }, MATCH, app.dp(46), top = 10)
