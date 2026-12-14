@@ -470,7 +470,8 @@ internal class NowPlaying(private val app: MainActivity) {
             }
             seek.progress = 0f
             lyrics = null
-            if (lyricsOpen) loadLyrics()
+            // A new song starts on the cover, even if the last one's lyrics were open.
+            if (lyricsOpen) showLyrics(false)
         }
         source.text = "${service.currentQueueIndex() + 1} of ${service.queueSize()}" +
             if (service.isShuffleEnabled()) " · shuffled" else ""
