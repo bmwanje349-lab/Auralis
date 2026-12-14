@@ -79,6 +79,8 @@ class PlaybackService : Service() {
     private var orderSeed = 0.0
     @Volatile private var speed = 1.0f
     private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
+    /** How far the request may be corrected: a bigger "correction" is a bad reading, not a bad phone. */
+    private val speedTrimRange = 0.88f..1.14f
     @Volatile private var measuredSpeed = 0f
     private val speedReadings = ArrayList<Double>()
     private var meterTrack: AudioTrack? = null
@@ -202,7 +204,7 @@ class PlaybackService : Service() {
         for (part in Prefs(this).speedTrims.split(';')) {
             val key = part.substringBefore('=').toIntOrNull() ?: continue
             val trim = part.substringAfter('=', "").toFloatOrNull() ?: continue
-            if (trim in 0.75f..1.33f) speedTrims[key] = trim
+            if (trim in speedTrimRange) speedTrims[key] = trim
         }
         val powerManager = getSystemService(PowerManager::class.java)
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback").apply { setReferenceCounted(false) }
@@ -328,6 +330,24 @@ class PlaybackService : Service() {
         Prefs(this).speedTrims = speedTrims.entries.joinToString(";") { "${it.key}=${it.value}" }
     }
 
+    /** Forgets everything learned about this phone's speeds and measures again from the next seconds of playing. */
+    fun resetSpeedTrims() {
+        speedTrims.clear()
+        saveSpeedTrims()
+        resetSpeedMeter()
+        outputTrack?.let { applySpeed(it) }
+    }
+
+    /**
+     * Bluetooth and hearing-aid outputs take audio in larger steps, so what the head position says over a few
+     * seconds is not trusted to teach the phone a correction. The speed is still shown, just not learned from.
+     */
+    private fun burstyOutput(track: AudioTrack): Boolean {
+        if (Build.VERSION.SDK_INT < 24) return false
+        val type = runCatching { track.routedDevice?.type }.getOrNull() ?: return false
+        return type == 7 || type == 8 || type == 23 || type == 26 || type == 27 || type == 30
+    }
+
     // Watches how fast the song really moves against the clock. Some phones do not keep to the
     // speed they are asked for, so when it is clearly off the request is corrected and remembered.
     private val speedMeter = object : Runnable {
@@ -364,15 +384,19 @@ class PlaybackService : Service() {
         speedReadings.add(media / wall)
         if (speedReadings.size > 9) speedReadings.removeAt(0)
         if (speedReadings.size < 7) return
-        val actual = speedReadings.sorted()[speedReadings.size / 2]
+        val sorted = speedReadings.sorted()
+        val actual = sorted[sorted.size / 2]
         measuredSpeed = actual.toFloat()
         val ratio = actual / target
-        val clearlyOff = Math.abs(ratio - 1.0) > 0.03
+        // Only a steady run of readings teaches the phone anything: a restless one says more about a busy
+        // moment than about the speed.
+        val steady = sorted[sorted.size * 3 / 4] - sorted[sorted.size / 4] < 0.02 * target
+        val clearlyOff = Math.abs(ratio - 1.0) > 0.015
         // A reading of about 1x at another speed says nothing reliable, so it is left alone.
         val looksUnscaled = Math.abs(target - 1.0f) > 0.05f && Math.abs(actual - 1.0) < 0.03
-        if (clearlyOff && !looksUnscaled && meterFixes < 3) {
+        if (clearlyOff && steady && !looksUnscaled && !burstyOutput(track) && meterFixes < 4) {
             val key = speedKey(target)
-            speedTrims[key] = ((speedTrims[key] ?: 1.0f) / ratio.toFloat()).coerceIn(0.75f, 1.33f)
+            speedTrims[key] = ((speedTrims[key] ?: 1.0f) / ratio.toFloat()).coerceIn(speedTrimRange)
             meterFixes++
             speedReadings.clear()
             saveSpeedTrims()
