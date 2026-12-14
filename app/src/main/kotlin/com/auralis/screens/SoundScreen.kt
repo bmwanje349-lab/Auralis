@@ -24,7 +24,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         add(tabs, left = 20, right = 20, bottom = 4)
-        body = app.column { setPadding(dp(20), dp(8), dp(20), dp(24)) }
+        body = app.column {
+            setPadding(dp(20), dp(8), dp(20), dp(24))
+            // The equalizer card reaches out into the side margin.
+            clipToPadding = false
+        }
         add(app.scroller(body), MATCH, 0, 1f)
         refresh()
     }
@@ -147,10 +151,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         eq.setGains(s.gains)
         eq.active = s.eqOn
         fillPresets()
+        // Wider than the other cards so the ten bands have room.
         body.add(card {
-            setPadding(dp(6), dp(10), dp(6), dp(4))
+            setPadding(dp(4), dp(10), dp(4), dp(4))
             add(eq)
-        }, top = 14)
+        }, left = -12, right = -12, top = 14)
 
         fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
