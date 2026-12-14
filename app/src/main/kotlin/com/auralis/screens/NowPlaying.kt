@@ -621,7 +621,7 @@ internal class NowPlaying(private val app: MainActivity) {
                 Theme.c.text, if (found.synced) 760 else 500)
             if (found.synced) {
                 text.setPadding(0, app.dp(9), 0, app.dp(9))
-                text.pressable(null, 10) { app.service?.seekTo(line.timeMs) }
+                // Tapping a line while the words move does nothing: it used to seek, which restarted the song from that line.
             } else {
                 text.setPadding(0, app.dp(4), 0, app.dp(4))
                 text.setOnClickListener { showLyrics(false) }
