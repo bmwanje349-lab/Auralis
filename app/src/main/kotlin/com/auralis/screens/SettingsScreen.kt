@@ -223,8 +223,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
     }
 
     private fun clearOnlineLyrics() {
-        val removed = LyricsStore.clearOnline(app)
-        app.toast(if (removed == 0) "No saved online lyrics" else "Saved online lyrics cleared")
+        LyricsStore.clearOnline(app)
         app.lyricsChanged()
     }
 

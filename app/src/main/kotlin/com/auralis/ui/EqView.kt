@@ -12,7 +12,7 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Ten faders joined by the curve they make. Drag one, or sweep across to draw a shape. */
+/** Ten faders joined by the curve they make. Drag a dot, or sweep sideways from one to draw a shape. */
 internal class EqView(
     context: Context,
     private val onChange: (band: Int, gainDb: Float) -> Unit,
@@ -26,6 +26,10 @@ internal class EqView(
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    private var moved = false
+    private var sweeping = false
+    private var grabbed = -1
+    private var grabOffset = 0f
     private var touched = -1
     private var lastTapAt = 0L
     private var lastTapBand = -1
@@ -99,17 +103,26 @@ internal class EqView(
 
     private fun bandAt(px: Float) = (px / width * SoundPresets.BAND_COUNT).toInt().coerceIn(0, SoundPresets.BAND_COUNT - 1)
 
-    private fun apply(px: Float, py: Float) {
+    /** The band whose dot is under the finger, or -1 when it is not on a dot. */
+    private fun dotAt(px: Float, py: Float): Int {
         val band = bandAt(px)
-        val fraction = ((py - topPad) / (height - topPad - bottomPad)).coerceIn(0f, 1f)
-        var db = ((0.5f - fraction) * SoundPresets.MAX_GAIN_DB * 2f * 2f).roundToInt() / 2f
-        if (abs(db) < 0.8f) db = 0f
-        touched = band
+        return if (abs(py - y(gains[band])) <= dpf(26f)) band else -1
+    }
+
+    private fun set(band: Int, db: Float) {
         if (gains[band] != db) {
             gains[band] = db
             onChange(band, db)
         }
         invalidate()
+    }
+
+    private fun apply(band: Int, py: Float) {
+        val fraction = ((py - topPad) / (height - topPad - bottomPad)).coerceIn(0f, 1f)
+        var db = ((0.5f - fraction) * SoundPresets.MAX_GAIN_DB * 2f * 2f).roundToInt() / 2f
+        if (abs(db) < 0.8f) db = 0f
+        touched = band
+        set(band, db)
     }
 
     @Suppress("ClickableViewAccessibility")
@@ -119,25 +132,37 @@ internal class EqView(
                 downX = e.x
                 downY = e.y
                 dragging = false
-                touched = bandAt(e.x)
-                parent.requestDisallowInterceptTouchEvent(true)
+                moved = false
+                grabbed = dotAt(e.x, e.y)
+                touched = grabbed
+                // Off the dots the page keeps the gesture, so scrolling past does not change the sound.
+                if (grabbed >= 0) parent.requestDisallowInterceptTouchEvent(true)
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) dragging = true
-                if (dragging) apply(e.x, e.y)
+                val dx = abs(e.x - downX)
+                val dy = abs(e.y - downY)
+                if (dx > slop || dy > slop) moved = true
+                if (grabbed < 0) return true
+                if (!dragging && (dx > slop * 1.5f || dy > slop * 1.5f)) {
+                    dragging = true
+                    sweeping = dx > dy
+                    // The dot moves from where it is rather than jumping to the finger.
+                    grabOffset = y(gains[grabbed]) - e.y
+                }
+                if (dragging) {
+                    // Up and down stays on the grabbed band; a sideways start draws across bands.
+                    if (sweeping) apply(bandAt(e.x), e.y) else apply(grabbed, e.y + grabOffset)
+                }
             }
             MotionEvent.ACTION_UP -> {
-                if (!dragging) {
-                    val band = bandAt(e.x)
-                    // Double tap puts a band back to zero.
-                    if (band == lastTapBand && e.eventTime - lastTapAt < 320) {
-                        gains[band] = 0f
-                        onChange(band, 0f)
+                // A single tap changes nothing. A double tap on a dot puts that band back to zero.
+                if (grabbed >= 0 && !moved) {
+                    if (grabbed == lastTapBand && e.eventTime - lastTapAt < 320) {
+                        set(grabbed, 0f)
                         lastTapBand = -1
                     } else {
-                        apply(e.x, e.y)
-                        lastTapBand = band
+                        lastTapBand = grabbed
                         lastTapAt = e.eventTime
                     }
                 }

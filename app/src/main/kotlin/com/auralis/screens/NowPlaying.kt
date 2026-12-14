@@ -40,7 +40,6 @@ internal class NowPlaying(private val app: MainActivity) {
     private var tint = 0
     private var lyricsOpen = false
     private var lyrics: Lyrics? = null
-    private var lyricsInfo: ResolvedLyrics? = null
     private var lyricsStatus = OnlineStatus.NOT_USED
     private var lyricLines = ArrayList<TextView>()
     private var activeLine = -1
@@ -577,7 +576,6 @@ internal class NowPlaying(private val app: MainActivity) {
         LyricsStore.load(app, entry.uri, entry.title, entry.artist, entry.album, entry.durationMs, mode) { outcome ->
             if (shownUri == entry.uri || app.service?.currentEntry()?.uri == entry.uri) {
                 lyrics = outcome.found?.lyrics
-                lyricsInfo = outcome.found
                 lyricsStatus = outcome.online
                 drawLyrics()
             }
@@ -593,7 +591,7 @@ internal class NowPlaying(private val app: MainActivity) {
         if (found == null) {
             val (title, detail) = when (lyricsStatus) {
                 OnlineStatus.OFF -> "No lyrics yet" to "Online lyrics are off. Add an .lrc or text file, paste the words yourself, or turn on online lyrics."
-                OnlineStatus.UNAVAILABLE -> "Couldn't reach the lyrics services" to "You may be offline. Lyrics that are found get saved on this phone."
+                OnlineStatus.UNAVAILABLE -> "Couldn't reach the lyrics services" to "You may be offline."
                 OnlineStatus.NO_MATCH -> "No lyrics found" to "Nothing online matched this song. You can add them yourself."
                 else -> "No lyrics yet" to "Add an .lrc or text file, or paste the words yourself."
             }
@@ -616,7 +614,6 @@ internal class NowPlaying(private val app: MainActivity) {
             lyricsColumn.add(app.pillButton("Back to cover", null, false) { showLyrics(false) }, MATCH, app.dp(46), top = 10)
             return
         }
-        lyricsInfo?.let { info -> lyricsColumn.add(app.text(info.caption(), 12f, Theme.c.muted, 650), bottom = 12) }
         for (line in found.lines) {
             val text = app.text(line.text.ifBlank { "♪" }, if (found.synced) 22f else 17f,
                 Theme.c.text, if (found.synced) 760 else 500)

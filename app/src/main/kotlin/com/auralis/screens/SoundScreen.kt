@@ -126,7 +126,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             eq.active = on
             fillPresets()
         }
-        body.add(card { switchRow("Equalizer", "Your volume stays steady while you shape the sound", toggle) })
+        body.add(card { switchRow("Equalizer", "", toggle) })
         body.add(presetBox, top = 14)
 
         fun touched() {
@@ -151,8 +151,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             setPadding(dp(6), dp(10), dp(6), dp(4))
             add(eq)
         }, top = 14)
-        body.add(app.text("Drag a dot or sweep across to draw a shape. Double-tap a dot to reset it.", 12f, Theme.c.muted)
-            .apply { gravity = Gravity.CENTER_HORIZONTAL }, top = 10)
 
         fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
@@ -252,7 +250,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 add(app.text("Volume boost", 16f, Theme.c.text, 700), 0, WRAP, 1f)
                 add(boostLabel, WRAP, WRAP)
             })
-            add(app.text("Extra loudness for quiet songs, with peak protection built in.", 12.5f, Theme.c.muted), top = 5)
             add(SliderView(app, 0, (SoundPresets.MAX_BOOST_DB * 2).toInt(), (s.boostDb * 2).roundToInt(), { v ->
                 s.boostDb = v / 2f
                 boostText()
@@ -263,7 +260,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         // Room effect
         body.add(card {
             add(app.text("Room", 16f, Theme.c.text, 700))
-            add(app.text("Add a sense of space around the music.", 12.5f, Theme.c.muted), top = 5)
             add(app.strip(0, 8, RoomPresets.names.mapIndexed { i, name ->
                 app.chip(name, s.room == i) {
                     s.room = i
@@ -299,7 +295,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 balanceLabel.text = balanceText(v)
                 service.soundChanged(SoundPart.OUTPUT)
             }), top = 4)
-            switchRow("Mono", "Play the same sound in both ears", ToggleView(app, s.mono) {
+            switchRow("Mono", "", ToggleView(app, s.mono) {
                 s.mono = it
                 service.soundChanged(SoundPart.OUTPUT)
             })
@@ -308,7 +304,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         // Levelling
         body.add(card {
             add(app.text("Volume levelling", 16f, Theme.c.text, 700))
-            add(app.text("Evens out loud and quiet songs, for files that carry loudness tags.", 12.5f, Theme.c.muted), top = 5)
             add(app.strip(0, 8, arrayOf("Off", "Each song", "Whole albums").mapIndexed { i, name ->
                 app.chip(name, s.levelling == i) {
                     s.levelling = i
@@ -321,7 +316,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         // Parametric bands
         body.add(card {
             add(app.text("Fine tuning", 16f, Theme.c.text, 700))
-            add(app.text("Add your own parametric equalizer bands. They work while the equalizer is on.", 12.5f, Theme.c.muted), top = 5)
             s.bands.forEachIndexed { i, band ->
                 add(app.row {
                     add(app.column {

@@ -654,7 +654,6 @@ class MainActivity : Activity() {
             REQUEST_LYRICS_FOLDER -> data?.data?.let { uri ->
                 runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 prefs.lyricsFolders = prefs.lyricsFolders + uri.toString()
-                toast("Folder allowed for lyric files")
                 LyricsEngine.kick(this, again = true)
                 lyricsChanged()
                 current()?.refresh()
@@ -664,7 +663,6 @@ class MainActivity : Activity() {
                 val song = pendingLyrics ?: return
                 val words = runCatching { readText(uri, 200_000) }.getOrNull()
                 if (words != null && LyricsStore.save(this, song.first, song.second, song.third, words)) {
-                    toast("Lyrics added")
                     lyricsChanged()
                 } else toast("That file has no readable lyrics")
             }
