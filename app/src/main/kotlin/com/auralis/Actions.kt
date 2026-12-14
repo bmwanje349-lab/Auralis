@@ -298,12 +298,16 @@ internal fun MainActivity.speedSheet() {
     val speeds = floatArrayOf(0.5f, 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f)
     val measured = current.measuredSpeed()
     val note = if (measured > 0f) "Really playing at ${speedLabel(measured)} right now" else "The pitch of voices stays natural"
-    sheets.menu("Playback speed", note, null, speeds.map { s ->
+    val items = speeds.map { s ->
         MenuItem(R.drawable.ic_speed, if (s == 1.0f) "Normal" else speedLabel(s), checked = current.playbackSpeed() == s) {
             current.setPlaybackSpeed(s)
             playbackChanged()
         }
-    })
+    } + MenuItem(R.drawable.ic_refresh, "Measure this phone again") {
+        current.resetSpeedTrims()
+        toast("Measuring the real speeds again")
+    }
+    sheets.menu("Playback speed", note, null, items)
 }
 
 // Lyrics --------------------------------------------------------------------
