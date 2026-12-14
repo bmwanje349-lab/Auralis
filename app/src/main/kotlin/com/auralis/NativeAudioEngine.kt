@@ -16,13 +16,18 @@ internal data class ReplayGainTags(
 internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     private var handle: Long = nativeCreate(sampleRate)
 
+    /** How many custom EQ bands this engine was last sent. */
+    var customBandCount = 0
+
     init {
         check(handle != 0L) { "Could not create the native audio engine" }
     }
 
     fun enqueueInput(buffer: ByteBuffer, frames: Int): Boolean = nativeEnqueueInput(handle, buffer, frames)
     fun processOne(): Int = nativeProcessOne(handle)
-    fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
+    // Synchronized with close(): the output thread also reads the preloaded song's engine, which
+    // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
+    @Synchronized fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
     @Synchronized fun setStereoWide(enabled: Boolean, sliderPercent: Double) = nativeSetStereoWide(handle, enabled, sliderPercent)
     @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
     @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)

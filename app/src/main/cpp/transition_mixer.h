@@ -46,6 +46,8 @@ private:
     bool begin(std::uint64_t totalFrames, int blockFrames) noexcept;
     void advanceCrossfadeBlock() noexcept;
     void advanceSingleBlock() noexcept;
+    // The context's gain part-way through the current block, so volume never moves in steps.
+    float rampedGain(const FadeContext& context, float endGain) const noexcept;
 
     int sampleRate_;
     int blockFrames_ = 1024;

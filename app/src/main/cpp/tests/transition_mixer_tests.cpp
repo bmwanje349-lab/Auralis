@@ -1,5 +1,6 @@
 #include "../transition_mixer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -49,6 +50,20 @@ int main() {
     mixer.reset();
     mixer.processCrossfade(outgoing.data(), incoming.data(), mixed.data(), frames);
     check(near(mixed[0], 1.0f), "reset disables crossfade and passes the active stream");
+
+    // No audible steps: the gain moves a little on every sample, including the shortest seek fade.
+    for (const int ms : {100, 400}) {
+        check(mixer.startSingleFade(1.0f, 0.0f, ms, frames), "smooth fade starts");
+        float previous = 1.0f, largest = 0.0f;
+        for (int i = 0; i < 50 && !mixer.singleFadeComplete(); ++i) {
+            mixer.processSingle(outgoing.data(), mixed.data(), frames);
+            for (int f = 0; f < frames; ++f) {
+                largest = std::max(largest, std::abs(mixed[2 * f] - previous));
+                previous = mixed[2 * f];
+            }
+        }
+        check(largest < 0.001f && previous < 0.001f, "fade has no volume steps and ends silent");
+    }
 
     if (failures != 0) {
         std::cerr << failures << " transition mixer test(s) failed\n";

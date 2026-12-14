@@ -316,8 +316,8 @@ void AuralisDsp::process(float* x, std::size_t frames) noexcept {
     // signal. Its voicing is non-linear, so moving it would change how it sounds.
     // (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
     bassBoost_.process(x, frames);
-    // Nothing here ever turns the music down to make room for a boost: peaks above full scale stay
-    // intact in Float32; there is no limiter anywhere in the chain.
+    // Nothing here turns the music down to make room for a boost: peaks above full scale stay intact
+    // in this chain. AudioPipeline limits them once, after everything else.
     if (eqMatchDirty_) updateEqMatch();
     const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_);
     if (!processedOnce_) postGain_ = postTarget;
@@ -372,7 +372,37 @@ bool AudioRing::full() const noexcept {
     return head - tail >= kQueueSlots;
 }
 
-AudioPipeline::AudioPipeline(int sampleRate) : dsp_(sampleRate) {}
+void PeakLimiter::prepare(int sampleRate) noexcept {
+    const float rate = static_cast<float>(std::max(8000, sampleRate));
+    rise_ = std::pow(4.0f, 1.0f / (0.002f * rate));      // eases down over about 2 ms before a peak
+    release_ = 1.0f - std::exp(-1.0f / (0.120f * rate)); // and recovers over about 120 ms after it
+    gain_ = 1.0f;
+}
+
+void PeakLimiter::process(float* x, std::size_t frames) noexcept {
+    if (x == nullptr || frames == 0 || frames > need_.size()) return;
+    bool over = false;
+    for (std::size_t i = 0; i < frames; ++i) {
+        const float peak = std::max(std::fabs(x[2 * i]), std::fabs(x[2 * i + 1]));
+        need_[i] = peak > 1.0f ? 1.0f / peak : 1.0f;
+        over = over || peak > 1.0f;
+    }
+    if (!over && gain_ == 1.0f) return;
+    for (std::size_t i = frames - 1; i > 0; --i) need_[i - 1] = std::min(need_[i - 1], need_[i] * rise_);
+    for (std::size_t i = 0; i < frames; ++i) {
+        float g = std::min(need_[i], gain_ + (1.0f - gain_) * release_);
+        if (g > 0.9999f && need_[i] == 1.0f) g = 1.0f;
+        gain_ = g;
+        for (std::size_t c = 0; c < 2; ++c) {
+            const float y = x[2 * i + c] * g;
+            x[2 * i + c] = std::isfinite(y) ? std::max(-1.0f, std::min(1.0f, y)) : 0.0f;
+        }
+    }
+}
+
+AudioPipeline::AudioPipeline(int sampleRate, bool limitPeaks) : dsp_(sampleRate), limitPeaks_(limitPeaks) {
+    limiter_.prepare(sampleRate);
+}
 bool AudioPipeline::publish(const ControlCommand& c) noexcept {
     const std::uint32_t head = controlHead_.load(std::memory_order_relaxed);
     const std::uint32_t tail = controlTail_.load(std::memory_order_acquire);
@@ -468,6 +498,7 @@ int AudioPipeline::processOne() noexcept {
     const std::size_t frames = input_.pop(scratch_.data(), kChunkFrames);
     if (frames == 0) return 0;
     dsp_.process(scratch_.data(), frames);
+    if (limitPeaks_) limiter_.process(scratch_.data(), frames);
     const bool queued = output_.push(scratch_.data(), frames);
     return queued ? static_cast<int>(frames) : -1;
 }

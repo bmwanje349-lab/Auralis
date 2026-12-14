@@ -133,7 +133,7 @@ public:
     void setEqPreampDb(double db) noexcept;
     // Volume match: when the equalizer curve would make music quieter, add back what it removed.
     void setEqVolumeMatch(bool enabled) noexcept;
-    // Extra loudness applied after the equalizer; nothing limits the peaks.
+    // Extra loudness applied after the equalizer; AudioPipeline limits the peaks at the output.
     void setVolumeBoostDb(double db) noexcept;
     double eqMatchGainDb() const noexcept;
     void setMasterGainDb(double db) noexcept;
@@ -181,9 +181,25 @@ private:
     alignas(64) std::atomic<std::uint32_t> tail_{0};
 };
 
+// Output protection: full scale is the most the phone can play, so anything above it would be cut flat.
+// Turns down only around the peaks that would clip. Audio that stays within full scale is bit-exact.
+// Adds no delay: it looks ahead inside the block it was given.
+class PeakLimiter {
+public:
+    void prepare(int sampleRate) noexcept;
+    // frames must not exceed kChunkFrames.
+    void process(float* interleavedStereo, std::size_t frames) noexcept;
+private:
+    float gain_ = 1.0f;
+    float rise_ = 1.0f;
+    float release_ = 1.0f;
+    std::array<float, kChunkFrames> need_{};
+};
+
 class AudioPipeline {
 public:
-    explicit AudioPipeline(int sampleRate);
+    // limitPeaks is false only where a test needs to see the unprotected signal chain.
+    explicit AudioPipeline(int sampleRate, bool limitPeaks = true);
     bool enqueueInput(const float* interleaved, std::size_t frames) noexcept;
     // Returns frames processed; 0 means no input is available; -1 means output queue is full.
     int processOne() noexcept;
@@ -216,6 +232,8 @@ private:
     AudioRing input_;
     AudioRing output_;
     AuralisDsp dsp_;
+    PeakLimiter limiter_;
+    bool limitPeaks_;
     std::array<float, kChunkFrames * 2> scratch_{};
 };
 

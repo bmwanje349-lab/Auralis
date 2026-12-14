@@ -90,6 +90,12 @@ void PowerampTransitionMixer::reset() noexcept {
     singleFadeActive_ = false;
 }
 
+float PowerampTransitionMixer::rampedGain(const FadeContext& c, float endGain) const noexcept {
+    const float g = c.gain + c.direction * c.deltaPerBlock *
+                    (static_cast<float>(framesIntoBlock_) / static_cast<float>(blockFrames_));
+    return c.direction > 0.0f ? std::min(g, endGain) : std::max(g, endGain);
+}
+
 void PowerampTransitionMixer::advanceCrossfadeBlock() noexcept {
     if (crossfadeComplete_) return;
     contexts_[0].gain = std::max(0.0f, contexts_[0].gain - contexts_[0].deltaPerBlock);
@@ -133,8 +139,10 @@ void PowerampTransitionMixer::processCrossfade(const float* outgoing, const floa
         const float outR = outgoing != nullptr ? outgoing[i + 1] : 0.0f;
         const float inL = incoming != nullptr ? incoming[i] : 0.0f;
         const float inR = incoming != nullptr ? incoming[i + 1] : 0.0f;
-        output[i] = outL * contexts_[0].gain + inL * contexts_[1].gain;
-        output[i + 1] = outR * contexts_[0].gain + inR * contexts_[1].gain;
+        const float outGain = rampedGain(contexts_[0], 0.0f);
+        const float inGain = rampedGain(contexts_[1], 1.0f);
+        output[i] = outL * outGain + inL * inGain;
+        output[i + 1] = outR * outGain + inR * inGain;
         ++processedFrames_;
         ++framesIntoBlock_;
         if (framesIntoBlock_ >= blockFrames_) {
@@ -164,8 +172,9 @@ void PowerampTransitionMixer::processSingle(const float* input, float* output,
     }
     for (std::size_t frame = 0; frame < frames; ++frame) {
         const std::size_t i = frame * 2;
-        output[i] = input[i] * contexts_[0].gain;
-        output[i + 1] = input[i + 1] * contexts_[0].gain;
+        const float gain = rampedGain(contexts_[0], singleEndGain_);
+        output[i] = input[i] * gain;
+        output[i + 1] = input[i + 1] * gain;
         ++processedFrames_;
         ++framesIntoBlock_;
         if (framesIntoBlock_ >= blockFrames_) {
@@ -174,7 +183,7 @@ void PowerampTransitionMixer::processSingle(const float* input, float* output,
         }
     }
     if (processedFrames_ >= fadingFrames_) {
-        contexts_[0].gain = contexts_[0].direction > 0.0f ? 1.0f : 0.0f;
+        contexts_[0].gain = singleEndGain_;
         contexts_[0].state = ContextState::Complete;
         singleFadeComplete_ = true;
     }

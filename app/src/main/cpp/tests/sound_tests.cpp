@@ -169,5 +169,31 @@ int main() {
         run(dsp, drain);
         check(std::fabs(drain.back()) == 0.0f, "room effect fades fully out when switched off");
     }
+    {
+        // Output limiter: nothing above full scale, untouched below it, no steps.
+        PeakLimiter limiter;
+        limiter.prepare(kRate);
+        auto quiet = music(1.0, 0.5);
+        const auto quietOriginal = quiet;
+        for (std::size_t at = 0; at < quiet.size() / 2; at += 1024)
+            limiter.process(&quiet[at * 2], std::min<std::size_t>(1024, quiet.size() / 2 - at));
+        check(quiet == quietOriginal, "limiter leaves audio within full scale bit-exact");
+
+        AudioPipeline pipeline(kRate);
+        pipeline.setVolumeBoostDb(12.0);
+        pipeline.setBassBoost(true, 1.0);
+        pipeline.setStereoWide(true, 100.0);
+        auto loud = music(0.97, 1.0);
+        std::vector<float> out(2048);
+        double top = 0.0;
+        for (std::size_t at = 0; at < loud.size() / 2; at += 576) {
+            const std::size_t n = std::min<std::size_t>(576, loud.size() / 2 - at);
+            pipeline.enqueueInput(&loud[at * 2], n);
+            pipeline.processOne();
+            const std::size_t got = pipeline.dequeueOutput(out.data(), 1024);
+            for (std::size_t i = 0; i < got * 2; ++i) top = std::max(top, static_cast<double>(std::fabs(out[i])));
+        }
+        check(top <= 1.0 && top > 0.9, "heavy boosts never leave the pipeline above full scale", top);
+    }
     return failures == 0 ? 0 : 1;
 }

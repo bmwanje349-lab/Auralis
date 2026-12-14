@@ -221,7 +221,7 @@ int main() {
           near(rest[2],0.4,1e-6) && near(rest[3],-0.3,1e-6),"Audio ring preserves and returns unread tail");
     check(ring.empty(),"Audio ring empties only after the whole block is consumed");
 
-    AudioPipeline pipeline(48000);
+    AudioPipeline pipeline(48000, false);
     pipeline.setStereoWide(true,100.0);
     float block[]={1.0f,0.0f};
     check(pipeline.setEqBand(0,false,4,90,0.8,6.0,0),"Pipeline accepts an in-range EQ update");
@@ -235,7 +235,7 @@ int main() {
           "Pipeline output matches recovered StereoWide transform");
 
     // Poweramp's internal DSPI callback order is StereoWide -> Mono -> Balance.
-    AudioPipeline spatialOrderPipeline(48000);
+    AudioPipeline spatialOrderPipeline(48000, false);
     spatialOrderPipeline.setStereoWide(true,100.0);
     spatialOrderPipeline.setMono(true);
     spatialOrderPipeline.setBalance(true,1.0);
@@ -249,7 +249,7 @@ int main() {
           near(spatialOrderOutput[1],0.5,1e-7),
           "Spatial chain applies StereoWide before Mono fold-down and Balance attenuation");
 
-    AudioPipeline controlPipeline(48000);
+    AudioPipeline controlPipeline(48000, false);
     controlPipeline.setBalance(true,1.0);
     controlPipeline.setMono(false);
     float balancedBlock[]={1.0f,1.0f};
@@ -260,7 +260,7 @@ int main() {
           near(balancedRender[0],0.0) && near(balancedRender[1],1.0),
           "Pipeline applies native Balance routing on the DSP thread");
 
-    AudioPipeline replayGainPipeline(48000);
+    AudioPipeline replayGainPipeline(48000, false);
     replayGainPipeline.setStereoWide(false,0.0);
     replayGainPipeline.setMono(false);
     replayGainPipeline.setBalance(false,0.0);
@@ -278,12 +278,12 @@ int main() {
           near(replayGainOutput[0],0.5*albumLinear,1e-7) && near(replayGainOutput[1],-0.5*albumLinear,1e-7),
           "Pipeline applies selected album ReplayGain before the EQ and spatial stages");
 
-    AudioPipeline peakCappedPipeline(48000);
+    AudioPipeline peakCappedPipeline(48000, false);
     peakCappedPipeline.setStereoWide(false,0.0);
     peakCappedPipeline.setMono(false);
     peakCappedPipeline.setBalance(false,0.0);
     pipelineTags.albumGainDb=9.0; pipelineTags.albumPeakLinear=0.5;
-    AudioPipeline masterGainPipeline(48000);
+    AudioPipeline masterGainPipeline(48000, false);
     masterGainPipeline.setStereoWide(false,0.0);
     masterGainPipeline.setMono(false);
     masterGainPipeline.setBalance(false,0.0);

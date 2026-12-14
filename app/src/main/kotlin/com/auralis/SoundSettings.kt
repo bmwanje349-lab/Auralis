@@ -172,8 +172,6 @@ internal enum class SoundPart { ALL, EQ, BASS, WIDE, OUTPUT, ROOM }
 
 /** Sends settings to one native engine. Bass boost and stereo widening use their original mappings. */
 internal class SoundApplier {
-    private var customCount = SoundState.MAX_CUSTOM_BANDS
-
     fun apply(engine: NativeAudioEngine, s: SoundState, part: SoundPart) {
         val all = part == SoundPart.ALL
         if (all || part == SoundPart.EQ) applyEq(engine, s)
@@ -205,13 +203,14 @@ internal class SoundApplier {
         }
         engine.setEqBand(TONE_BASS, s.eqOn && s.bassTone != 0f, 4, 110, 0.7, s.bassTone.toDouble())
         engine.setEqBand(TONE_TREBLE, s.eqOn && s.trebleTone != 0f, 5, 7500, 0.7, s.trebleTone.toDouble())
-        val clear = maxOf(customCount, s.bands.size)
+        // Counted per engine: the playing song and the preloaded one each need removed bands switched off.
+        val clear = maxOf(engine.customBandCount, s.bands.size)
         for (i in 0 until clear) {
             val b = s.bands.getOrNull(i)
             if (b == null) engine.setEqBand(FIRST_CUSTOM + i, false, 3, 1000, 1.0, 0.0)
             else engine.setEqBand(FIRST_CUSTOM + i, s.eqOn && b.enabled, b.type, b.frequency, b.q, b.gainDb, b.channel)
         }
-        customCount = s.bands.size
+        engine.customBandCount = s.bands.size
     }
 
     private companion object {
