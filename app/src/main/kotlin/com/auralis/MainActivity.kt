@@ -721,6 +721,8 @@ class MainActivity : Activity() {
             nowPlaying.back() -> Unit
             current()?.back() == true -> Unit
             stack.isNotEmpty() -> pop()
+            // Back walks Sound or Discover -> Library -> Home, then leaves the app.
+            tab == TAB_SOUND || tab == TAB_DISCOVER -> selectTab(TAB_LIBRARY)
             tab != TAB_HOME -> selectTab(TAB_HOME)
             else -> moveTaskToBack(true)
         }
