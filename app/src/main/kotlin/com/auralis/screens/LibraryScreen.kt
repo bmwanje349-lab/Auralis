@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -37,6 +38,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var selectionBar: LinearLayout
     private lateinit var selectionCount: TextView
     private lateinit var chips: FrameLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var fade: View
+    private lateinit var subtitle: TextView
+    private var wash: android.graphics.drawable.Drawable? = null
+    private var edgeOn = false
     private lateinit var content: FrameLayout
     private lateinit var songCountLabel: TextView
     private lateinit var sortLabel: TextView
@@ -58,13 +64,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         app.plainList().apply {
             addHeaderView(songsHeader(), null, false)
             adapter = songs
+            setOnScrollListener(edgeListener)
             // Once the listener scrolls, the list is theirs and is not moved for them.
             setOnTouchListener { _, _ -> seekPlaying = false; false }
         }
     }
     private val songsPage by lazy { songList }
     private val groups = GroupAdapter()
-    private val groupList by lazy { app.plainList().apply { adapter = groups } }
+    private val groupList by lazy { app.plainList().apply { adapter = groups; setOnScrollListener(edgeListener) } }
     private val albums = AlbumAdapter()
     private val albumGrid by lazy {
         GridView(app).apply {
@@ -77,6 +84,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             isVerticalScrollBarEnabled = false
             selector = android.graphics.drawable.ColorDrawable(0)
             adapter = albums
+            setOnScrollListener(edgeListener)
         }
     }
     private var searching = false
@@ -101,18 +109,20 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         }
     }
     private val playlistColumn by lazy { app.column { setPadding(0, dp(4), 0, dp(16)) } }
-    private val playlistPage by lazy { app.scroller(playlistColumn) }
+    private val playlistPage by lazy { app.scroller(playlistColumn).apply { setOnScrollChangeListener { _, _, _, _, _ -> updateEdge() } } }
     private var lyricsCount: TextView? = null
 
     override fun create(): View = app.column {
+        subtitle = app.text("", 12.5f, Theme.c.muted, 600, 1)
         header = app.row {
             setPadding(dp(20), dp(8), dp(14), dp(8))
-            add(app.text("Library", 30f, Theme.c.text, 760), 0, WRAP, 1f)
+            add(app.column {
+                add(app.text("Library", 30f, Theme.c.text, 760))
+                add(subtitle, WRAP, WRAP, top = 1)
+            }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
-        add(header, MATCH, dp(68))
         searchBar = searchBar()
-        add(searchBar, MATCH, dp(68))
         selectionBar = app.row {
             setPadding(dp(8), dp(14), dp(8), dp(8))
             visibility = View.GONE
@@ -124,12 +134,73 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             add(app.iconButton(R.drawable.ic_playlist_add, "Add to playlist") { useSelection { app.addToPlaylist(it) } }, dp(44), dp(44))
             add(app.iconButton(R.drawable.ic_more, "More") { selectionMenu() }, dp(44), dp(44))
         }
-        add(selectionBar, MATCH, dp(68))
         chips = FrameLayout(app)
-        add(chips, bottom = 8)
+        // A faint wash of the accent colour sits behind the title and tabs and dissolves downwards,
+        // so the top of the page has some colour without a hard edge.
+        val tint = alpha(Theme.c.accent, if (Theme.c.light) 34 else 46)
+        wash = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, alpha(Theme.c.accent, 0)))
+        topBar = app.column {
+            background = wash
+            add(header, MATCH, dp(76))
+            add(searchBar, MATCH, dp(68))
+            add(selectionBar, MATCH, dp(68))
+            add(chips, bottom = 8)
+        }
+        add(topBar)
         content = FrameLayout(app)
-        add(content, MATCH, 0, 1f)
+        // Rows that scroll up under the tabs melt into the page instead of being cut off.
+        val fadeColors = intArrayOf(Theme.c.bg, alpha(Theme.c.bg, 0))
+        fade = View(app).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, fadeColors)
+            alpha = 0f
+        }
+        add(FrameLayout(app).apply {
+            addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
+            addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
+        }, MATCH, 0, 1f)
         showTab(tab)
+    }
+
+    private val edgeListener = object : AbsListView.OnScrollListener {
+        override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) = Unit
+        override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) = updateEdge()
+    }
+
+    /** The fade under the tabs only shows once the page has scrolled, so the first row is never dimmed. */
+    private fun updateEdge() {
+        if (!::fade.isInitialized) return
+        val page: View? = when {
+            searching -> null
+            tab == SONGS -> songsPage
+            tab == ALBUMS -> albumGrid
+            tab == PLAYLISTS -> playlistPage
+            else -> groupList
+        }
+        val scrolled = when (page) {
+            null -> false
+            is AbsListView -> page.canScrollList(-1)
+            else -> page.canScrollVertically(-1)
+        }
+        if (scrolled == edgeOn) return
+        edgeOn = scrolled
+        fade.animate().cancel()
+        fade.animate().alpha(if (scrolled) 1f else 0f).setDuration(160).start()
+    }
+
+    /** The line under the title: what is in the library. */
+    private fun updateSubtitle() {
+        val data = Library.data
+        val text = if (data.tracks.isEmpty()) "" else {
+            val parts = ArrayList<String>()
+            parts.add(songCount(data.tracks.size))
+            val albumTotal = data.albums.size
+            if (albumTotal > 0) parts.add(if (albumTotal == 1) "1 album" else "$albumTotal albums")
+            val hours = data.tracks.sumOf { it.durationMs.toLong() } / 3_600_000L
+            if (hours >= 1) parts.add("$hours h of music")
+            parts.joinToString(" \u00B7 ")
+        }
+        subtitle.text = text
+        subtitle.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** Set on coming to the page; cleared once the list is on the song that is playing. */
@@ -182,6 +253,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         shownTab = tab
         refresh()
         if (tab == ARTISTS || tab == FOLDERS || tab == GENRES) groupList.setSelection(0)
+        content.post { updateEdge() }
     }
 
     /** The chips are made once and only restyled, so choosing a tab never rebuilds the strip. */
@@ -242,6 +314,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun refresh() {
         if (!::content.isInitialized) return
+        updateSubtitle()
         if (searching) {
             runSearch()
             return
@@ -403,6 +476,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         header.visibility = View.GONE
         chips.visibility = View.GONE
         searchBar.visibility = View.VISIBLE
+        topBar.background = null
+        updateEdge()
         for (old in leaving.toList()) dropLeaving(old)
         content.removeAllViews()
         searchList.animate().cancel()
@@ -422,6 +497,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         searchBar.visibility = View.GONE
         header.visibility = View.VISIBLE
         chips.visibility = View.VISIBLE
+        topBar.background = wash
     }
 
     private fun closeSearch() {
