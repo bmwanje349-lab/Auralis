@@ -46,7 +46,11 @@ internal class ArtistPage(
     val latest: List<OnlineSong>,
     val hits: List<OnlineSong>,
     val more: List<OnlineSong>,
-    val albums: List<OnlineAlbum>
+    val albums: List<OnlineAlbum>,
+    /** The artist's own photo, or empty when it could not be shown to be theirs. */
+    val picture: String = "",
+    /** What the artist's own songs mostly are, or empty when they say nothing. */
+    val genre: String = ""
 ) {
     val isEmpty get() = latest.isEmpty() && hits.isEmpty() && albums.isEmpty()
 }
@@ -302,28 +306,111 @@ internal object ItunesParser {
     }
 }
 
+/** Artist names compared the way people compare them: accents, capitals, punctuation and "&" against "and" do not matter. */
+internal object ArtistNames {
+    private val marks = Regex("\\p{Mn}+")
+    private val others = Regex("[^\\p{L}\\p{N}]+")
+
+    private fun fold(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").lowercase().replace("&", " and ")
+
+    /** The whole name as one run of letters and digits. Unlike [SongNames.artist] nothing after a comma or "&" is dropped. */
+    fun plain(value: String): String = fold(value).replace(others, "")
+
+    fun words(value: String): List<String> = fold(value).split(others).filter { it.isNotEmpty() }
+
+    fun same(a: String, b: String): Boolean = plain(a).let { it.isNotEmpty() && it == plain(b) }
+}
+
+internal object ArtistResults {
+    /** 0: the same name, 1: begins the same way, 2: has every word that was typed, 3: has little to do with it. */
+    private fun closeness(term: String, name: String): Int {
+        val wanted = ArtistNames.plain(term)
+        val got = ArtistNames.plain(name)
+        if (wanted.isEmpty() || got.isEmpty()) return 3
+        if (got == wanted) return 0
+        if (got.startsWith(wanted) || (got.length >= 3 && wanted.startsWith(got))) return 1
+        val typed = ArtistNames.words(term)
+        val has = ArtistNames.words(name)
+        if (got.contains(wanted) || typed.all { word -> has.any { it.startsWith(word) } }) return 2
+        return 3
+    }
+
+    /**
+     * Apple answers an artist search with every name that looks a little like it ("Burna Boy" also brings back
+     * "Sidhu Moose Wala"). The names that really answer the search come first, closest first, and the ones with
+     * nothing to do with it are left out. Apple's own order is kept among equals. When nothing is close, nothing is dropped.
+     */
+    fun relevant(term: String, found: List<OnlineArtist>): List<OnlineArtist> {
+        val ranked = found.mapIndexed { i, artist -> Triple(closeness(term, artist.name), i, artist) }
+        val close = ranked.filter { it.first < 3 }
+        return close.ifEmpty { ranked }
+            .sortedWith(compareBy<Triple<Int, Int, OnlineArtist>>({ it.first }, { it.second }))
+            .map { it.third }
+    }
+}
+
+internal object ArtistGenres {
+    /** Labels Apple puts on songs that say nothing about the music. */
+    private val vague = setOf("music", "worldwide")
+
+    private fun usable(genre: String) = genre.isNotBlank() && genre.trim().lowercase() !in vague
+
+    /**
+     * The genre most of the artist's own [songs] carry. Apple's label on the artist record ([recorded]) is often a
+     * guess, or belongs to another artist of the same name, so it only decides when the songs tie or say nothing.
+     * Empty when nothing useful is known.
+     */
+    fun pick(songs: List<OnlineSong>, recorded: String): String {
+        val counts = LinkedHashMap<String, Int>()
+        for (song in songs) {
+            val genre = song.genre.trim()
+            if (usable(genre)) counts[genre] = (counts[genre] ?: 0) + 1
+        }
+        val most = counts.values.maxOrNull()
+        if (most != null) {
+            val top = counts.filterValues { it == most }.keys
+            return top.firstOrNull { it.equals(recorded.trim(), ignoreCase = true) } ?: top.first()
+        }
+        return recorded.trim().takeIf { usable(it) }.orEmpty()
+    }
+}
+
 internal object ArtistPictures {
     /** A real Deezer artist photo has a 32 character hash in its address. Without one Deezer serves a grey default. */
     private val realPhoto = Regex("/artist/[0-9a-f]{32}/")
 
+    /** A Deezer artist with exactly the name asked for and a real photo. Many people share a name, so this is only a suspect. */
+    class Candidate(val id: Long, val fans: Int, val picture: String)
+
     /** True when [body] is a Deezer list answer, not an error page or a "quota exceeded" notice. */
     fun valid(body: String): Boolean = runCatching { JSONObject(body).optJSONArray("data") != null }.getOrDefault(false)
 
-    /**
-     * The photo of the artist called [name] in a Deezer artist search, or empty. Only an artist whose name is
-     * the same is used (the best known one when several share it): a wrong face is worse than none.
-     */
-    fun fromDeezer(name: String, body: String): String = runCatching {
-        val wanted = SongNames.artist(name)
-        if (wanted.isEmpty()) return@runCatching ""
-        val found = objects(JSONObject(body).optJSONArray("data")).filter { SongNames.artist(it.optString("name", "")) == wanted }
-        found.sortedByDescending { it.optInt("nb_fan", 0) }
-            .map { o ->
-                listOf("picture_big", "picture_xl", "picture_medium").map { o.optString(it, "") }
-                    .firstOrNull { it.startsWith("https://") && realPhoto.containsMatchIn(it) }.orEmpty()
+    /** The Deezer artists in a search answer whose whole name is [name] (not just its first word), best known first. */
+    fun candidates(name: String, body: String): List<Candidate> = runCatching {
+        if (ArtistNames.plain(name).isEmpty()) return@runCatching emptyList<Candidate>()
+        objects(JSONObject(body).optJSONArray("data"))
+            .filter { ArtistNames.same(it.optString("name", ""), name) }
+            .mapNotNull { o ->
+                val picture = listOf("picture_big", "picture_xl", "picture_medium").map { o.optString(it, "") }
+                    .firstOrNull { it.startsWith("https://") && realPhoto.containsMatchIn(it) }
+                if (picture == null || o.optLong("id") <= 0L) null
+                else Candidate(o.optLong("id"), o.optInt("nb_fan", 0), picture)
             }
-            .firstOrNull { it.isNotEmpty() }.orEmpty()
-    }.getOrDefault("")
+            .sortedByDescending { it.fans }
+    }.getOrDefault(emptyList())
+
+    /**
+     * True when a Deezer top songs answer holds one of the songs in [titles] (as [SongNames.title] writes them).
+     * Two people with one name do not share a song, so this is what shows that the photo is of the right one.
+     */
+    fun sharesASong(titles: Set<String>, body: String): Boolean = runCatching {
+        objects(JSONObject(body).optJSONArray("data")).any { track ->
+            listOf("title", "title_short").any { key ->
+                SongNames.title(track.optString(key, "")).let { it.length >= 3 && it in titles }
+            }
+        }
+    }.getOrDefault(false)
 }
 
 internal object ArtistShelves {
@@ -345,10 +432,12 @@ internal object ArtistShelves {
         )
     }
 
-    /** The search result that is the artist called [name]. */
+    /** The search result that is the artist called [name]: the same whole name first, then the same first name. */
     fun match(name: String, found: List<OnlineArtist>): OnlineArtist? {
         val wanted = SongNames.artist(name)
-        return found.firstOrNull { SongNames.artist(it.name) == wanted } ?: found.firstOrNull()
+        return found.firstOrNull { ArtistNames.same(it.name, name) }
+            ?: found.firstOrNull { SongNames.artist(it.name) == wanted }
+            ?: found.firstOrNull()
     }
 }
 
@@ -476,70 +565,104 @@ internal class OnlineMusic(
         country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "musicArtist", "limit" to "$limit"),
         SEARCH_MS, force, ItunesParser::artists)
 
+    private class Profiles(val artists: List<OnlineArtist>, val own: Map<Long, List<OnlineSong>>)
+
     /**
-     * A picture for every artist found, whatever the songs found beside them. In this order: the artist's own
-     * photo (Deezer, only when the name is unambiguous), the cover of one of the songs found by the same search,
-     * then the cover of the artist's own newest songs. Everything here is best effort and never fails the search.
+     * Who the artists found really are, from the songs each recorded themselves (one question for all of them).
+     * An artist record with no song of its own is dropped, unless that would leave nobody: Apple keeps many empty
+     * records with the name of a real artist and a made up genre. The genre of each is what its own songs mostly are.
+     * A song that only features the artist is someone else's and says nothing about them.
      */
-    private fun pictures(country: String, artists: List<OnlineArtist>, songs: List<OnlineSong>): Map<Long, String> {
+    private fun profiles(country: String, candidates: List<OnlineArtist>, found: List<OnlineSong>): Profiles {
+        if (candidates.isEmpty()) return Profiles(emptyList(), emptyMap())
+        val ids = candidates.map { it.id }.toSet()
+        val asked = list(country, "lookup?id=${candidates.joinToString(",") { it.id.toString() }}&entity=song&limit=$OWN_SONGS",
+            ARTIST_MS, false, ItunesParser::songs)
+        val own = (asked.value.orEmpty() + found).filter { it.artistId in ids }
+            .distinctBy { it.id to it.title }.groupBy { it.artistId }
+        // When Apple could not be asked nobody can be ruled out.
+        val real = if (asked.value != null) candidates.filter { own[it.id].orEmpty().isNotEmpty() } else emptyList()
+        val kept = real.ifEmpty { candidates }.take(ARTISTS_SHOWN)
+        return Profiles(kept.map { it.copy(genre = ArtistGenres.pick(own[it.id].orEmpty(), it.genre)) }, own)
+    }
+
+    /**
+     * A picture for every artist found. In this order: the artist's own photo (Deezer, and only when that Deezer
+     * artist is shown to be the same person), then the cover of one of the artist's own songs. A song the artist
+     * only features in is never used: it carries somebody else's cover. Best effort; it never fails the search.
+     */
+    private fun pictures(artists: List<OnlineArtist>, own: Map<Long, List<OnlineSong>>): Map<Long, String> {
         if (artists.isEmpty()) return emptyMap()
-        val sharedNames = artists.groupingBy { SongNames.artist(it.name) }.eachCount()
         val portraits = fanOut.invokeAll(artists.map { artist ->
-            Callable {
-                if ((sharedNames[SongNames.artist(artist.name)] ?: 0) > 1) artist.id to ""
-                else artist.id to deezerPhoto(artist.name)
-            }
-        }, 4, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }.toMap()
+            Callable { artist.id to deezerPhoto(artist.name, own[artist.id].orEmpty()) }
+        }, 6, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }.toMap()
         val found = LinkedHashMap<Long, String>()
         for (artist in artists) {
-            val own = songs.firstOrNull { it.artistId == artist.id && it.artUrl.isNotEmpty() }?.artUrl.orEmpty()
-            val best = portraits[artist.id].orEmpty().ifEmpty { own }
+            val cover = own[artist.id].orEmpty().firstOrNull { it.artUrl.isNotEmpty() }?.artUrl.orEmpty()
+            val best = portraits[artist.id].orEmpty().ifEmpty { cover }
             if (best.isNotEmpty()) found[artist.id] = best
-        }
-        // The service allows only a few searches a minute, so only the first few artists may ask for their own cover.
-        val missing = artists.filter { it.id !in found }.take(3)
-        if (missing.isNotEmpty()) {
-            fanOut.invokeAll(missing.map { artist ->
-                Callable { artist.id to ownCover(country, artist.id) }
-            }, 4, TimeUnit.SECONDS).mapNotNull { runCatching { it.get() }.getOrNull() }
-                .forEach { (id, url) -> if (url.isNotEmpty()) found[id] = url }
         }
         return found
     }
 
-    private fun deezerPhoto(name: String): String {
-        val url = "$photos/search/artist?" + Urls.query("q" to name, "limit" to "8")
-        val answer = page(url, PHOTO_MS, false) { ArtistPictures.valid(it) }
-        return answer.body?.let { ArtistPictures.fromDeezer(name, it) }.orEmpty()
+    /**
+     * The Deezer photo of the artist called [name], or empty. Names are shared by many people, so a Deezer artist
+     * is used only when its top songs include one of the artist's own songs [own]: a wrong face is worse than none.
+     */
+    private fun deezerPhoto(name: String, own: List<OnlineSong>): String {
+        val titles = own.map { SongNames.title(it.title) }.filter { it.length >= 3 }.toSet()
+        if (titles.isEmpty()) return ""
+        val search = page("$photos/search/artist?" + Urls.query("q" to name, "limit" to "8"), PHOTO_MS, false) { ArtistPictures.valid(it) }
+        val candidates = search.body?.let { ArtistPictures.candidates(name, it) }.orEmpty().take(3)
+        for (candidate in candidates) {
+            val top = page("$photos/artist/${candidate.id}/top?limit=50", PHOTO_MS, false) { ArtistPictures.valid(it) }
+            val body = top.body ?: continue
+            if (ArtistPictures.sharesASong(titles, body)) return candidate.picture
+        }
+        return ""
     }
 
-    private fun ownCover(country: String, artistId: Long): String =
-        list(country, "lookup?id=$artistId&entity=song&limit=5", ARTIST_MS, false, ItunesParser::songs)
-            .value?.firstOrNull { it.artUrl.isNotEmpty() }?.artUrl.orEmpty()
-
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
-        val artists = searchArtists(country, term, force = force)
+        val artists = searchArtists(country, term, ARTIST_CANDIDATES, force)
         // With no connection there is no point in asking twice.
         if (artists.problem == OnlineProblem.OFFLINE || artists.problem == OnlineProblem.BUSY)
             return Loaded(null, artists.problem, false, country)
         val songs = list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
             SEARCH_MS, force, ItunesParser::songs)
         if (artists.value == null && songs.value == null) return Loaded(null, songs.problem, false, country)
-        val artistList = artists.value.orEmpty()
         val songList = songs.value.orEmpty()
-        val shown = SearchFound(artistList, songList, runCatching { pictures(country, artistList, songList) }.getOrDefault(emptyMap()))
+        val asked = ArtistResults.relevant(term, artists.value.orEmpty()).take(ARTISTS_ASKED)
+        val profile = runCatching { profiles(country, asked, songList) }.getOrNull()
+        val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
+        val shown = SearchFound(artistList, songList,
+            runCatching { pictures(artistList, profile?.own ?: emptyMap()) }.getOrDefault(emptyMap()))
         return Loaded(shown, null, artists.stale || songs.stale, songs.country, failure = artists.failure ?: songs.failure)
     }
 
-    fun artist(country: String, id: Long, force: Boolean = false): Loaded<ArtistPage> {
+    /** The artist called [name], from the records that have songs of their own; never just the first answer. */
+    fun findArtist(country: String, name: String): Loaded<OnlineArtist> {
+        val found = searchArtists(country, name, ARTIST_CANDIDATES)
+        val all = found.value ?: return Loaded(null, found.problem, false, country)
+        val asked = ArtistResults.relevant(name, all).take(ARTISTS_ASKED)
+        val real = runCatching { profiles(country, asked, emptyList()) }.getOrNull()?.artists ?: asked
+        val match = ArtistShelves.match(name, real)
+            ?: return Loaded(null, OnlineProblem.UNAVAILABLE, false, found.country)
+        return Loaded(match, null, found.stale, found.country)
+    }
+
+    fun artist(country: String, id: Long, force: Boolean = false, name: String = ""): Loaded<ArtistPage> {
         val popular = list(country, "lookup?id=$id&entity=song&limit=100", ARTIST_MS, force, ItunesParser::songs)
         if (popular.value == null) return Loaded(null, popular.problem, false, popular.country)
         // Not sold in this country: the artist's page is still worth showing from the US store.
-        if (popular.value.isEmpty() && popular.country != FALLBACK) return artist(FALLBACK, id, force)
+        if (popular.value.isEmpty() && popular.country != FALLBACK) return artist(FALLBACK, id, force, name)
         val store = popular.country
         val recent = list(store, "lookup?id=$id&entity=song&limit=40&sort=recent", ARTIST_MS, force, ItunesParser::songs)
         val albums = list(store, "lookup?id=$id&entity=album&limit=60&sort=recent", ARTIST_MS, force, ItunesParser::albums)
-        val page = ArtistShelves.arrange(popular.value, recent.value.orEmpty(), albums.value.orEmpty())
+        val arranged = ArtistShelves.arrange(popular.value, recent.value.orEmpty(), albums.value.orEmpty())
+        // Only the songs the artist recorded say who they are; a song that features them wears someone else's cover and genre.
+        val own = (popular.value + recent.value.orEmpty()).filter { it.artistId == id }
+        val picture = if (name.isEmpty()) "" else runCatching { deezerPhoto(name, own) }.getOrDefault("")
+        val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums, picture, ArtistGenres.pick(own, ""))
         return Loaded(page, null, popular.stale, store, failure = popular.failure)
     }
 
@@ -548,6 +671,13 @@ internal class OnlineMusic(
 
     private companion object {
         const val FALLBACK = "us"
+        /** Artists asked for, so that dropping the ones with nothing to do with the search still leaves enough. */
+        const val ARTIST_CANDIDATES = 10
+        /** Artists whose songs are looked up, and the most that are shown. */
+        const val ARTISTS_ASKED = 8
+        const val ARTISTS_SHOWN = 6
+        /** Songs asked for per artist when finding out what they play. */
+        const val OWN_SONGS = 12
         /** Not an HTTP answer: this country has no chart. */
         const val NO_CHART = -2
         const val CHART_MS = 3L * 60 * 60 * 1000

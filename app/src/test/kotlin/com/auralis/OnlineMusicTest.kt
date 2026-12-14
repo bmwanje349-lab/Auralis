@@ -22,9 +22,9 @@ class OnlineMusicTest {
 
     private fun feed(vararg entries: String) = """{"feed":{"results":[${entries.joinToString(",")}]}}"""
 
-    private fun song(title: String, date: String, artistId: Long = 7) = """
+    private fun song(title: String, date: String, artistId: Long = 7, genre: String = "") = """
         {"wrapperType":"track","kind":"song","trackId":1,"trackName":"$title","artistName":"Singer","artistId":$artistId,
-         "releaseDate":"${date}T12:00:00Z","artworkUrl100":"https://a.example/x/100x100bb.jpg",
+         "primaryGenreName":"$genre","releaseDate":"${date}T12:00:00Z","artworkUrl100":"https://a.example/x/100x100bb.jpg",
          "previewUrl":"https://a.example/p.m4a","trackViewUrl":"https://music.apple.com/t"}
     """
 
@@ -223,19 +223,30 @@ class OnlineMusicTest {
         assertEquals("🇺🇬", ChartCountry.flag("ug"))
     }
 
-    // ---- Artist pictures in search results ----
+    // ---- Artists in search results: who they are, what they play and whose face is shown ----
 
     private val hash1 = "a".repeat(32)
     private val hash2 = "b".repeat(32)
 
-    private fun deezerArtist(name: String, hash: String, fans: Int = 10) =
-        """{"id":1,"name":"$name","nb_fan":$fans,"picture_big":"https://cdn.example/images/artist/$hash/500x500-000000-80-0-0.jpg",""" +
+    private fun photo(hash: String) = "https://cdn.example/images/artist/$hash/500x500-000000-80-0-0.jpg"
+
+    private fun deezerArtist(name: String, hash: String, fans: Int = 10, id: Long = 1) =
+        """{"id":$id,"name":"$name","nb_fan":$fans,"picture_big":"${photo(hash)}",""" +
             """"picture_xl":"https://cdn.example/images/artist/$hash/1000x1000-000000-80-0-0.jpg"}"""
 
     private fun deezer(vararg artists: String) = """{"data":[${artists.joinToString(",")}],"total":${artists.size}}"""
 
-    private fun itunesArtist(id: Long, name: String) =
-        """{"wrapperType":"artist","artistId":$id,"artistName":"$name","primaryGenreName":"Pop"}"""
+    private fun deezerTrack(title: String) = """{"title":"$title","title_short":"$title"}"""
+
+    private fun deezerTop(vararg titles: String) =
+        """{"data":[${titles.joinToString(",") { deezerTrack(it) }}],"total":${titles.size}}"""
+
+    private fun itunesArtist(id: Long, name: String, genre: String = "Pop") =
+        """{"wrapperType":"artist","artistId":$id,"artistName":"$name","primaryGenreName":"$genre"}"""
+
+    private fun listed(name: String, id: Long = 1, genre: String = "") = OnlineArtist(id, name, genre)
+
+    private fun sung(genre: String) = OnlineSong(1, "T", "A", 7, "", "", "", "", genre, "")
 
     /** Answers artist search, song search, Deezer and lookups separately, as the real services do. */
     private fun searchMusic(artists: List<String>, songs: List<String>, photos: (String) -> HttpResult,
@@ -249,24 +260,40 @@ class OnlineMusicTest {
             }
         }, MemoryCache(), { 1_000L })
 
-    @Test fun readsTheNamedArtistsPhotoFromDeezer() {
-        val body = deezer(deezerArtist("Calm Down Ace", hash2), deezerArtist("Rema", hash1, 500), deezerArtist("Rema", hash2, 5))
-        assertEquals("https://cdn.example/images/artist/$hash1/500x500-000000-80-0-0.jpg", ArtistPictures.fromDeezer("Rema", body))
-        assertEquals("", ArtistPictures.fromDeezer("Someone Else", body))
+    @Test fun readsTheNamedArtistsPhotosFromDeezer() {
+        val body = deezer(deezerArtist("Calm Down Ace", hash2), deezerArtist("Rema", hash1, 500), deezerArtist("Rema", hash2, 5, 2))
+        assertEquals(listOf(photo(hash1), photo(hash2)), ArtistPictures.candidates("Rema", body).map { it.picture })
+        assertTrue(ArtistPictures.candidates("Someone Else", body).isEmpty())
+        // Only the whole name counts: "Tyler" is not "Tyler, The Creator".
+        assertTrue(ArtistPictures.candidates("Tyler", deezer(deezerArtist("Tyler, The Creator", hash1))).isEmpty())
+        assertEquals(1, ArtistPictures.candidates("tyler the creator", deezer(deezerArtist("Tyler, The Creator", hash1))).size)
         // Deezer's grey default picture has no hash in its address.
-        val grey = deezer("""{"name":"Rema","picture_big":"https://cdn.example/images/artist//500x500-000000-80-0-0.jpg"}""")
-        assertEquals("", ArtistPictures.fromDeezer("Rema", grey))
-        assertEquals("", ArtistPictures.fromDeezer("Rema", "<html>error</html>"))
+        val grey = deezer("""{"id":1,"name":"Rema","picture_big":"https://cdn.example/images/artist//500x500-000000-80-0-0.jpg"}""")
+        assertTrue(ArtistPictures.candidates("Rema", grey).isEmpty())
+        assertTrue(ArtistPictures.candidates("Rema", "<html>error</html>").isEmpty())
         assertTrue(ArtistPictures.valid(body))
         assertTrue(!ArtistPictures.valid("""{"error":{"type":"Exception","code":4}}"""))
     }
 
-    @Test fun anArtistWithNoSongInTheResultsStillGetsItsPicture() {
-        // Searching a song title: the artist tiles are artists with that name; none of them wrote the songs found.
-        val music = searchMusic(listOf(itunesArtist(7, "Calm Down")), listOf(song("Tune", "2026-01-01", artistId = 99)),
-            { HttpResult(200, deezer(deezerArtist("Calm Down", hash1))) })
-        val found = music.search("ug", "calm down").value!!
-        assertEquals("https://cdn.example/images/artist/$hash1/500x500-000000-80-0-0.jpg", found.pictures[7L])
+    @Test fun aPhotoIsUsedOnlyWhenTheSameArtistsSongsAreThere() {
+        // Two Deezer artists are called Rema and the better known one is a different person.
+        val music = searchMusic(listOf(itunesArtist(7, "Rema")), emptyList(), { url ->
+            when {
+                "/artist/1/top" in url -> HttpResult(200, deezerTop("Some Other Song"))
+                "/artist/2/top" in url -> HttpResult(200, deezerTop("Calm Down (feat. Selena Gomez)"))
+                else -> HttpResult(200, deezer(deezerArtist("Rema", hash1, 500, 1), deezerArtist("Rema", hash2, 5, 2)))
+            }
+        }, { HttpResult(200, results(song("Calm Down", "2026-01-01", artistId = 7, genre = "Afrobeats"))) })
+        assertEquals(photo(hash2), music.search("ug", "rema").value!!.pictures[7L])
+    }
+
+    @Test fun aPhotoNobodyCanVouchForIsNotUsed() {
+        val music = searchMusic(listOf(itunesArtist(7, "Rema")), emptyList(), { url ->
+            if ("/top" in url) HttpResult(200, deezerTop("Some Other Song"))
+            else HttpResult(200, deezer(deezerArtist("Rema", hash1, 500, 1)))
+        }, { HttpResult(200, results(song("Calm Down", "2026-01-01", artistId = 7))) })
+        // The artist's own cover stands in; the famous stranger's face does not.
+        assertEquals("https://a.example/x/100x100bb.jpg", music.search("ug", "rema").value!!.pictures[7L])
     }
 
     @Test fun withoutADeezerPhotoTheArtistsOwnCoverIsUsed() {
@@ -283,11 +310,85 @@ class OnlineMusicTest {
         assertEquals("https://a.example/x/100x100bb.jpg", music.search("ug", "sing").value!!.pictures[7L])
     }
 
-    @Test fun artistsSharingANameNeverBorrowOnesPhoto() {
-        val music = searchMusic(listOf(itunesArtist(7, "Calm Down"), itunesArtist(8, "Calm Down")), emptyList(),
-            { HttpResult(200, deezer(deezerArtist("Calm Down", hash1))) })
-        val found = music.search("ug", "calm down").value!!
-        assertTrue(found.pictures.values.none { "/artist/" in it })
+    @Test fun aSongThatOnlyFeaturesTheArtistGivesNeitherPictureNorGenre() {
+        val featuring = song("Gutujja (feat. Rema)", "2026-01-01", artistId = 99, genre = "Hip-Hop/Rap")
+            .replace("x/100x100bb", "other/100x100bb")
+        val music = searchMusic(listOf(itunesArtist(7, "Rema", "Pop")), emptyList(), { HttpResult(200, deezer()) },
+            { HttpResult(200, results(featuring)) })
+        val found = music.search("ug", "rema").value!!
+        assertNull(found.pictures[7L])
+        assertEquals("Pop", found.artists.single().genre)
+    }
+
+    @Test fun anArtistRecordWithNoSongsOfItsOwnIsLeftOut() {
+        val own = song("Calm Down", "2026-01-01", artistId = 7, genre = "Afrobeats")
+        val featuring = song("Gutujja (feat. Rema)", "2026-01-01", artistId = 99, genre = "Worldwide")
+            .replace("x/100x100bb", "other/100x100bb")
+        val music = searchMusic(
+            listOf(itunesArtist(8, "Rema", "R&B/Soul"), itunesArtist(7, "Rema", "Afrobeats"), itunesArtist(9, "Rema", "Latin Urban")),
+            emptyList(), { HttpResult(200, deezer()) }, { HttpResult(200, results(own, featuring)) })
+        val found = music.search("ug", "rema").value!!
+        assertEquals(listOf(7L), found.artists.map { it.id })
+        assertEquals("https://a.example/x/100x100bb.jpg", found.pictures[7L])
+    }
+
+    @Test fun anArtistsGenreIsWhatTheirSongsMostlyAre() {
+        val songs = results(
+            song("One", "2026-01-01", genre = "Afrobeats"), song("Two", "2026-01-01", genre = "Afrobeats"),
+            song("Three", "2026-01-01", genre = "Worldwide"), song("Four", "2026-01-01", genre = "Hip-Hop/Rap"))
+        val music = searchMusic(listOf(itunesArtist(7, "Singer", "Pop")), emptyList(), { HttpResult(200, deezer()) },
+            { HttpResult(200, songs) })
+        assertEquals("Afrobeats", music.search("ug", "singer").value!!.artists.single().genre)
+    }
+
+    @Test fun genreFollowsTheSongsAndFallsBackToApplesLabel() {
+        assertEquals("Afrobeats", ArtistGenres.pick(listOf(sung("Afrobeats"), sung("Afrobeats"), sung("Pop")), "Pop"))
+        assertEquals("Pop", ArtistGenres.pick(emptyList(), "Pop"))
+        assertEquals("", ArtistGenres.pick(emptyList(), "Music"))
+        assertEquals("Reggae", ArtistGenres.pick(listOf(sung("Worldwide")), "Reggae"))
+        assertEquals("Reggae", ArtistGenres.pick(listOf(sung("Pop"), sung("Reggae")), "Reggae"))
+        assertEquals("Pop", ArtistGenres.pick(listOf(sung("Pop"), sung("Reggae")), "Rock"))
+    }
+
+    @Test fun namesThatHaveNothingToDoWithTheSearchAreLeftOut() {
+        val found = listOf(listed("Sidhu Moose Wala", 1), listed("Bentley Boy Burna", 2), listed("Burna Boy", 3), listed("City Boy", 4))
+        assertEquals(listOf("Burna Boy", "Bentley Boy Burna"), ArtistResults.relevant("burna boy", found).map { it.name })
+        // When nothing is close, nothing is thrown away.
+        assertEquals(listOf("Sidhu Moose Wala", "City Boy"), ArtistResults.relevant("zzz", found.filter { it.id == 1L || it.id == 4L }).map { it.name })
+    }
+
+    @Test fun anArtistIsNeverMatchedOnTheFirstWordOfItsName() {
+        val found = listOf(listed("Tyler", 1), listed("Tyler, The Creator", 2))
+        assertEquals(2L, ArtistShelves.match("Tyler, The Creator", found)!!.id)
+        assertEquals(1L, ArtistShelves.match("Tyler", found)!!.id)
+    }
+
+    @Test fun anArtistLookedUpByNameIsTheRecordThatHasSongs() {
+        val music = searchMusic(listOf(itunesArtist(8, "Rema", "R&B/Soul"), itunesArtist(7, "Rema", "Afrobeats")), emptyList(),
+            { HttpResult(200, deezer()) },
+            { HttpResult(200, results(song("Calm Down", "2026-01-01", artistId = 7, genre = "Afrobeats"))) })
+        assertEquals(7L, music.findArtist("ug", "Rema").value!!.id)
+    }
+
+    @Test fun theArtistPageShowsTheArtistsOwnPictureAndGenre() {
+        val featuring = song("Gutujja (feat. Singer)", "2026-01-01", artistId = 99, genre = "Hip-Hop/Rap")
+            .replace("x/100x100bb", "other/100x100bb")
+        val popular = results(featuring, song("Own One", "2026-01-01", genre = "Afrobeats"),
+            song("Own Two", "2026-01-01", genre = "Afrobeats"))
+        val music = OnlineMusic(HttpFetcher {
+            when {
+                "api.deezer.com" in it ->
+                    if ("/top" in it) HttpResult(200, deezerTop("Own One")) else HttpResult(200, deezer(deezerArtist("Singer", hash1, 9, 5)))
+                "entity=album" in it -> HttpResult(200, results())
+                "sort=recent" in it -> HttpResult(200, results())
+                else -> HttpResult(200, popular)
+            }
+        }, MemoryCache(), { 1_000L })
+        val page = music.artist("ug", 7, name = "Singer").value!!
+        assertEquals("Afrobeats", page.genre)
+        assertEquals(photo(hash1), page.picture)
+        // Without a name there is no way to find the photo, and the page still opens.
+        assertEquals("", music.artist("ug", 7).value!!.picture)
     }
 
     @Test fun aFailingPictureServiceNeverFailsTheSearch() {

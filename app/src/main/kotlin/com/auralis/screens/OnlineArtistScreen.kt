@@ -74,12 +74,13 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             var id = known
             var problem: OnlineProblem? = null
             if (id <= 0L) {
-                val found = music.searchArtists(code, name)
-                id = ArtistShelves.match(name, found.value.orEmpty())?.id ?: 0L
+                // The record with songs of its own, not just whichever artist Apple lists first.
+                val found = music.findArtist(code, name)
+                id = found.value?.id ?: 0L
                 problem = found.problem
             }
             if (id <= 0L) id to Loaded<ArtistPage>(null, problem ?: OnlineProblem.UNAVAILABLE, false, code)
-            else id to music.artist(code, id, force)
+            else id to music.artist(code, id, force, name)
         }, failed) { (id, result) ->
             artistId = id
             done(result)
@@ -97,8 +98,10 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         }
         val songs = page.hits + page.latest
         val newest = page.albums.firstOrNull()
-        val picture = page.hits.firstOrNull()?.artUrl ?: newest?.artUrl.orEmpty()
-        val genre = songs.firstOrNull()?.genre.orEmpty()
+        // Only songs the artist recorded may stand for them: a song that just features them wears someone else's cover and genre.
+        val mine = songs.filter { it.artistId == artistId }
+        val picture = page.picture.ifEmpty { mine.firstOrNull { it.artUrl.isNotEmpty() }?.artUrl ?: newest?.artUrl.orEmpty() }
+        val genre = page.genre.ifEmpty { mine.firstOrNull { it.genre.isNotEmpty() }?.genre.orEmpty() }
         val top = page.hits.firstOrNull()
         val buttons = ArrayList<View>()
         if (top != null) buttons.add(app.glassButton("Top song", R.drawable.ic_play, true) { app.playOnline(top) })
