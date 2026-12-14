@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -106,6 +107,12 @@ internal object Library {
         private set
     @Volatile var scanned = false
         private set
+    /** When the last scan finished (elapsed realtime), so coming back to the app can tell how old the list is. */
+    @Volatile var scannedAt = 0L
+        private set
+
+    /** True when no scan has finished yet, or the last one finished more than [ms] ago. */
+    fun olderThan(ms: Long): Boolean = !scanned || SystemClock.elapsedRealtime() - scannedAt > ms
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-scan").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
@@ -126,6 +133,7 @@ internal object Library {
                 val changed = !scanned || visible != data.tracks || result != data.all
                 if (changed) data = LibraryData(result, visible)
                 scanned = true
+                scannedAt = SystemClock.elapsedRealtime()
                 // The engine must know the songs before any cover view asks it for one.
                 MetaEngine.onLibrary(app, raw)
                 LyricsEngine.onLibrary(app, visible)
