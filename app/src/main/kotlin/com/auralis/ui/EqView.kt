@@ -12,7 +12,7 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Ten faders joined by the curve they make. Drag a dot, or sweep sideways from one to draw a shape. */
+/** Ten faders joined by the curve they make. Drag a dot up or down to set that band. */
 internal class EqView(
     context: Context,
     private val onChange: (band: Int, gainDb: Float) -> Unit,
@@ -27,7 +27,6 @@ internal class EqView(
     private var downY = 0f
     private var dragging = false
     private var moved = false
-    private var sweeping = false
     private var grabbed = -1
     private var grabOffset = 0f
     private var touched = -1
@@ -44,7 +43,7 @@ internal class EqView(
         invalidate()
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(250))
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(290))
 
     private val topPad get() = dpf(28f)
     private val bottomPad get() = dpf(30f)
@@ -59,7 +58,7 @@ internal class EqView(
         paint.strokeWidth = dpf(1f)
         paint.color = Theme.c.line
         canvas.drawLine(0f, y(0f), width.toFloat(), y(0f), paint)
-        paint.strokeWidth = dpf(4f)
+        paint.strokeWidth = dpf(5f)
         for (i in gains.indices) canvas.drawLine(x(i), y(SoundPresets.MAX_GAIN_DB), x(i), y(-SoundPresets.MAX_GAIN_DB), paint)
 
         line.reset()
@@ -88,11 +87,11 @@ internal class EqView(
         for (i in gains.indices) {
             val big = i == touched
             paint.color = Theme.c.bg
-            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 11f else 8.5f), paint)
+            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 13f else 10f), paint)
             paint.color = accent
-            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 8f else 5.5f), paint)
+            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 9.5f else 7f), paint)
             paint.typeface = Theme.font(600)
-            paint.textSize = dpf(11f)
+            paint.textSize = dpf(12f)
             paint.color = Theme.c.muted
             canvas.drawText(SoundPresets.BAND_LABELS[i], x(i), height - dpf(9f), paint)
             val v = gains[i].roundToInt()
@@ -144,16 +143,13 @@ internal class EqView(
                 val dy = abs(e.y - downY)
                 if (dx > slop || dy > slop) moved = true
                 if (grabbed < 0) return true
-                if (!dragging && (dx > slop * 1.5f || dy > slop * 1.5f)) {
+                if (!dragging && dy > slop * 1.5f) {
                     dragging = true
-                    sweeping = dx > dy
                     // The dot moves from where it is rather than jumping to the finger.
                     grabOffset = y(gains[grabbed]) - e.y
                 }
-                if (dragging) {
-                    // Up and down stays on the grabbed band; a sideways start draws across bands.
-                    if (sweeping) apply(bandAt(e.x), e.y) else apply(grabbed, e.y + grabOffset)
-                }
+                // Only up and down changes a band; moving sideways does nothing.
+                if (dragging) apply(grabbed, e.y + grabOffset)
             }
             MotionEvent.ACTION_UP -> {
                 // A single tap changes nothing. A double tap on a dot puts that band back to zero.
