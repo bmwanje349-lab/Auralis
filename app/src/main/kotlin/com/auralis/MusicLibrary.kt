@@ -88,7 +88,7 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
 internal class LibraryFilter(context: Context) {
     private val prefs = context.getSharedPreferences("auralis.filter", Context.MODE_PRIVATE)
     var minSeconds: Int
-        get() = prefs.getInt("min_seconds", 30)
+        get() = prefs.getInt("min_seconds", 90)
         set(v) = prefs.edit().putInt("min_seconds", v).apply()
     var hiddenFolders: Set<String>
         get() = prefs.getStringSet("hidden", emptySet())?.toSet() ?: emptySet()
