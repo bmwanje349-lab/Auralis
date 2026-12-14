@@ -65,6 +65,10 @@ class MainActivity : Activity() {
 
     private var tab = TAB_HOME
     private val tabScreens = arrayOfNulls<Screen>(4)
+    private val navIcons = ArrayList<ImageView>()
+    private val navLabels = ArrayList<TextView>()
+    /** Pages that are fading out; each one is taken off the screen when it is gone. */
+    private val leaving = ArrayList<View>()
     private val stack = ArrayList<Screen>()
     private val pending = ArrayList<(PlaybackService) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
@@ -272,6 +276,8 @@ class MainActivity : Activity() {
 
     private fun buildNavigation() {
         navigation.removeAllViews()
+        navIcons.clear()
+        navLabels.clear()
         val items = listOf(R.drawable.ic_home to "Home", R.drawable.ic_library to "Library",
             R.drawable.ic_equalizer to "Sound", R.drawable.ic_search to "Discover")
         items.forEachIndexed { i, (iconRes, name) ->
@@ -280,15 +286,36 @@ class MainActivity : Activity() {
                 if (chosen) background = accentFill(16)
                 setPadding(dp(18), dp(5), dp(18), dp(5))
             }
+            val label = text(name, 11.5f, if (chosen) Theme.c.text else Theme.c.muted, if (chosen) 780 else 600, 1)
+                .apply { gravity = Gravity.CENTER }
+            navIcons.add(image)
+            navLabels.add(label)
             navigation.add(column {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(0, dp(3), 0, dp(3))
                 add(image, dp(60), dp(32))
-                add(text(name, 11.5f, if (chosen) Theme.c.text else Theme.c.muted, if (chosen) 780 else 600, 1)
-                    .apply { gravity = Gravity.CENTER }, MATCH, WRAP, top = 5)
+                add(label, MATCH, WRAP, top = 5)
                 contentDescription = name
                 pressable(null, 18) { selectTab(i) }
             }, 0, WRAP, 1f)
+        }
+    }
+
+    /** Marks the chosen tab without rebuilding the bar, so the tap's ripple is not cut off. */
+    private fun styleNavigation() {
+        if (navIcons.size != 4 || navLabels.size != 4) {
+            buildNavigation()
+            return
+        }
+        navIcons.forEachIndexed { i, image ->
+            val chosen = i == tab
+            image.tint(if (chosen) Color.WHITE else Theme.c.muted)
+            image.background = if (chosen) accentFill(16) else null
+        }
+        navLabels.forEachIndexed { i, label ->
+            val chosen = i == tab
+            label.setTextColor(if (chosen) Theme.c.text else Theme.c.muted)
+            label.typeface = Theme.font(if (chosen) 780 else 600)
         }
     }
 
@@ -303,28 +330,66 @@ class MainActivity : Activity() {
 
     private fun current(): Screen? = stack.lastOrNull() ?: tabScreens[tab]
 
+    private fun dropLeaving(view: View) {
+        if (!leaving.remove(view)) return
+        view.animate().cancel()
+        content.removeView(view)
+        view.alpha = 1f
+        view.translationY = 0f
+    }
+
+    /**
+     * Shows a page. The page that was on show stays until the new one has faded in over it, so the window is
+     * never empty for a frame (that gap was the blink when changing tabs or opening a page).
+     */
     private fun present(screen: Screen, animate: Boolean) {
         sheets.hideKeyboard(content)
         val view = screen.view
-        if (view.parent === content) {
+        if (view.parent === content && view !in leaving) {
             screen.refresh()
             return
         }
-        content.removeAllViews()
-        content.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
+        val outgoing = ArrayList<View>()
+        for (i in 0 until content.childCount) {
+            val child = content.getChildAt(i)
+            if (child !== view && child !in leaving) outgoing.add(child)
+        }
+        for (old in leaving.toList()) if (old !== view) dropLeaving(old)
+        val from: Float
+        if (view.parent === content) {
+            // Back to a page that was still fading out from a moment ago.
+            view.animate().cancel()
+            leaving.remove(view)
+            from = view.alpha
+        } else {
+            content.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
+            from = 0f
+        }
         screen.arrived()
         screen.refresh()
-        if (animate) {
-            view.alpha = 0f
-            view.translationY = dpf(18f)
-            view.animate().alpha(1f).translationY(0f).setDuration(190).start()
+        if (!animate || outgoing.isEmpty()) {
+            view.animate().cancel()
+            view.alpha = 1f
+            view.translationY = 0f
+            outgoing.forEach { content.removeView(it) }
+            return
+        }
+        view.alpha = from
+        view.translationY = dpf(10f) * (1f - from)
+        view.animate().alpha(1f).translationY(0f).setStartDelay(30).setDuration(190)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        for (old in outgoing) {
+            leaving.add(old)
+            old.animate().cancel()
+            old.animate().alpha(0f).translationY(0f).setStartDelay(0).setDuration(130)
+                .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { dropLeaving(old) }.start()
         }
     }
 
     internal fun selectTab(index: Int) {
         tab = index
         stack.clear()
-        buildNavigation()
+        styleNavigation()
         val screen = screenFor(index)
         // The library always opens on Songs, whatever was showing when it was left.
         (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)

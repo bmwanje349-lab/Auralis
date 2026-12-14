@@ -120,6 +120,8 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         add(time, WRAP, WRAP, left = 10)
         more = context.iconButton(R.drawable.ic_more, "More options", Theme.c.muted, 44, 20) {}
         add(more, dp(44), dp(44))
+        // The ripple is made once; binding a row only sets what a tap does.
+        pressable(null, 0) {}
     }
 
     fun bind(track: MusicTrack, current: Boolean, playing: Boolean, numbered: Boolean = false, selected: Boolean? = null) {
@@ -197,7 +199,7 @@ internal class TrackAdapter(
         val track = tracks[position]
         val current = app.currentUri() == track.uri
         row.bind(track, current, current && app.isPlaying(), numbered, selection?.let { track.id in it })
-        row.pressable(null, 0) {
+        row.setOnClickListener {
             val chosen = selection
             if (chosen != null) {
                 if (!chosen.remove(track.id)) chosen.add(track.id)

@@ -14,7 +14,9 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.TransitionDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -39,7 +41,7 @@ internal object CoverArt {
      */
     fun load(context: Context, uri: Uri, px: Int): Bitmap? {
         val albumCover = albumIsReal(context, uri)
-        if (px > 600) {
+        if (px > 800) {
             return embedded(context, uri, px) ?: downloaded(context, uri, px)
                 ?: if (albumCover) thumbnail(context, uri, px) else null
         }
@@ -137,6 +139,8 @@ internal object CoverArt {
 internal class PlaceholderCover(private val seed: String, private val note: Boolean = true) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    /** The drawable's own alpha, so the rings and bars fade with the colours when a cover replaces it. */
+    private var fade = 255
     private val pairs = arrayOf(
         intArrayOf(0xFFFF7A59.toInt(), 0xFF7A2E6E.toInt()), intArrayOf(0xFF8E7CFF.toInt(), 0xFF2A2475.toInt()),
         intArrayOf(0xFF34C8C0.toInt(), 0xFF15496B.toInt()), intArrayOf(0xFFFF5C8D.toInt(), 0xFF5A1E5C.toInt()),
@@ -156,12 +160,12 @@ internal class PlaceholderCover(private val seed: String, private val note: Bool
         val cy = bounds.top + h * (if (h0 / 16 % 2 == 0) 0.88f else 0.12f)
         line.strokeWidth = s * 0.018f
         for (i in 1..5) {
-            line.color = Color.argb(58 - i * 8, 255, 255, 255)
+            line.color = Color.argb((58 - i * 8) * fade / 255, 255, 255, 255)
             canvas.drawCircle(cx, cy, s * 0.2f * i, line)
         }
         if (note) {
             // Five rounded level bars: the Auralis mark.
-            line.color = Color.argb(225, 255, 255, 255)
+            line.color = Color.argb(225 * fade / 255, 255, 255, 255)
             line.strokeWidth = s * 0.052f
             val heights = floatArrayOf(0.12f, 0.26f, 0.40f, 0.22f, 0.14f)
             val x0 = bounds.exactCenterX() - s * 0.18f
@@ -172,7 +176,7 @@ internal class PlaceholderCover(private val seed: String, private val note: Bool
         }
     }
 
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setAlpha(alpha: Int) { fade = alpha; paint.alpha = alpha; invalidateSelf() }
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.OPAQUE
@@ -197,11 +201,18 @@ internal class SquareImage(context: Context) : ImageView(context) {
 
 /** Loads covers in the background and keeps recent ones in memory. */
 internal object Artwork {
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()) {
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024 + 1
     }
     private val missing = HashSet<String>()
-    private val executor = Executors.newFixedThreadPool(3) { r -> Thread(r, "Auralis-art").apply { isDaemon = true } }
+    /**
+     * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
+     * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
+     */
+    private val executor = java.util.concurrent.ThreadPoolExecutor(3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+            override fun offer(e: Runnable): Boolean = offerFirst(e)
+        }) { r -> Thread(r, "Auralis-art").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
     /** What a view was last asked to show. It lives on the view itself, so nothing here keeps a screen alive. */
@@ -214,7 +225,9 @@ internal object Artwork {
 
     private fun keyOf(view: ImageView): String? = (view.tag as? Request)?.key
 
-    private fun bucket(px: Int) = when { px <= 180 -> 160; px <= 420 -> 384; else -> 1080 }
+    // Sizes follow what the screens draw: list rows 160, grid cards 384, detail headers 640, the full player 1080.
+    // A bucket that is too big makes every picture slow to read and fills the cache after a few rows.
+    private fun bucket(px: Int) = when { px <= 200 -> 160; px <= 460 -> 384; px <= 720 -> 640; else -> 1080 }
 
     /** Shows the cover of [uri] in [view]; [seed] picks the placeholder colours. */
     fun bind(view: ImageView, uri: Uri?, seed: String, px: Int, onLoaded: ((Bitmap?) -> Unit)? = null) {
@@ -252,11 +265,22 @@ internal object Artwork {
             }
             main.post {
                 if (keyOf(view) == key) {
-                    if (bitmap != null) view.setImageBitmap(bitmap)
+                    if (bitmap != null) fadeIn(view, bitmap, seed)
                     onLoaded?.invoke(bitmap)
                 }
             }
         }
+    }
+
+    /** A cover that was not ready when the row appeared melts in over its placeholder instead of popping in. */
+    private fun fadeIn(view: ImageView, bitmap: Bitmap, seed: String) {
+        val from = view.drawable ?: PlaceholderCover(seed)
+        val fade = TransitionDrawable(arrayOf(from, BitmapDrawable(view.resources, bitmap)))
+        fade.isCrossFadeEnabled = true
+        view.setImageDrawable(fade)
+        fade.startTransition(150)
+        // Once it has settled the plain picture takes over, so rows that scroll by carry no extra layer.
+        main.postDelayed({ if (view.drawable === fade) view.setImageBitmap(bitmap) }, 180L)
     }
 
     /** A cover was found online for [uri]: forget that it had none and show it wherever it is waiting. Main thread. */

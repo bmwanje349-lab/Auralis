@@ -40,6 +40,15 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var content: FrameLayout
     private lateinit var songCountLabel: TextView
     private lateinit var sortLabel: TextView
+    private var chipViews: List<TextView> = emptyList()
+    private var chipStrip: android.widget.HorizontalScrollView? = null
+    /** Pages that are fading out; each one is taken off the screen when it is gone. */
+    private val leaving = ArrayList<View>()
+    /** The tab on show, so only a real change of tab is faded. */
+    private var shownTab = -1
+    /** What the song list was last sorted from, so coming back to the page does not sort again. */
+    private var sortedFrom: LibraryData? = null
+    private var sortedBy = -1
 
     private val songs: TrackAdapter by lazy {
         TrackAdapter(app, onClick = { i -> seekPlaying = false; app.play(songs.tracks, i) }, onMore = { app.trackMenu(it) },
@@ -155,20 +164,80 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (!::content.isInitialized) return
         leaveSearch()
         stopSelecting()
-        chips.removeAllViews()
-        val views = TABS.mapIndexed { i, name -> app.chip(name, i == tab) { showTab(i) } }
-        val strip = app.strip(20, 8, views)
-        chips.addView(strip)
-        strip.post { strip.scrollTo((views[tab].left - app.dp(40)).coerceAtLeast(0), 0) }
-        content.removeAllViews()
-        content.addView(when (tab) {
+        styleChips()
+        val page: View = when (tab) {
             SONGS -> songsPage
             ALBUMS -> albumGrid
             PLAYLISTS -> playlistPage
             else -> groupList
-        })
+        }
+        if (page.parent === content && page !in leaving) {
+            page.animate().cancel()
+            if (shownTab != tab) {
+                // Artists, Folders and Genres share one list: the new contents fade in rather than cut in.
+                page.alpha = 0.4f
+                page.animate().alpha(1f).setDuration(170).start()
+            } else page.alpha = 1f
+        } else showPage(page)
+        shownTab = tab
         refresh()
         if (tab == ARTISTS || tab == FOLDERS || tab == GENRES) groupList.setSelection(0)
+    }
+
+    /** The chips are made once and only restyled, so choosing a tab never rebuilds the strip. */
+    private fun styleChips() {
+        val first = chipViews.isEmpty()
+        if (first) {
+            chipViews = TABS.mapIndexed { i, name -> app.chip(name, i == tab) { showTab(i) } }
+            val strip = app.strip(20, 8, chipViews)
+            chipStrip = strip
+            chips.addView(strip)
+        } else {
+            chipViews.forEachIndexed { i, chip ->
+                val on = i == tab
+                chip.setTextColor(if (on) Theme.c.onAccent else Theme.c.text)
+                chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.raised, 19), 19) { showTab(i) }
+            }
+        }
+        val strip = chipStrip ?: return
+        strip.post {
+            val x = (chipViews[tab].left - app.dp(40)).coerceAtLeast(0)
+            if (first) strip.scrollTo(x, 0) else strip.smoothScrollTo(x, 0)
+        }
+    }
+
+    /** Puts [page] on show; whatever was showing stays until the page has faded in over it, so nothing blinks. */
+    private fun showPage(page: View) {
+        page.animate().cancel()
+        leaving.remove(page)
+        val outgoing = ArrayList<View>()
+        for (i in 0 until content.childCount) {
+            val child = content.getChildAt(i)
+            if (child !== page && child !in leaving) outgoing.add(child)
+        }
+        for (old in leaving.toList()) dropLeaving(old)
+        val from = if (page.parent === content) page.alpha else 0f
+        if (page.parent !== content) content.addView(page)
+        if (outgoing.isEmpty()) {
+            page.alpha = 1f
+            return
+        }
+        page.alpha = from
+        page.animate().alpha(1f).setStartDelay(20).setDuration(170)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        for (old in outgoing) {
+            leaving.add(old)
+            old.animate().cancel()
+            old.animate().alpha(0f).setStartDelay(0).setDuration(120)
+                .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { dropLeaving(old) }.start()
+        }
+    }
+
+    private fun dropLeaving(view: View) {
+        if (!leaving.remove(view)) return
+        view.animate().cancel()
+        content.removeView(view)
+        view.alpha = 1f
     }
 
     override fun refresh() {
@@ -181,21 +250,25 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         when (tab) {
             SONGS -> {
                 val sort = app.prefs.songSort.coerceIn(0, SORTS.lastIndex)
-                val sorted = when (sort) {
-                    1 -> data.tracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-                    2 -> data.tracks.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }))
-                    3 -> data.recentlyAdded
-                    4 -> data.tracks.sortedByDescending { it.durationMs }
-                    5 -> data.tracks.sortedByDescending { it.title.lowercase() }
-                    else -> data.tracks.sortedBy { it.title.lowercase() }
-                }
-                songs.submit(sorted, when (sort) {
-                    0 -> { t -> t.title }
-                    1 -> { t -> t.artist }
-                    2 -> { t -> t.album }
-                    5 -> { t -> t.title }
-                    else -> null
-                })
+                if (sortedFrom !== data || sortedBy != sort) {
+                    sortedFrom = data
+                    sortedBy = sort
+                    val sorted = when (sort) {
+                        1 -> data.tracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+                        2 -> data.tracks.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }))
+                        3 -> data.recentlyAdded
+                        4 -> data.tracks.sortedByDescending { it.durationMs }
+                        5 -> data.tracks.sortedByDescending { it.title.lowercase() }
+                        else -> data.tracks.sortedBy { it.title.lowercase() }
+                    }
+                    songs.submit(sorted, when (sort) {
+                        0 -> { t -> t.title }
+                        1 -> { t -> t.artist }
+                        2 -> { t -> t.album }
+                        5 -> { t -> t.title }
+                        else -> null
+                    })
+                } else songs.notifyDataSetChanged()
                 songList
                 songCountLabel.text = if (data.tracks.isEmpty()) emptyText() else songCount(data.tracks.size)
                 sortLabel.text = SORTS[sort]
@@ -330,7 +403,10 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         header.visibility = View.GONE
         chips.visibility = View.GONE
         searchBar.visibility = View.VISIBLE
+        for (old in leaving.toList()) dropLeaving(old)
         content.removeAllViews()
+        searchList.animate().cancel()
+        searchList.alpha = 1f
         content.addView(searchList)
         field.setText("")
         field.requestFocus()
@@ -518,6 +594,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         private var starts = IntArray(0)
 
         fun submit(next: List<TrackGroup>, nextKind: GroupKind) {
+            if (items === next && kind == nextKind) return
             items = next
             kind = nextKind
             val found = LinkedHashMap<String, Int>()
@@ -537,26 +614,36 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         override fun getPositionForSection(section: Int) = if (starts.isEmpty()) 0 else starts[section.coerceIn(0, starts.lastIndex)]
         override fun getSectionForPosition(position: Int) = starts.indexOfLast { it <= position }.coerceAtLeast(0)
 
+        override fun getViewTypeCount(): Int = GroupKind.values().size
+        override fun getItemViewType(position: Int): Int = kind.ordinal
+
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val g = items[position]
-            val cover: View = when (kind) {
-                GroupKind.ARTIST -> app.cover(g.cover, 56, 28)
-                GroupKind.ALBUM -> app.cover(g.cover, 56, 12)
-                GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
-                    .apply { tint(Theme.c.accent) }
-                GroupKind.GENRE -> ImageView(app).apply { roundCorners(14); setImageDrawable(PlaceholderCover(g.name, false)) }
+            val row = (convertView as? GroupRow)?.takeIf { it.kind == kind } ?: GroupRow(kind)
+            when (kind) {
+                GroupKind.ARTIST, GroupKind.ALBUM ->
+                    Artwork.bind(row.cover, g.cover?.uri, g.cover?.album ?: "Auralis", app.dp(56))
+                GroupKind.GENRE -> if (row.cover.tag != g.name) {
+                    row.cover.tag = g.name
+                    row.cover.setImageDrawable(PlaceholderCover(g.name, false))
+                }
+                GroupKind.FOLDER -> Unit
             }
-            val subtitle = if (kind == GroupKind.FOLDER) "${g.subtitle} · ${shortFolder(g.key)}" else g.subtitle
-            return app.groupRow(cover, g.name, subtitle) { app.openGroup(g, kind) }.apply {
-                layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
-                setOnLongClickListener { app.groupMenu(g, kind); true }
-            }
+            row.title.text = g.name
+            row.subtitle.text = if (kind == GroupKind.FOLDER) "${g.subtitle} · ${shortFolder(g.key)}" else g.subtitle
+            row.setOnClickListener { app.openGroup(g, kind) }
+            row.setOnLongClickListener { app.groupMenu(g, kind); true }
+            return row
         }
     }
 
     private inner class AlbumAdapter : BaseAdapter() {
         private var items: List<TrackGroup> = emptyList()
-        fun submit(next: List<TrackGroup>) { items = next; notifyDataSetChanged() }
+        fun submit(next: List<TrackGroup>) {
+            if (items === next) return
+            items = next
+            notifyDataSetChanged()
+        }
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
@@ -564,10 +651,11 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val card = convertView as? AlbumCard ?: AlbumCard()
             val g = items[position]
-            Artwork.bind(card.art, g.cover?.uri, g.name, app.dp(180))
+            // A grid card is read at 384 px: sharp enough, and quick to load and to keep.
+            Artwork.bind(card.art, g.cover?.uri, g.name, app.dp(140))
             card.title.text = g.name
             card.subtitle.text = g.subtitle
-            card.pressable(null, 16) { app.openGroup(g, GroupKind.ALBUM) }
+            card.setOnClickListener { app.openGroup(g, GroupKind.ALBUM) }
             card.setOnLongClickListener { app.groupMenu(g, GroupKind.ALBUM); true }
             return card
         }
@@ -584,6 +672,35 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             add(art, MATCH, WRAP)
             add(title, top = 10)
             add(subtitle, top = 4, bottom = 4)
+            pressable(null, 16) {}
+        }
+    }
+
+    /** One row of the Artists, Folders and Genres lists. It is reused while scrolling, so its cover is not rebuilt each time. */
+    private inner class GroupRow(val kind: GroupKind) : LinearLayout(app) {
+        val cover: ImageView = when (kind) {
+            GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28) }
+            GroupKind.ALBUM -> ImageView(app).apply { roundCorners(12) }
+            GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
+                .apply { tint(Theme.c.accent) }
+            GroupKind.GENRE -> ImageView(app).apply { roundCorners(14) }
+        }
+        val title = app.text("", 15f, Theme.c.text, 600, 1)
+        val subtitle = app.text("", 12.5f, Theme.c.muted, 400, 1)
+
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(app.dp(20), app.dp(8), app.dp(6), app.dp(8))
+            minimumHeight = app.dp(72)
+            layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
+            add(cover, app.dp(56), app.dp(56), right = 14)
+            add(app.column {
+                add(title)
+                add(subtitle, top = 5)
+            }, 0, WRAP, 1f)
+            add(app.icon(R.drawable.ic_chevron, Theme.c.muted), app.dp(18), app.dp(18), left = 8, right = 14)
+            pressable(null, 0) {}
         }
     }
 }
