@@ -103,10 +103,11 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         val picture = page.picture.ifEmpty { mine.firstOrNull { it.artUrl.isNotEmpty() }?.artUrl ?: newest?.artUrl.orEmpty() }
         val genre = page.genre.ifEmpty { mine.firstOrNull { it.genre.isNotEmpty() }?.genre.orEmpty() }
         val top = page.hits.firstOrNull()
+        val title = page.name.ifEmpty { name }
         val buttons = ArrayList<View>()
         if (top != null) buttons.add(app.glassButton("Top song", R.drawable.ic_play, true) { app.playOnline(top) })
-        buttons.add(app.glassButton("YouTube", R.drawable.ic_search, false) { app.findOnYouTube(name) })
-        body.add(app.heroCard(picture, name, genre.ifEmpty { "ARTIST" }.uppercase(), name,
+        buttons.add(app.glassButton("YouTube", R.drawable.ic_search, false) { app.findOnYouTube(title) })
+        body.add(app.heroCard(picture, title, genre.ifEmpty { "ARTIST" }.uppercase(), title,
             if (result.stale) "Saved copy · no connection" else "Latest songs and greatest hits", 280, buttons) {
             if (top != null) app.playOnline(top)
         }, MATCH, app.dp(280), left = 20, right = 20, top = 8)
@@ -133,9 +134,11 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             body.add(app.sectionTitle("Greatest hits"))
             page.hits.forEachIndexed { i, song -> addRow(song, i + 1) }
         }
-        if (page.albums.size > 1) {
-            body.add(app.sectionTitle("Albums and singles"))
-            body.add(app.strip(20, 14, page.albums.take(30).map { album ->
+        val (singles, full) = page.albums.partition { ArtistShelves.isSingle(it) }
+        for ((heading, releases) in listOf("Albums" to full, "Singles and EPs" to singles)) {
+            if (releases.isEmpty()) continue
+            body.add(app.sectionTitle(heading))
+            body.add(app.strip(20, 14, releases.take(30).map { album ->
                 app.onlineCard(album.artUrl, album.title, album.released.take(4), 128) { openAlbum(album) }
             }))
         }
@@ -143,11 +146,16 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             body.add(app.sectionTitle("More songs"))
             page.more.forEach { addRow(it, null) }
         }
+        if (page.features.isNotEmpty()) {
+            body.add(app.sectionTitle("Appears on"))
+            // These are other artists' songs, so each row says whose.
+            page.features.forEach { addRow(it, null, fromArtist = false) }
+        }
         body.add(app.onlineCredit())
     }
 
-    private fun addRow(song: OnlineSong, rank: Int?) {
-        val row = OnlineRow(app, song, rank, fromArtist = true)
+    private fun addRow(song: OnlineSong, rank: Int?, fromArtist: Boolean = true) {
+        val row = OnlineRow(app, song, rank, fromArtist)
         rows.add(row)
         body.add(row.view)
     }

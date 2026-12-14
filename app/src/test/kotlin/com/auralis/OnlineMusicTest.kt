@@ -400,4 +400,43 @@ class OnlineMusicTest {
         assertEquals("Singer", result.value!!.artists[0].name)
         assertTrue(result.value!!.pictures.isEmpty())
     }
+
+    private fun by(artist: String, title: String, artistId: Long = 7, released: String = "2020-01-01") =
+        OnlineSong(1, title, artist, artistId, "", "", "", "", "", released)
+
+    @Test fun greatestHitsFollowRealPopularity() {
+        val songs = listOf(by("Singer", "Deep Cut"), by("Singer", "Smash"), by("Singer", "Unknown"))
+        val page = ArtistShelves.arrange(songs, emptyList(), emptyList(), 7, "Singer",
+            mapOf(SongNames.title("Smash") to 900, SongNames.title("Deep Cut") to 100))
+        assertEquals(listOf("Smash", "Deep Cut", "Unknown"), page.hits.map { it.title })
+    }
+
+    @Test fun someoneElsesSongsAreNotTheArtistsHits() {
+        val songs = listOf(by("Other", "Guest Spot (feat. Singer)", 99), by("Singer", "Mine"),
+            by("Singer & Friend", "Duet"), by("Band, Another, Singer", "Crowd", 99))
+        val page = ArtistShelves.arrange(songs, emptyList(), emptyList(), 7, "Singer")
+        assertEquals(listOf("Mine", "Duet"), page.hits.map { it.title })
+        assertEquals(listOf("Guest Spot (feat. Singer)", "Crowd"), page.features.map { it.title })
+    }
+
+    @Test fun aReissueDoesNotMakeAnOldSongNew() {
+        val page = ArtistShelves.arrange(listOf(by("Singer", "Old (Instrumental)", released = "2026-01-01"),
+            by("Singer", "Old", released = "2015-01-01"), by("Singer", "Fresh", released = "2025-01-01")),
+            emptyList(), emptyList(), 7, "Singer")
+        assertEquals(listOf("Fresh", "Old"), page.latest.map { it.title })
+    }
+
+    @Test fun onlyTheArtistsOwnReleasesAreListed() {
+        fun album(id: Long, title: String, artist: String) = OnlineAlbum(id, title, artist, "", "", "2020-01-01", 1)
+        val page = ArtistShelves.arrange(emptyList(), emptyList(), listOf(album(1, "Record", "Singer"),
+            album(2, "Theirs (feat. Singer) - Single", "Other"), album(3, "Song - Single", "Singer"),
+            album(4, "Song (Instrumental) - Single", "Singer")), 7, "Singer")
+        assertEquals(listOf(1L, 3L), page.albums.map { it.id }.sorted())
+    }
+
+    @Test fun namesWithCommasStillLeadTheirOwnSongs() {
+        assertTrue(ArtistCredits.leads("Tyler, The Creator & Guest", "Tyler, The Creator"))
+        assertTrue(!ArtistCredits.leads("Tyler, The Creator", "Tyler"+" Childers"))
+        assertTrue(!ArtistCredits.names("Remady", "Rema"))
+    }
 }

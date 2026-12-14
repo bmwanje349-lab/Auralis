@@ -50,9 +50,13 @@ internal class ArtistPage(
     /** The artist's own photo, or empty when it could not be shown to be theirs. */
     val picture: String = "",
     /** What the artist's own songs mostly are, or empty when they say nothing. */
-    val genre: String = ""
+    val genre: String = "",
+    /** Other artists' songs that this artist is a guest on. */
+    val features: List<OnlineSong> = emptyList(),
+    /** The name on the artist's own record, or empty when not known. */
+    val name: String = ""
 ) {
-    val isEmpty get() = latest.isEmpty() && hits.isEmpty() && albums.isEmpty()
+    val isEmpty get() = latest.isEmpty() && hits.isEmpty() && albums.isEmpty() && features.isEmpty()
 }
 
 internal enum class OnlineProblem { OFFLINE, BUSY, UNAVAILABLE }
@@ -322,6 +326,36 @@ internal object ArtistNames {
     fun same(a: String, b: String): Boolean = plain(a).let { it.isNotEmpty() && it == plain(b) }
 }
 
+/** Who a song or release belongs to: the artist leading it, or a guest on someone else's. */
+internal object ArtistCredits {
+    private val marks = Regex("\\p{Mn}+")
+    private val guests = Regex("(?:\\bfeat\\.?|\\bft\\.|\\bfeaturing|[(\\[]with)\\s+([^)\\]]+)")
+    private const val AFTER = "(?=$|\\s*,|\\s*&|\\s+x\\s|\\s*[(\\[]|\\s+feat\\b|\\s+ft\\b|\\s+featuring\\b)"
+    private const val BEFORE = "(?:^|,\\s*|&\\s*|\\sx\\s+|\\bfeat\\.?\\s+|\\bft\\.?\\s+|\\bfeaturing\\s+)"
+
+    private fun fold(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").lowercase().trim()
+
+    /** True when [name] is one of the artists written in [credit]. */
+    fun names(credit: String, name: String): Boolean = ArtistNames.same(credit, name) ||
+        (name.isNotBlank() && Regex(BEFORE + Regex.escape(fold(name)) + AFTER).containsMatchIn(fold(credit)))
+
+    /** True when [name] is written first in [credit], or is one half of a duet ("A & B"). */
+    fun leads(credit: String, name: String): Boolean {
+        if (ArtistNames.same(credit, name)) return true
+        if (name.isBlank()) return false
+        val all = fold(credit)
+        val wanted = fold(name)
+        if (Regex("^" + Regex.escape(wanted) + AFTER).containsMatchIn(all)) return true
+        val parts = all.split(" & ")
+        return parts.size == 2 && ',' !in parts[0] && parts[1] == wanted
+    }
+
+    /** True when the song's title says [name] is a guest on it. */
+    fun guestInTitle(title: String, name: String): Boolean =
+        guests.findAll(fold(title)).any { names(it.groupValues[1], name) }
+}
+
 internal object ArtistResults {
     /** 0: the same name, 1: begins the same way, 2: has every word that was typed, 3: has little to do with it. */
     private fun closeness(term: String, name: String): Int {
@@ -400,6 +434,16 @@ internal object ArtistPictures {
             .sortedByDescending { it.fans }
     }.getOrDefault(emptyList())
 
+    /** How popular each song in a Deezer top songs answer is, by [SongNames.title]; higher is more popular. */
+    fun ranks(body: String): Map<String, Int> = runCatching {
+        val found = HashMap<String, Int>()
+        for (track in objects(JSONObject(body).optJSONArray("data"))) {
+            val title = SongNames.title(track.optString("title", ""))
+            if (title.isNotEmpty()) found[title] = maxOf(found[title] ?: 0, track.optInt("rank", 0))
+        }
+        found
+    }.getOrDefault(emptyMap<String, Int>())
+
     /**
      * True when a Deezer top songs answer holds one of the songs in [titles] (as [SongNames.title] writes them).
      * Two people with one name do not share a song, so this is what shows that the photo is of the right one.
@@ -414,21 +458,51 @@ internal object ArtistPictures {
 }
 
 internal object ArtistShelves {
+    private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
+    private val remix = Regex("\\b(remix|live|version)\\b", RegexOption.IGNORE_CASE)
+    private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
+
+    fun isSingle(album: OnlineAlbum): Boolean = single.containsMatchIn(album.title)
+
+    private fun isOwn(song: OnlineSong, artistId: Long, name: String): Boolean = when {
+        name.isBlank() -> artistId <= 0L || song.artistId == artistId
+        ArtistCredits.guestInTitle(song.title, name) -> false
+        else -> song.artistId == artistId || ArtistCredits.leads(song.artist, name)
+    }
+
+    /** One entry per song: the plain version, dated when the song first came out. */
+    private fun unique(songs: List<OnlineSong>): List<OnlineSong> =
+        songs.groupBy { SongNames.title(it.title) }.values.map { versions ->
+            val best = versions.minByOrNull {
+                if (otherVersion.containsMatchIn(it.title)) 2 else if (remix.containsMatchIn(it.title)) 1 else 0
+            }!!
+            // A compilation or reissue must not make an old song look new.
+            val first = versions.map { it.released }.filter { it.isNotEmpty() }.minOrNull().orEmpty()
+            best.copy(released = first)
+        }
+
     /**
-     * [popular] arrives in Apple's popularity order and gives the greatest hits; [recent] adds new songs
-     * that are not popular yet. The same song released twice is shown once.
+     * [popular] arrives in Apple's order and [recent] adds new songs that are not popular yet. [ranks] is how
+     * popular each title really is; songs it does not know keep their order after the ones it does. Only songs
+     * the artist leads are hits, latest or more; songs they are a guest on are listed apart.
      */
-    fun arrange(popular: List<OnlineSong>, recent: List<OnlineSong>, albums: List<OnlineAlbum>): ArtistPage {
-        val unique = LinkedHashMap<String, OnlineSong>()
-        for (song in popular + recent) unique.putIfAbsent(SongNames.title(song.title), song)
-        val all = unique.values.toList()
+    fun arrange(popular: List<OnlineSong>, recent: List<OnlineSong>, albums: List<OnlineAlbum>,
+                artistId: Long = 0L, name: String = "", ranks: Map<String, Int> = emptyMap()): ArtistPage {
+        val (mine, guest) = (popular + recent).partition { isOwn(it, artistId, name) }
+        val all = unique(mine)
         val latest = all.filter { it.released.isNotEmpty() }.sortedByDescending { it.released }.take(8)
-        val hits = all.take(10)
+        val hits = all.sortedByDescending { ranks[SongNames.title(it.title)] ?: -1 }.take(10)
         val shown = (latest + hits).map { SongNames.title(it.title) }.toSet()
+        val releases = albums
+            .filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
+            .sortedBy { if (otherVersion.containsMatchIn(it.title)) 1 else 0 }
+            .distinctBy { SongNames.title(it.title.replace(single, "")) to isSingle(it) }
+            .sortedByDescending { it.released }
         return ArtistPage(
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
-            albums.distinctBy { it.title.lowercase() }.sortedByDescending { it.released }
+            releases,
+            features = unique(guest).take(20)
         )
     }
 
@@ -609,17 +683,20 @@ internal class OnlineMusic(
      * The Deezer photo of the artist called [name], or empty. Names are shared by many people, so a Deezer artist
      * is used only when its top songs include one of the artist's own songs [own]: a wrong face is worse than none.
      */
-    private fun deezerPhoto(name: String, own: List<OnlineSong>): String {
+    private fun deezerPhoto(name: String, own: List<OnlineSong>): String = deezerMatch(name, own)?.first.orEmpty()
+
+    /** The photo and top songs answer of the Deezer artist shown to be this one, or null. */
+    private fun deezerMatch(name: String, own: List<OnlineSong>): Pair<String, String>? {
         val titles = own.map { SongNames.title(it.title) }.filter { it.length >= 3 }.toSet()
-        if (titles.isEmpty()) return ""
+        if (titles.isEmpty()) return null
         val search = page("$photos/search/artist?" + Urls.query("q" to name, "limit" to "8"), PHOTO_MS, false) { ArtistPictures.valid(it) }
         val candidates = search.body?.let { ArtistPictures.candidates(name, it) }.orEmpty().take(3)
         for (candidate in candidates) {
             val top = page("$photos/artist/${candidate.id}/top?limit=50", PHOTO_MS, false) { ArtistPictures.valid(it) }
             val body = top.body ?: continue
-            if (ArtistPictures.sharesASong(titles, body)) return candidate.picture
+            if (ArtistPictures.sharesASong(titles, body)) return candidate.picture to body
         }
-        return ""
+        return null
     }
 
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
@@ -651,18 +728,36 @@ internal class OnlineMusic(
     }
 
     fun artist(country: String, id: Long, force: Boolean = false, name: String = ""): Loaded<ArtistPage> {
-        val popular = list(country, "lookup?id=$id&entity=song&limit=100", ARTIST_MS, force, ItunesParser::songs)
+        val lookup = "lookup?id=$id&entity=song&limit=200"
+        val popular = list(country, lookup, ARTIST_MS, force, ItunesParser::songs)
         if (popular.value == null) return Loaded(null, popular.problem, false, popular.country)
         // Not sold in this country: the artist's page is still worth showing from the US store.
         if (popular.value.isEmpty() && popular.country != FALLBACK) return artist(FALLBACK, id, force, name)
         val store = popular.country
+        // A name from a chart can be a whole credit ("A & B"); the artist's own record, in the same answer, is exact.
+        val known = list(store, lookup, ARTIST_MS, false, ItunesParser::artists).value
+            ?.firstOrNull { it.id == id }?.name ?: name
         val recent = list(store, "lookup?id=$id&entity=song&limit=40&sort=recent", ARTIST_MS, force, ItunesParser::songs)
-        val albums = list(store, "lookup?id=$id&entity=album&limit=60&sort=recent", ARTIST_MS, force, ItunesParser::albums)
-        val arranged = ArtistShelves.arrange(popular.value, recent.value.orEmpty(), albums.value.orEmpty())
+        val albums = list(store, "lookup?id=$id&entity=album&limit=200&sort=recent", ARTIST_MS, force, ItunesParser::albums)
+        // A search by artist name comes back roughly most popular first, which a lookup by id does not.
+        val searched = if (known.isEmpty()) emptyList() else {
+            val ids = popular.value.map { it.id }.toSet()
+            list(store, "search?" + Urls.query("term" to known, "media" to "music", "entity" to "song",
+                "attribute" to "artistTerm", "limit" to "200"), ARTIST_MS, force, ItunesParser::songs)
+                .value.orEmpty()
+                // Someone else with the same name is not this artist.
+                .filter {
+                    it.artistId == id || it.id in ids ||
+                        (!ArtistNames.same(it.artist, known) && ArtistCredits.names(it.artist, known))
+                }
+        }
         // Only the songs the artist recorded say who they are; a song that features them wears someone else's cover and genre.
-        val own = (popular.value + recent.value.orEmpty()).filter { it.artistId == id }
-        val picture = if (name.isEmpty()) "" else runCatching { deezerPhoto(name, own) }.getOrDefault("")
-        val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums, picture, ArtistGenres.pick(own, ""))
+        val own = (searched + popular.value + recent.value.orEmpty()).filter { it.artistId == id }.distinct()
+        val match = if (known.isEmpty()) null else runCatching { deezerMatch(known, own) }.getOrNull()
+        val arranged = ArtistShelves.arrange(searched + popular.value, recent.value.orEmpty(), albums.value.orEmpty(),
+            id, known, match?.let { ArtistPictures.ranks(it.second) }.orEmpty())
+        val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums,
+            match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known)
         return Loaded(page, null, popular.stale, store, failure = popular.failure)
     }
 
