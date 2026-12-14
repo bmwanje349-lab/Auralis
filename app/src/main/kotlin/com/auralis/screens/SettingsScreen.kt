@@ -161,8 +161,8 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         section("Library") {
             val filter = LibraryFilter(app)
             label("Hide short clips", "Keeps ringtones and voice notes out of your music")
-            val lengths = intArrayOf(0, 30, 60, 120)
-            add(app.strip(0, 8, arrayOf("Show all", "Under 30 s", "Under 1 min", "Under 2 min").mapIndexed { i, name ->
+            val lengths = intArrayOf(0, 30, 60, 90, 120)
+            add(app.strip(0, 8, arrayOf("Show all", "Under 30 s", "Under 1 min", "Under 1:30", "Under 2 min").mapIndexed { i, name ->
                 app.chip(name, filter.minSeconds == lengths[i]) {
                     filter.minSeconds = lengths[i]
                     app.rescan(false)
