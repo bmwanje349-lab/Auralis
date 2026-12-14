@@ -30,13 +30,6 @@ internal class GameStats(
 }
 
 /**
- * How a tap is graded from how late it is for the tile's beat (negative when early): 0 perfect, 1 great, 2 good.
- * A tile may be taken anywhere on screen, so an early tap that is not on the beat still counts as great.
- */
-internal fun tapGrade(lateMs: Double, perfectMs: Int, greatMs: Int): Int =
-    if (abs(lateMs) <= perfectMs) 0 else if (lateMs <= greatMs) 1 else 2
-
-/**
  * The game itself: falling tiles, taps, scoring and every light and spark. It draws everything with the canvas and
  * allocates nothing while a round is running, so a long round never stutters on garbage collection.
  */
@@ -359,13 +352,14 @@ internal class GameView(context: Context) : View(context) {
         state[best] = 1
         judged++
         val late = at - times[best]
+        val bestGap = abs(late)
         val tileY = (hitY - (times[best] - at).toFloat() * pxPerMs).coerceIn(tileH / 2f, hitY)
         val base: Int
         val label: String
         val colour: Int
-        when (tapGrade(late, perfectWindow, greatWindow)) {
-            0 -> { base = 100; label = "PERFECT"; colour = Color.WHITE; perfect++ }
-            1 -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
+        when {
+            bestGap <= perfectWindow -> { base = 100; label = "PERFECT"; colour = Color.WHITE; perfect++ }
+            late <= greatWindow -> { base = 70; label = "GREAT"; colour = laneBright[lane]; great++ }
             else -> { base = 40; label = "GOOD"; colour = laneColor[lane]; good++ }
         }
         combo++

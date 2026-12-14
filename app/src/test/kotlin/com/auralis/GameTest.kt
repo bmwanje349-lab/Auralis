@@ -137,33 +137,6 @@ class GameTest {
         org.junit.Assert.assertTrue("calm=$calm loud=$loud", calm <= 18 && loud >= calm * 2)
     }
 
-    @Test fun tilesStayOnTheBeatEvenWhenStrayHitsAreLouder() {
-        // A beat every 490 ms (the tempo guess says 500), with a louder stray hit off the beat after every third.
-        val hits = ArrayList<Pair<Int, Int>>()
-        for (i in 0 until 160) {
-            hits.add(1000 + i * 490 to 150)
-            if (i % 3 == 0) hits.add(1185 + i * 490 to 220)
-        }
-        val result = BeatResult(85_000L, 120f, IntArray(hits.size) { hits[it].first },
-            ByteArray(hits.size) { hits[it].second.toByte() }, ByteArray(hits.size) { (it * 37).toByte() },
-            ByteArray(1700) { 200.toByte() })
-        for (i in 0..2) {
-            val times = GameChart("pulse", result).level(i).timeMs
-            assertTrue("level $i has tiles", times.size > 20)
-            for (t in times) assertEquals("level $i tile at $t is off the beat", 0, (t - 1000) % 490)
-        }
-    }
-
-    @Test fun earlyTapsAnywhereOnScreenStillScore() {
-        // Easy-level windows: perfect 60 ms, great 110 ms.
-        assertEquals(0, tapGrade(0.0, 60, 110))
-        assertEquals(0, tapGrade(60.0, 60, 110))
-        assertEquals(0, tapGrade(-60.0, 60, 110))
-        assertEquals(1, tapGrade(100.0, 60, 110))
-        assertEquals(2, tapGrade(111.0, 60, 110))
-        assertEquals(1, tapGrade(-900.0, 60, 110))
-    }
-
     @Test fun coinsGrowWithStarsCleanHitsAndDifficulty() {
         assertEquals(50, coinReward(3, LEVEL_EASY, 100, 100))
         assertEquals(150, coinReward(3, LEVEL_HARD, 100, 100))

@@ -736,19 +736,6 @@ class PlaybackService : Service() {
         val relative = (frames - s.outputHeadStartFrames).coerceAtLeast(0L)
         return s.startPositionMs + relative * 1000L / s.sampleRate.coerceAtLeast(1)
     }
-    /**
-     * How long after a frame is counted by [playbackPositionMs] it is actually heard (mixer, device, Bluetooth), in
-     * milliseconds. 0 when the phone cannot say. The game uses it so the tiles land on the sound, not before it.
-     */
-    fun outputLatencyMs(): Int {
-        val track = outputTrack ?: return 0
-        val rate = (session?.sampleRate ?: return 0).coerceAtLeast(1)
-        val stamp = android.media.AudioTimestamp()
-        if (!track.getTimestamp(stamp)) return 0
-        val heardFrames = stamp.framePosition + (System.nanoTime() - stamp.nanoTime) * rate / 1_000_000_000L
-        val countedFrames = track.playbackHeadPosition.toLong() and 0xffffffffL
-        return ((countedFrames - heardFrames) * 1000L / rate).toInt().coerceIn(0, 400)
-    }
     fun playbackDurationMs(): Long = session?.durationMs ?: 0L
 
     fun getTransitionSettings(): PowerampTransitionSettings = transitionSettings
