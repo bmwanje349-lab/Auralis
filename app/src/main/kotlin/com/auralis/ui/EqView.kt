@@ -12,7 +12,7 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Ten faders joined by the curve they make. Drag a dot up or down to set that band. */
+/** Ten faders joined by the curve they make. Drag a dot up or down, or tap a band to move its dot there. */
 internal class EqView(
     context: Context,
     private val onChange: (band: Int, gainDb: Float) -> Unit,
@@ -28,6 +28,7 @@ internal class EqView(
     private var dragging = false
     private var moved = false
     private var grabbed = -1
+    private var tapBand = -1
     private var grabOffset = 0f
     private var touched = -1
     private var lastTapAt = 0L
@@ -134,6 +135,8 @@ internal class EqView(
                 moved = false
                 grabbed = dotAt(e.x, e.y)
                 touched = grabbed
+                // Off a dot but on a band's track, a tap moves that band's dot to the finger.
+                tapBand = if (grabbed < 0 && e.y >= topPad - dpf(12f) && e.y <= height - bottomPad + dpf(12f)) bandAt(e.x) else -1
                 // Off the dots the page keeps the gesture, so scrolling past does not change the sound.
                 if (grabbed >= 0) parent.requestDisallowInterceptTouchEvent(true)
                 invalidate()
@@ -152,7 +155,9 @@ internal class EqView(
                 if (dragging) apply(grabbed, e.y + grabOffset)
             }
             MotionEvent.ACTION_UP -> {
-                // A single tap changes nothing. A double tap on a dot puts that band back to zero.
+                if (grabbed < 0 && tapBand >= 0 && !moved) apply(tapBand, e.y)
+                tapBand = -1
+                // Tapping a dot itself changes nothing. A double tap on a dot puts that band back to zero.
                 if (grabbed >= 0 && !moved) {
                     if (grabbed == lastTapBand && e.eventTime - lastTapAt < 320) {
                         set(grabbed, 0f)
