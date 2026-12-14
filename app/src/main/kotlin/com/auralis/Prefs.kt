@@ -32,8 +32,8 @@ internal class Prefs(context: Context) {
 
     /** What this phone really does at each speed, learned while playing ("110=0.93;90=1.02"). */
     var speedTrims: String
-        get() = p.getString("speed_trims", "")!!
-        set(v) = p.edit().putString("speed_trims", v).apply()
+        get() = p.getString("speed_trims_v2", "")!!
+        set(v) = p.edit().putString("speed_trims_v2", v).apply()
     var libraryTab: Int
         get() = p.getInt("library_tab", 0)
         set(v) = p.edit().putInt("library_tab", v).apply()
