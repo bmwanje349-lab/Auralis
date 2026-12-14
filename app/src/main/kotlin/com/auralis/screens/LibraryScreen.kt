@@ -43,6 +43,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var subtitle: TextView
     private var wash: android.graphics.drawable.Drawable? = null
     private var edgeOn = false
+    /** The page on show. Kept here because the scroll listener fires the moment it is attached, while the page is still being built. */
+    private var shownPage: View? = null
     private lateinit var content: FrameLayout
     private lateinit var songCountLabel: TextView
     private lateinit var sortLabel: TextView
@@ -169,13 +171,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     /** The fade under the tabs only shows once the page has scrolled, so the first row is never dimmed. */
     private fun updateEdge() {
         if (!::fade.isInitialized) return
-        val page: View? = when {
-            searching -> null
-            tab == SONGS -> songsPage
-            tab == ALBUMS -> albumGrid
-            tab == PLAYLISTS -> playlistPage
-            else -> groupList
-        }
+        val page: View? = if (searching) null else shownPage
         val scrolled = when (page) {
             null -> false
             is AbsListView -> page.canScrollList(-1)
@@ -242,6 +238,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             PLAYLISTS -> playlistPage
             else -> groupList
         }
+        shownPage = page
         if (page.parent === content && page !in leaving) {
             page.animate().cancel()
             if (shownTab != tab) {
