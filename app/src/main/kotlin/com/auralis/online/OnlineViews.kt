@@ -1,6 +1,7 @@
 package com.auralis
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -11,6 +12,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,6 +90,13 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
     private val button = app.iconButton(R.drawable.ic_play, "Preview ${song.title}", Theme.c.accent, 40, 18, Theme.c.raised) {
         if (song.previewUrl.isEmpty()) app.onlineMenu(song, fromArtist) else app.preview.toggle(song)
     }
+    /** Turns over the play button from the tap until the preview starts. */
+    private val waiting = ProgressBar(app).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(Theme.c.accent)
+        visibility = View.GONE
+        isClickable = false
+    }
     val view: LinearLayout = app.row {
         setPadding(dp(if (rank == null) 20 else 10), dp(8), dp(6), dp(8))
         minimumHeight = dp(70)
@@ -109,7 +118,10 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
                 add(app.text(under, 12.5f, Theme.c.muted, 400, 1), 0, WRAP, 1f)
             }, top = 5)
         }, 0, WRAP, 1f, right = 8)
-        add(button, dp(40), dp(40))
+        add(FrameLayout(app).apply {
+            addView(button, FrameLayout.LayoutParams(app.dp(40), app.dp(40)))
+            addView(waiting, FrameLayout.LayoutParams(app.dp(24), app.dp(24), Gravity.CENTER))
+        }, dp(40), dp(40))
         add(app.iconButton(R.drawable.ic_more, "More options", Theme.c.muted, 40, 20) { app.onlineMenu(song, fromArtist) }, dp(40), dp(40))
         pressable(null, 0) { app.playOnline(song) }
         setOnLongClickListener { app.onlineMenu(song, fromArtist); true }
@@ -119,6 +131,9 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
 
     fun update() {
         val on = app.preview.isPlaying(song)
+        val starting = on && app.preview.loading
+        waiting.visibility = if (starting) View.VISIBLE else View.GONE
+        button.alpha = if (starting) 0f else 1f
         button.setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_play)
         button.contentDescription = if (on) "Stop preview" else "Preview ${song.title}"
         title.setTextColor(if (on) Theme.c.accent else Theme.c.text)
@@ -175,6 +190,15 @@ internal fun MainActivity.glassButton(label: String, iconRes: Int, filled: Boole
     add(icon(iconRes, Color.WHITE), dp(17), dp(17), right = 8)
     add(text(label, 13.5f, Color.WHITE, 700, 1), WRAP, WRAP)
     pressable(if (filled) accentFill(22) else box(Color.argb(70, 255, 255, 255), 22), 22, onClick)
+}
+
+/** The circle that turns while songs, an artist or a record are on their way. */
+internal fun MainActivity.loadingCircle(): View = FrameLayout(this).apply {
+    contentDescription = "Loading"
+    addView(ProgressBar(context).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(Theme.c.accent)
+    }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
 }
 
 /** Grey shapes shown while the internet answers. */

@@ -439,4 +439,66 @@ class OnlineMusicTest {
         assertTrue(!ArtistCredits.leads("Tyler, The Creator", "Tyler"+" Childers"))
         assertTrue(!ArtistCredits.names("Remady", "Rema"))
     }
+
+    private fun copy(title: String, album: String, albumId: Long, released: String, albumArtist: String = "", id: Long = 1) =
+        OnlineSong(id, title, "Singer", 7, album, "https://a.example/$albumId/100x100bb.jpg", "", "", "", released,
+            albumId = albumId, albumArtist = albumArtist)
+
+    private fun onAlbum(title: String, date: String, album: String, albumId: Long, albumArtist: String = "", id: Long = 1) = """
+        {"wrapperType":"track","kind":"song","trackId":$id,"trackName":"$title","artistName":"Singer","artistId":7,
+         "collectionId":$albumId,"collectionName":"$album","collectionArtistName":"$albumArtist",
+         "primaryGenreName":"Hip-Hop/Rap","releaseDate":"${date}T12:00:00Z","artworkUrl100":"https://a.example/$albumId/100x100bb.jpg",
+         "previewUrl":"https://a.example/p.m4a","trackViewUrl":"https://music.apple.com/t"}
+    """
+
+    @Test fun readsWhichRecordASongIsOn() {
+        val parsed = ItunesParser.songs(results(onAlbum("Pop Out", "2019-06-07", "Die a Legend", 20, "Various Artists")))!!.single()
+        assertEquals(20L, parsed.albumId)
+        assertEquals("Various Artists", parsed.albumArtist)
+    }
+
+    @Test fun aSongShowsItsOwnRecordAndYearNotACompilations() {
+        val songs = listOf(copy("Pop Out", "Bad Boys & Bottles", 30, "2023-05-05", "Various Artists", 1),
+            copy("Pop Out", "Die a Legend", 20, "2019-06-07", id = 2))
+        val shown = ArtistShelves.arrange(songs, emptyList(), emptyList(), 7, "Singer").hits.single()
+        assertEquals("Die a Legend", shown.album)
+        assertEquals("2019-06-07", shown.released)
+        assertTrue("/20/" in shown.artUrl)
+    }
+
+    @Test fun theRecordDeezerNamesDecidesBetweenCopies() {
+        val songs = listOf(copy("Pop Out", "Hits Of 2019", 30, "2019-01-01", id = 1), copy("Pop Out", "Die a Legend (Deluxe)", 20, "2019-06-07", id = 2))
+        val page = ArtistShelves.arrange(songs, emptyList(), emptyList(), 7, "Singer", emptyMap(),
+            mapOf(SongNames.title("Pop Out") to "Die a Legend"))
+        assertEquals("Die a Legend (Deluxe)", page.hits.single().album)
+    }
+
+    @Test fun searchShowsEachSongOnceFromItsOwnRecordAndKeepsRemixes() {
+        val found = SongVersions.collapse(listOf(
+            copy("Pop Out", "Bad Boys & Bottles", 30, "2023-05-05", "Various Artists", 1),
+            copy("Pop Out", "Die a Legend", 20, "2019-06-07", id = 2),
+            copy("Pop Out (Remix)", "Pop Out (Remix) - Single", 40, "2020-01-01", id = 3)))
+        assertEquals(listOf("Die a Legend", "Pop Out (Remix) - Single"), found.map { it.album })
+    }
+
+    @Test fun aSongFoundOnlyOnACompilationIsLookedUpByName() {
+        val compilation = onAlbum("Pop Out", "2023-05-05", "Bad Boys & Bottles", 30, "Various Artists", 1)
+        val original = onAlbum("Pop Out", "2019-06-07", "Die a Legend", 20, "", 2)
+        val record = """{"wrapperType":"collection","collectionId":20,"collectionName":"Die a Legend","artistName":"Singer",""" +
+            """"releaseDate":"2019-06-07T00:00:00Z"}"""
+        val music = OnlineMusic(HttpFetcher {
+            when {
+                "entity=album" in it -> HttpResult(200, results(record))
+                "sort=recent" in it -> HttpResult(200, results())
+                // The artist's song list only has the compilation; a search for the song itself finds the album.
+                "attribute=artistTerm" in it -> HttpResult(200, results(compilation))
+                "/search?" in it -> HttpResult(200, results(compilation, original))
+                else -> HttpResult(200, results(compilation))
+            }
+        }, MemoryCache(), { 1_000L })
+        val shown = music.artist("ug", 7, name = "Singer").value!!.hits.single()
+        assertEquals("Die a Legend", shown.album)
+        assertEquals("2019", shown.released.take(4))
+        assertTrue("/20/" in shown.artUrl)
+    }
 }
