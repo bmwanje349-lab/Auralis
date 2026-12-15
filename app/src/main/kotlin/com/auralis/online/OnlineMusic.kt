@@ -23,7 +23,11 @@ internal data class OnlineSong(
     val genre: String,
     /** yyyy-MM-dd, or empty when not known. */
     val released: String,
-    val genres: Set<Int> = emptySet()
+    val genres: Set<Int> = emptySet(),
+    /** Apple's id of the album or single this copy of the song sits on, or 0 when not known. */
+    val albumId: Long = 0L,
+    /** Whose record it is when that is not the song's artist ("Various Artists" on a compilation), else empty. */
+    val albumArtist: String = ""
 )
 
 internal data class OnlineArtist(val id: Long, val name: String, val genre: String)
@@ -205,6 +209,10 @@ internal object SongNames {
         return short.replace(others, "").ifEmpty { folded.replace(others, "") }
     }
 
+    /** A title as a person would type it into a search: no brackets, no version after a dash. */
+    fun plainTitle(value: String): String =
+        value.replace(brackets, " ").substringBefore(" - ").replace(Regex("\\s+"), " ").trim()
+
     /** The first named artist only. */
     fun artist(value: String): String =
         fold(value).replace(featuring, "").split(',', '&', ';').first().split(" x ").first().replace(others, "")
@@ -290,7 +298,8 @@ internal object ItunesParser {
         OnlineSong(
             o.optLong("trackId"), o.optString("trackName", ""), o.optString("artistName", ""), o.optLong("artistId"),
             o.optString("collectionName", ""), https(o.optString("artworkUrl100", "")), https(o.optString("previewUrl", "")),
-            https(o.optString("trackViewUrl", "")), o.optString("primaryGenreName", ""), day(o.optString("releaseDate", ""))
+            https(o.optString("trackViewUrl", "")), o.optString("primaryGenreName", ""), day(o.optString("releaseDate", "")),
+            albumId = o.optLong("collectionId"), albumArtist = o.optString("collectionArtistName", "")
         ).takeIf { it.title.isNotEmpty() }
     }
 
@@ -444,6 +453,17 @@ internal object ArtistPictures {
         found
     }.getOrDefault(emptyMap<String, Int>())
 
+    /** The record each song in a Deezer top songs answer is on, by [SongNames.title]. Deezer names the original record. */
+    fun albums(body: String): Map<String, String> = runCatching {
+        val found = HashMap<String, String>()
+        for (track in objects(JSONObject(body).optJSONArray("data"))) {
+            val title = SongNames.title(track.optString("title", ""))
+            val album = track.optJSONObject("album")?.optString("title", "").orEmpty()
+            if (title.isNotEmpty() && album.isNotEmpty()) found.putIfAbsent(title, album)
+        }
+        found
+    }.getOrDefault(emptyMap<String, String>())
+
     /**
      * True when a Deezer top songs answer holds one of the songs in [titles] (as [SongNames.title] writes them).
      * Two people with one name do not share a song, so this is what shows that the photo is of the right one.
@@ -457,12 +477,81 @@ internal object ArtistPictures {
     }.getOrDefault(false)
 }
 
-internal object ArtistShelves {
+/**
+ * Which copy of a song is the real one. Apple lists the same song once for every record it sits on: the album it
+ * came out on, its single, and any playlist or compilation that was made of it years later. The compilation must
+ * not lend the song its cover, its record name or its year.
+ */
+internal object SongVersions {
     private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
     private val remix = Regex("\\b(remix|live|version)\\b", RegexOption.IGNORE_CASE)
     private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
+    private val collection = Regex(
+        "\\b(hits|best of|greatest|essentials|playlist|compilation|anthology|collection|throwback|workout|tribute|now that'?s|karaoke)\\b",
+        RegexOption.IGNORE_CASE)
+    private val marks = Regex("\\p{Mn}+")
+
+    private fun fold(text: String): String =
+        Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").lowercase().trim()
+
+    /** 0: the song as it is, 1: a remix or a live take, 2: an instrumental or another altered version. */
+    fun kind(title: String): Int = if (otherVersion.containsMatchIn(title)) 2 else if (remix.containsMatchIn(title)) 1 else 0
+
+    fun isSingle(album: String): Boolean = single.containsMatchIn(album)
+
+    /** True when two record names are the same record: a deluxe edition or a "- Single" suffix does not make another. */
+    fun sameAlbum(a: String, b: String): Boolean = SongNames.title(a).let { it.isNotEmpty() && it == SongNames.title(b) }
+
+    /** True when this copy sits on a compilation, a playlist or someone else's record, not on a record of [name]'s own. */
+    fun onCompilation(song: OnlineSong, name: String = ""): Boolean {
+        val by = fold(song.albumArtist)
+        if (by.contains("various")) return true
+        if (by.isNotEmpty() && name.isNotBlank() && !ArtistCredits.leads(song.albumArtist, name)) return true
+        return collection.containsMatchIn(song.album)
+    }
+
+    /**
+     * True when this copy may well be the wrong one, so that a search for the song itself is worth making.
+     * [ownAlbums] are the ids of the artist's own records, and [album] is the record Deezer says the song is on.
+     */
+    fun doubtful(song: OnlineSong, name: String, ownAlbums: Set<Long>, album: String?): Boolean =
+        kind(song.title) == 0 && (onCompilation(song, name) ||
+            (song.albumId != 0L && ownAlbums.isNotEmpty() && song.albumId !in ownAlbums) ||
+            (album != null && song.album.isNotEmpty() && !sameAlbum(song.album, album)))
+
+    /**
+     * The copy that stands for the song: the plain version, from the record Deezer names, else from a record that
+     * is the artist's own and not a compilation, else the earliest. It is dated when the song first came out.
+     */
+    fun original(versions: List<OnlineSong>, name: String = "", ownAlbums: Set<Long> = emptySet(), album: String? = null): OnlineSong {
+        val best = versions.minWithOrNull(compareBy<OnlineSong>(
+            { kind(it.title) },
+            { if (album != null && sameAlbum(it.album, album)) 0 else 1 },
+            { if (onCompilation(it, name)) 1 else 0 },
+            { if (ownAlbums.isNotEmpty() && it.albumId !in ownAlbums) 1 else 0 },
+            { if (isSingle(it.album)) 1 else 0 },
+            { it.released.ifEmpty { "9999-99-99" } }
+        ))!!
+        // A compilation or reissue must not make an old song look new.
+        val plain = versions.filter { kind(it.title) == 0 && !onCompilation(it, name) }.map { it.released }.filter { it.isNotEmpty() }
+        val any = versions.map { it.released }.filter { it.isNotEmpty() }
+        return best.copy(released = plain.ifEmpty { any }.minOrNull().orEmpty())
+    }
+
+    /** Search answers repeat a song for every record it sits on; each is shown once, from its real record. Remixes stay apart. */
+    fun collapse(songs: List<OnlineSong>): List<OnlineSong> =
+        songs.groupBy { fold(it.title) + "|" + SongNames.artist(it.artist) }.values.map { original(it) }
+}
+
+internal object ArtistShelves {
+    private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
+    private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
 
     fun isSingle(album: OnlineAlbum): Boolean = single.containsMatchIn(album.title)
+
+    /** The ids of the records that are the artist's own, reissues and deluxe editions included. */
+    fun ownAlbumIds(albums: List<OnlineAlbum>, name: String): Set<Long> =
+        albums.filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }.map { it.id }.toSet()
 
     private fun isOwn(song: OnlineSong, artistId: Long, name: String): Boolean = when {
         name.isBlank() -> artistId <= 0L || song.artistId == artistId
@@ -470,26 +559,23 @@ internal object ArtistShelves {
         else -> song.artistId == artistId || ArtistCredits.leads(song.artist, name)
     }
 
-    /** One entry per song: the plain version, dated when the song first came out. */
-    private fun unique(songs: List<OnlineSong>): List<OnlineSong> =
-        songs.groupBy { SongNames.title(it.title) }.values.map { versions ->
-            val best = versions.minByOrNull {
-                if (otherVersion.containsMatchIn(it.title)) 2 else if (remix.containsMatchIn(it.title)) 1 else 0
-            }!!
-            // A compilation or reissue must not make an old song look new.
-            val first = versions.map { it.released }.filter { it.isNotEmpty() }.minOrNull().orEmpty()
-            best.copy(released = first)
+    /** One entry per song, from its real record and dated when the song first came out. */
+    private fun unique(songs: List<OnlineSong>, name: String, ownAlbums: Set<Long>, albumOf: Map<String, String>): List<OnlineSong> =
+        songs.groupBy { SongNames.title(it.title) }.map { (title, versions) ->
+            SongVersions.original(versions, name, ownAlbums, albumOf[title])
         }
 
     /**
      * [popular] arrives in Apple's order and [recent] adds new songs that are not popular yet. [ranks] is how
      * popular each title really is; songs it does not know keep their order after the ones it does. Only songs
-     * the artist leads are hits, latest or more; songs they are a guest on are listed apart.
+     * the artist leads are hits, latest or more; songs they are a guest on are listed apart. [albumOf] is the record
+     * each title is really on (Deezer's word), which tells the album from a compilation that holds the same song.
      */
     fun arrange(popular: List<OnlineSong>, recent: List<OnlineSong>, albums: List<OnlineAlbum>,
-                artistId: Long = 0L, name: String = "", ranks: Map<String, Int> = emptyMap()): ArtistPage {
+                artistId: Long = 0L, name: String = "", ranks: Map<String, Int> = emptyMap(),
+                albumOf: Map<String, String> = emptyMap()): ArtistPage {
         val (mine, guest) = (popular + recent).partition { isOwn(it, artistId, name) }
-        val all = unique(mine)
+        val all = unique(mine, name, ownAlbumIds(albums, name), albumOf)
         val latest = all.filter { it.released.isNotEmpty() }.sortedByDescending { it.released }.take(8)
         val hits = all.sortedByDescending { ranks[SongNames.title(it.title)] ?: -1 }.take(10)
         val shown = (latest + hits).map { SongNames.title(it.title) }.toSet()
@@ -502,7 +588,7 @@ internal object ArtistShelves {
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
             releases,
-            features = unique(guest).take(20)
+            features = unique(guest, "", emptySet(), emptyMap()).take(20)
         )
     }
 
@@ -699,6 +785,22 @@ internal class OnlineMusic(
         return null
     }
 
+    /** Other copies of [song] by the same artist, from a search for the song itself. [by] is the artist as written on the page. */
+    private fun copiesOf(store: String, song: OnlineSong, by: String): List<OnlineSong> {
+        val term = SongNames.plainTitle(song.title) + " " + by.ifEmpty { song.artist }
+        val found = list(store, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "25"),
+            ARTIST_MS, false, ItunesParser::songs).value.orEmpty()
+        val title = SongNames.title(song.title)
+        return found.filter { SongNames.title(it.title) == title && (it.artistId == song.artistId || ArtistNames.same(it.artist, song.artist)) }
+    }
+
+    /** The other copies of each of [songs], so that the one on the real record can be told. Best effort: a failure changes nothing. */
+    private fun moreCopies(store: String, songs: List<OnlineSong>, by: String): List<OnlineSong> {
+        if (songs.isEmpty()) return emptyList()
+        return fanOut.invokeAll(songs.map { song -> Callable { copiesOf(store, song, by) } }, 8, TimeUnit.SECONDS)
+            .mapNotNull { runCatching { it.get() }.getOrNull() }.flatten()
+    }
+
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
         val artists = searchArtists(country, term, ARTIST_CANDIDATES, force)
         // With no connection there is no point in asking twice.
@@ -707,7 +809,13 @@ internal class OnlineMusic(
         val songs = list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
             SEARCH_MS, force, ItunesParser::songs)
         if (artists.value == null && songs.value == null) return Loaded(null, songs.problem, false, country)
-        val songList = songs.value.orEmpty()
+        // The same song comes back once for every record it sits on; show it once, from its real record.
+        var songList = SongVersions.collapse(songs.value.orEmpty())
+        val onCompilations = songList.filter { SongVersions.kind(it.title) == 0 && SongVersions.onCompilation(it) }.take(SEARCH_COPIES)
+        if (onCompilations.isNotEmpty()) {
+            val extra = runCatching { moreCopies(songs.country, onCompilations, "") }.getOrDefault(emptyList())
+            if (extra.isNotEmpty()) songList = SongVersions.collapse(songs.value.orEmpty() + extra)
+        }
         val asked = ArtistResults.relevant(term, artists.value.orEmpty()).take(ARTISTS_ASKED)
         val profile = runCatching { profiles(country, asked, songList) }.getOrNull()
         val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
@@ -754,8 +862,20 @@ internal class OnlineMusic(
         // Only the songs the artist recorded say who they are; a song that features them wears someone else's cover and genre.
         val own = (searched + popular.value + recent.value.orEmpty()).filter { it.artistId == id }.distinct()
         val match = if (known.isEmpty()) null else runCatching { deezerMatch(known, own) }.getOrNull()
-        val arranged = ArtistShelves.arrange(searched + popular.value, recent.value.orEmpty(), albums.value.orEmpty(),
-            id, known, match?.let { ArtistPictures.ranks(it.second) }.orEmpty())
+        val ranks = match?.let { ArtistPictures.ranks(it.second) }.orEmpty()
+        // The record Deezer says each song is on, which tells an album from a compilation of the same song.
+        val onRecord = match?.let { ArtistPictures.albums(it.second) }.orEmpty()
+        var arranged = ArtistShelves.arrange(searched + popular.value, recent.value.orEmpty(), albums.value.orEmpty(),
+            id, known, ranks, onRecord)
+        // A song Apple only lists on a compilation is looked up by name, so that its real record, cover and year are found.
+        val ownIds = ArtistShelves.ownAlbumIds(albums.value.orEmpty(), known)
+        val doubtful = (arranged.hits + arranged.latest + arranged.more).distinctBy { it.id }
+            .filter { SongVersions.doubtful(it, known, ownIds, onRecord[SongNames.title(it.title)]) }.take(COPIES_CHECKED)
+        if (doubtful.isNotEmpty()) {
+            val extra = runCatching { moreCopies(store, doubtful, known) }.getOrDefault(emptyList())
+            if (extra.isNotEmpty()) arranged = ArtistShelves.arrange(searched + popular.value + extra, recent.value.orEmpty(),
+                albums.value.orEmpty(), id, known, ranks, onRecord)
+        }
         val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums,
             match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known)
         return Loaded(page, null, popular.stale, store, failure = popular.failure)
@@ -773,6 +893,9 @@ internal class OnlineMusic(
         const val ARTISTS_SHOWN = 6
         /** Songs asked for per artist when finding out what they play. */
         const val OWN_SONGS = 12
+        /** Songs per artist page, and per search, that are looked up by name when they seem to sit on the wrong record. */
+        const val COPIES_CHECKED = 8
+        const val SEARCH_COPIES = 4
         /** Not an HTTP answer: this country has no chart. */
         const val NO_CHART = -2
         const val CHART_MS = 3L * 60 * 60 * 1000
