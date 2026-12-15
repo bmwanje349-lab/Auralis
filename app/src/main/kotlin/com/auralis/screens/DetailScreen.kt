@@ -8,7 +8,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 
-internal enum class GroupKind { ALBUM, ARTIST, FOLDER, GENRE }
+internal enum class GroupKind { ALBUM, ARTIST, FOLDER }
 
 /** Lists the app builds by itself. */
 internal enum class SmartList(val title: String, val icon: Int, val from: Int, val to: Int) {
@@ -37,7 +37,7 @@ internal sealed class DetailSource {
     class Playlist(var name: String) : DetailSource()
 }
 
-/** An album, artist, folder, genre, playlist or automatic list. */
+/** An album, artist, folder, playlist or automatic list. */
 internal class DetailScreen(app: MainActivity, val source: DetailSource) : Screen(app) {
     private lateinit var list: ListView
     private val headerBox by lazy { app.column { layoutParams = AbsListView.LayoutParams(MATCH, WRAP) } }
@@ -71,7 +71,6 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             GroupKind.ALBUM -> data.albums
             GroupKind.ARTIST -> data.artists
             GroupKind.FOLDER -> data.folders
-            GroupKind.GENRE -> data.genres
         }
         return all.firstOrNull { it.key == s.key }
     }

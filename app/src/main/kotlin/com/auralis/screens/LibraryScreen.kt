@@ -25,8 +25,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         const val ARTISTS = 2
         const val PLAYLISTS = 3
         const val FOLDERS = 4
-        const val GENRES = 5
-        private val TABS = arrayOf("Songs", "Albums", "Artists", "Playlists", "Folders", "Genres")
+        private val TABS = arrayOf("Songs", "Albums", "Artists", "Playlists", "Folders")
         // Indexed by the saved sort id, so choices saved by earlier builds still apply.
         private val SORTS = arrayOf("A to Z", "Artist", "Album", "Newest", "Longest first", "Z to A")
         /** The order the sort ids are offered in. */
@@ -242,14 +241,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (page.parent === content && page !in leaving) {
             page.animate().cancel()
             if (shownTab != tab) {
-                // Artists, Folders and Genres share one list: the new contents fade in rather than cut in.
+                // Artists and Folders share one list: the new contents fade in rather than cut in.
                 page.alpha = 0.4f
                 page.animate().alpha(1f).setDuration(170).start()
             } else page.alpha = 1f
         } else showPage(page)
         shownTab = tab
         refresh()
-        if (tab == ARTISTS || tab == FOLDERS || tab == GENRES) groupList.setSelection(0)
+        if (tab == ARTISTS || tab == FOLDERS) groupList.setSelection(0)
         content.post { updateEdge() }
     }
 
@@ -347,7 +346,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             ALBUMS -> albums.submit(data.albums)
             ARTISTS -> groups.submit(data.artists, GroupKind.ARTIST)
             FOLDERS -> groups.submit(data.folders, GroupKind.FOLDER)
-            GENRES -> groups.submit(data.genres, GroupKind.GENRE)
             PLAYLISTS -> fillPlaylists()
         }
         updateEmpty()
@@ -369,10 +367,9 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             ALBUMS -> if (data.albums.isEmpty()) "No albums yet" else null
             ARTISTS -> if (data.artists.isEmpty()) "No artists yet" else null
             FOLDERS -> if (data.folders.isEmpty()) "No folders yet" else null
-            GENRES -> if (data.genres.isEmpty()) "Songs with a genre tag will be grouped here" else null
             else -> null
         } ?: return
-        emptyView = app.emptyState(R.drawable.ic_library, message, if (tab == GENRES) "" else emptyText())
+        emptyView = app.emptyState(R.drawable.ic_library, message, emptyText())
         content.addView(emptyView)
     }
 
@@ -696,10 +693,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             when (kind) {
                 GroupKind.ARTIST, GroupKind.ALBUM ->
                     Artwork.bind(row.cover, g.cover?.uri, g.cover?.album ?: "Auralis", app.dp(56))
-                GroupKind.GENRE -> if (row.cover.tag != g.name) {
-                    row.cover.tag = g.name
-                    row.cover.setImageDrawable(PlaceholderCover(g.name, false))
-                }
                 GroupKind.FOLDER -> Unit
             }
             row.title.text = g.name
@@ -749,14 +742,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    /** One row of the Artists, Folders and Genres lists. It is reused while scrolling, so its cover is not rebuilt each time. */
+    /** One row of the Artists and Folders lists. It is reused while scrolling, so its cover is not rebuilt each time. */
     private inner class GroupRow(val kind: GroupKind) : LinearLayout(app) {
         val cover: ImageView = when (kind) {
             GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28) }
             GroupKind.ALBUM -> ImageView(app).apply { roundCorners(12) }
             GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
                 .apply { tint(Theme.c.accent) }
-            GroupKind.GENRE -> ImageView(app).apply { roundCorners(14) }
         }
         val title = app.text("", 15f, Theme.c.text, 600, 1)
         val subtitle = app.text("", 12.5f, Theme.c.muted, 400, 1)
