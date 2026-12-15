@@ -434,6 +434,39 @@ class OnlineMusicTest {
         assertEquals(listOf(1L, 3L), page.albums.map { it.id }.sorted())
     }
 
+    @Test fun aSingleOrEpThatSomeoneElseHeadsIsACollaborationNotTheArtistsOwn() {
+        fun album(id: Long, title: String, artist: String, songs: Int = 1) = OnlineAlbum(id, title, artist, "", "", "2020-01-01", songs)
+        val page = ArtistShelves.arrange(emptyList(), emptyList(), listOf(
+            album(1, "Mine - Single", "Singer"), album(2, "Duet - Single", "Singer & Guest"),
+            album(3, "Theirs - Single", "Star & Singer"), album(4, "Their Tape - EP", "Star & Singer", 5),
+            album(5, "Joint Album", "Star & Singer", 12)), 7, "Singer")
+        assertEquals(listOf(1L, 2L, 5L), page.albums.map { it.id }.sorted())
+        assertEquals(listOf(3L, 4L), page.collabs.map { it.id }.sorted())
+    }
+
+    @Test fun aRecordOfAFewSongsIsASingleEvenWithoutTheWordInItsName() {
+        fun album(songs: Int) = OnlineAlbum(1, "Song (Single Version)", "Singer", "", "", "2020-01-01", songs)
+        assertTrue(ArtistShelves.isSingle(album(1)))
+        assertTrue(ArtistShelves.isSingle(album(3)))
+        assertTrue(!ArtistShelves.isSingle(album(12)))
+        assertTrue(!ArtistShelves.isSingle(album(0)))
+    }
+
+    @Test fun aSingleAndAnEpOfTheSameNameAreTwoReleases() {
+        fun album(id: Long, title: String, songs: Int) = OnlineAlbum(id, title, "Singer", "", "", "2020-01-01", songs)
+        val page = ArtistShelves.arrange(emptyList(), emptyList(),
+            listOf(album(1, "Heaven - Single", 1), album(2, "Heaven - EP", 5), album(3, "Heaven - Single", 1)), 7, "Singer")
+        assertEquals(listOf(1L, 2L), page.albums.map { it.id }.sorted())
+    }
+
+    @Test fun headliningMeansWholeCreditOrNamedFirst() {
+        assertTrue(ArtistCredits.headlines("Singer", "Singer"))
+        assertTrue(ArtistCredits.headlines("Singer & Guest", "Singer"))
+        assertTrue(ArtistCredits.headlines("Singer, Guest & Other", "Singer"))
+        assertTrue(!ArtistCredits.headlines("Guest & Singer", "Singer"))
+        assertTrue(!ArtistCredits.headlines("Guest, Singer & Other", "Singer"))
+    }
+
     @Test fun namesWithCommasStillLeadTheirOwnSongs() {
         assertTrue(ArtistCredits.leads("Tyler, The Creator & Guest", "Tyler, The Creator"))
         assertTrue(!ArtistCredits.leads("Tyler, The Creator", "Tyler"+" Childers"))

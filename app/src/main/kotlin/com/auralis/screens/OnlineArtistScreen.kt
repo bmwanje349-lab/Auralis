@@ -135,11 +135,13 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             page.hits.forEachIndexed { i, song -> addRow(song, i + 1) }
         }
         val (singles, full) = page.albums.partition { ArtistShelves.isSingle(it) }
-        for ((heading, releases) in listOf("Albums" to full, "Singles and EPs" to singles)) {
+        for ((heading, releases) in listOf("Albums" to full, "Singles and EPs" to singles, "Collaborations" to page.collabs)) {
             if (releases.isEmpty()) continue
             body.add(app.sectionTitle(heading))
-            body.add(app.strip(20, 14, releases.take(30).map { album ->
-                app.onlineCard(album.artUrl, album.title, album.released.take(4), 128) { openAlbum(album) }
+            // Singles are many and short-lived on a shelf; a cut at 30 hid half of a busy artist's own.
+            body.add(app.strip(20, 14, releases.take(if (heading == "Albums") 30 else 60).map { album ->
+                val line = if (heading == "Collaborations") album.artist else album.released.take(4)
+                app.onlineCard(album.artUrl, album.title, line, 128) { openAlbum(album) }
             }))
         }
         if (page.more.isNotEmpty()) {

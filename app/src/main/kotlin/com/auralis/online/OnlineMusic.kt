@@ -58,7 +58,9 @@ internal class ArtistPage(
     /** Other artists' songs that this artist is a guest on. */
     val features: List<OnlineSong> = emptyList(),
     /** The name on the artist's own record, or empty when not known. */
-    val name: String = ""
+    val name: String = "",
+    /** Singles and EPs that another artist heads and this artist is on ("Shakira & Burna Boy"), kept apart from their own. */
+    val collabs: List<OnlineAlbum> = emptyList()
 ) {
     val isEmpty get() = latest.isEmpty() && hits.isEmpty() && albums.isEmpty() && features.isEmpty()
 }
@@ -360,6 +362,13 @@ internal object ArtistCredits {
         return parts.size == 2 && ',' !in parts[0] && parts[1] == wanted
     }
 
+    /** True when the credit is [name]'s own: the whole credit, or [name] named first in it. A second billing ("A & name") is A's. */
+    fun headlines(credit: String, name: String): Boolean {
+        if (ArtistNames.same(credit, name)) return true
+        if (name.isBlank()) return false
+        return Regex("^" + Regex.escape(fold(name)) + AFTER).containsMatchIn(fold(credit))
+    }
+
     /** True when the song's title says [name] is a guest on it. */
     fun guestInTitle(title: String, name: String): Boolean =
         guests.findAll(fold(title)).any { names(it.groupValues[1], name) }
@@ -590,7 +599,18 @@ internal object ArtistShelves {
     private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
     private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
 
-    fun isSingle(album: OnlineAlbum): Boolean = single.containsMatchIn(album.title)
+    /** A single or an EP: Apple writes so in the name, but a record of one to three songs is one even when it does not. */
+    fun isSingle(album: OnlineAlbum): Boolean = single.containsMatchIn(album.title) || album.songs in 1..3
+
+    /** "single", "ep", or empty for an album: a single and an EP of the same name are two releases. */
+    private fun kind(album: OnlineAlbum): String =
+        single.find(album.title)?.groupValues?.get(1)?.lowercase() ?: if (album.songs in 1..3) "single" else ""
+
+    /** One entry per release (editions and versions of it folded), newest first. */
+    private fun shelf(albums: List<OnlineAlbum>): List<OnlineAlbum> = albums
+        .sortedBy { if (otherVersion.containsMatchIn(it.title)) 1 else 0 }
+        .distinctBy { SongNames.title(it.title.replace(single, "")) to kind(it) }
+        .sortedByDescending { it.released }
 
     /** The ids of the records that are the artist's own, reissues and deluxe editions included. */
     fun ownAlbumIds(albums: List<OnlineAlbum>, name: String): Set<Long> =
@@ -622,16 +642,17 @@ internal object ArtistShelves {
         val latest = all.filter { it.released.isNotEmpty() }.sortedByDescending { it.released }.take(8)
         val hits = all.sortedByDescending { ranks[SongNames.title(it.title)] ?: -1 }.take(10)
         val shown = (latest + hits).map { SongNames.title(it.title) }.toSet()
-        val releases = albums
-            .filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
-            .sortedBy { if (otherVersion.containsMatchIn(it.title)) 1 else 0 }
-            .distinctBy { SongNames.title(it.title.replace(single, "")) to isSingle(it) }
-            .sortedByDescending { it.released }
+        val named = albums.filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
+        // A single or EP that another artist heads ("Shakira & Burna Boy") is that artist's; it is shown apart, not as the artist's own.
+        val (collabs, own) = named.partition {
+            name.isNotBlank() && it.artist.isNotBlank() && isSingle(it) && !ArtistCredits.headlines(it.artist, name)
+        }
         return ArtistPage(
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
-            releases,
-            features = unique(guest, "", emptySet(), emptyMap()).take(20)
+            shelf(own),
+            features = unique(guest, "", emptySet(), emptyMap()).take(20),
+            collabs = shelf(collabs)
         )
     }
 
@@ -923,7 +944,7 @@ internal class OnlineMusic(
                 albums.value.orEmpty(), id, known, ranks, onRecord)
         }
         val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums,
-            match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known)
+            match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known, arranged.collabs)
         return Loaded(page, null, popular.stale, store, failure = popular.failure)
     }
 
