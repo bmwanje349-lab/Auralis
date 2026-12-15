@@ -9,6 +9,11 @@ add_library(auralis_dsp STATIC audio_engine.cpp room_reverb.cpp bass_boost.cpp r
 target_include_directories(auralis_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(auralis_dsp PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+# Poweramp-reference engines. Built and tested, but not linked into the app's library.
+add_library(poweramp_engine STATIC poweramp/poweramp_engine.cpp)
+target_link_libraries(poweramp_engine PUBLIC auralis_dsp)
+target_compile_options(poweramp_engine PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+
 if(ANDROID)
     add_library(auralis SHARED jni_bridge.cpp transition_jni.cpp)
     target_link_libraries(auralis PRIVATE auralis_dsp log android)
@@ -31,4 +36,7 @@ else()
     add_executable(sound_tests tests/sound_tests.cpp)
     target_link_libraries(sound_tests PRIVATE auralis_dsp)
     add_test(NAME sound_tests COMMAND sound_tests)
+    add_executable(poweramp_engine_tests tests/poweramp_engine_tests.cpp)
+    target_link_libraries(poweramp_engine_tests PRIVATE poweramp_engine)
+    add_test(NAME poweramp_engine_tests COMMAND poweramp_engine_tests)
 endif()
