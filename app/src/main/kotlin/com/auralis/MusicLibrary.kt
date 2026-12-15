@@ -42,7 +42,7 @@ internal fun formatTime(ms: Long): String {
 
 internal fun songCount(n: Int): String = if (n == 1) "1 song" else "$n songs"
 
-/** A named group of songs: an album, artist, folder or genre. */
+/** A named group of songs: an album, artist or folder. */
 internal class TrackGroup(val key: String, val name: String, val subtitle: String, val tracks: List<MusicTrack>) {
     val cover: MusicTrack? get() = tracks.firstOrNull()
     val durationMs: Long get() = tracks.sumOf { it.durationMs }
@@ -75,11 +75,6 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
     /** Every folder that holds audio, including hidden ones, for the folder filter in Settings. */
     val allFolders: List<Pair<String, Int>> by lazy {
         all.groupBy { it.folderPath }.map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
-    }
-    val genres: List<TrackGroup> by lazy {
-        tracks.filter { it.genre.isNotBlank() }.groupBy { it.genre }.map { (name, list) ->
-            TrackGroup(name, name, songCount(list.size), list.sortedBy { it.title.lowercase() })
-        }.sortedBy { it.name.lowercase() }
     }
     val recentlyAdded: List<MusicTrack> by lazy { tracks.sortedByDescending { it.dateAddedSeconds } }
 }
