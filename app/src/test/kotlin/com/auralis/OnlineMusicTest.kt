@@ -501,4 +501,70 @@ class OnlineMusicTest {
         assertEquals("2019", shown.released.take(4))
         assertTrue("/20/" in shown.artUrl)
     }
+
+    // ---- One artist, one row: Apple's duplicate and collaboration records are folded away ----
+
+    private fun recorded(artistId: Long, count: Int, genre: String = "") =
+        (1..count).map { OnlineSong(artistId * 100 + it, "Song $artistId-$it", "A", artistId, "", "", "", "", genre, "") }
+
+    private fun distinctNames(term: String, artists: List<OnlineArtist>, own: Map<Long, List<OnlineSong>>) =
+        ArtistRecords.distinct(term, artists, own).artists.map { it.id }
+
+    @Test fun recordsWithTheSameNameAreOneArtistWhoKeepsTheirSongs() {
+        val artists = listOf(listed("Burna Boy", 8), listed("Burna Boy", 7), listed("BURNA BOY", 9), listed("BurnaBoy", 10))
+        val own = mapOf(7L to recorded(7, 5), 8L to recorded(8, 1), 9L to recorded(9, 2))
+        val result = ArtistRecords.distinct("burna boy", artists, own)
+        assertEquals(listOf(7L), result.artists.map { it.id })
+        assertEquals(8, result.own[7L]!!.size)
+    }
+
+    @Test fun aRecordForACollaborationIsNotTheArtistAndIsLeftOut() {
+        val artists = listOf(listed("Burna Boy", 1), listed("Burna Boy & Ed Sheeran", 2), listed("Burna Boy, Wizkid", 3),
+            listed("Burna Boy feat. Zlatan", 4), listed("Wizkid x Burna Boy", 5))
+        val own = mapOf(1L to recorded(1, 6), 2L to recorded(2, 1), 3L to recorded(3, 2), 4L to recorded(4, 1), 5L to recorded(5, 1))
+        assertEquals(listOf(1L), distinctNames("burna boy", artists, own))
+    }
+
+    @Test fun aNameThatHasACommaIsNotACollaborationWhenItIsTheBiggerOne() {
+        val artists = listOf(listed("Tyler, The Creator", 2), listed("Tyler", 1))
+        val own = mapOf(1L to recorded(1, 1), 2L to recorded(2, 3))
+        assertEquals(listOf(2L, 1L), distinctNames("tyler", artists, own))
+        assertEquals(listOf(2L, 1L), distinctNames("tyler the creator", artists, own))
+    }
+
+    @Test fun aCollaborationIsKeptWhenItIsWhatWasTyped() {
+        val artists = listOf(listed("Simon & Garfunkel", 1), listed("Simon", 2))
+        val own = mapOf(1L to recorded(1, 2), 2L to recorded(2, 5))
+        assertTrue(1L in distinctNames("simon and garfunkel", artists, own))
+    }
+
+    @Test fun onceOneArtistClearlyAnswersTheSearchRecordsWithASingleSongAreNoise() {
+        val artists = listOf(listed("Burna Boy", 1), listed("Burna Bee", 2), listed("Burna Beats", 3), listed("Burna Kid", 4))
+        val own = mapOf(1L to recorded(1, 9), 2L to recorded(2, 1), 3L to recorded(3, 3), 4L to recorded(4, 1))
+        assertEquals(listOf(1L, 3L), distinctNames("burna", artists, own))
+        // Nobody stands out, so nobody is thrown away.
+        val modest = mapOf(1L to recorded(1, 2), 2L to recorded(2, 1), 3L to recorded(3, 1), 4L to recorded(4, 1))
+        assertEquals(listOf(1L, 2L, 3L, 4L), distinctNames("burna", artists, modest))
+    }
+
+    @Test fun withNoSongsKnownOnlyRecordsWithTheSameNameAreFolded() {
+        val artists = listOf(listed("Rema", 1), listed("Rema", 2), listed("Rema & Selena Gomez", 3))
+        assertEquals(listOf(1L, 3L), distinctNames("rema", artists, emptyMap()))
+    }
+
+    @Test fun searchShowsTheSameArtistOnceWhateverAppleCallsThem() {
+        val genres = listOf(
+            song("One", "2026-01-01", artistId = 7, genre = "Afrobeats"), song("Two", "2026-01-01", artistId = 7, genre = "Afrobeats"),
+            song("Three", "2026-01-01", artistId = 7, genre = "Afrobeats"), song("Four", "2026-01-01", artistId = 7, genre = "Afrobeats"),
+            song("Five", "2026-01-01", artistId = 8, genre = "Hip-Hop/Rap"), song("Six", "2026-01-01", artistId = 9, genre = "Pop"),
+            song("Seven", "2026-01-01", artistId = 10, genre = "Reggae"), song("Eight", "2026-01-01", artistId = 11, genre = "Dance"))
+        val music = searchMusic(
+            listOf(itunesArtist(8, "Burna Boy", "Hip-Hop/Rap"), itunesArtist(7, "Burna Boy", "Afrobeats"),
+                itunesArtist(9, "Burna Boy & Ed Sheeran", "Pop"), itunesArtist(10, "BURNA BOY", "Reggae"),
+                itunesArtist(11, "Burna Boy feat. Zlatan", "Dance")),
+            emptyList(), { HttpResult(200, deezer()) }, { HttpResult(200, results(*genres.toTypedArray())) })
+        val found = music.search("ug", "burna boy").value!!
+        assertEquals(listOf(7L), found.artists.map { it.id })
+        assertEquals("Afrobeats", found.artists.single().genre)
+    }
 }

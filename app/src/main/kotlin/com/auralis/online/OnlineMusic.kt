@@ -393,6 +393,49 @@ internal object ArtistResults {
     }
 }
 
+/** Apple keeps several records for one real artist; a search must show each artist once. */
+internal object ArtistRecords {
+    /** An artist with at least this many songs of their own is the one the search is about; stray records beside them are not. */
+    const val ESTABLISHED = 4
+
+    /** [artists] left after the clean-up, and for each the songs of every record that was folded into it. */
+    class Distinct(val artists: List<OnlineArtist>, val own: Map<Long, List<OnlineSong>>)
+
+    /**
+     * Each artist once, however many records Apple holds for them.
+     * - Records with the same name (capitals, accents, spaces and punctuation aside) are one artist: the record with
+     *   the most songs of its own stands for all of them, and takes their songs, so its genre and picture are right.
+     * - A record named for a collaboration ("A & B", "A, B", "A feat. B") is not the artist [A] who is also in the
+     *   list, unless it is what was typed or it has as many songs as A. Apple makes such a record for a song or two.
+     * - Once one artist clearly answers the search, records with a single song to their name are noise and go.
+     * [own] holds the songs each record recorded itself. [candidates] arrive best answer first, and that order is kept.
+     */
+    fun distinct(term: String, candidates: List<OnlineArtist>, own: Map<Long, List<OnlineSong>>): Distinct {
+        val groups = LinkedHashMap<String, MutableList<OnlineArtist>>()
+        for (artist in candidates) {
+            groups.getOrPut(ArtistNames.plain(artist.name).ifEmpty { "#" + artist.id }) { mutableListOf() }.add(artist)
+        }
+        val songs = LinkedHashMap<Long, List<OnlineSong>>()
+        val one = groups.values.map { group ->
+            val chosen = group.maxByOrNull { own[it.id].orEmpty().size } ?: group.first()
+            songs[chosen.id] = group.flatMap { own[it.id].orEmpty() }.distinctBy { it.id to it.title }
+            chosen
+        }
+        fun size(artist: OnlineArtist) = songs[artist.id].orEmpty().size
+        val typed = ArtistNames.plain(term)
+        fun asked(artist: OnlineArtist) = typed.isNotEmpty() && ArtistNames.plain(artist.name) == typed
+        val solo = one.filter { c ->
+            asked(c) || one.none { p ->
+                p !== c && !ArtistNames.same(p.name, c.name) && ArtistCredits.names(c.name, p.name) && size(p) > size(c)
+            }
+        }
+        val best = solo.maxOfOrNull { size(it) } ?: 0
+        val kept = if (best >= ESTABLISHED) solo.filter { size(it) > 1 || asked(it) } else solo
+        val ids = kept.map { it.id }.toSet()
+        return Distinct(kept, songs.filterKeys { it in ids })
+    }
+}
+
 internal object ArtistGenres {
     /** Labels Apple puts on songs that say nothing about the music. */
     private val vague = setOf("music", "worldwide")
@@ -730,10 +773,11 @@ internal class OnlineMusic(
     /**
      * Who the artists found really are, from the songs each recorded themselves (one question for all of them).
      * An artist record with no song of its own is dropped, unless that would leave nobody: Apple keeps many empty
-     * records with the name of a real artist and a made up genre. The genre of each is what its own songs mostly are.
+     * records with the name of a real artist and a made up genre. Records of one artist are folded into one
+     * ([ArtistRecords.distinct]). The genre of each is what its own songs mostly are.
      * A song that only features the artist is someone else's and says nothing about them.
      */
-    private fun profiles(country: String, candidates: List<OnlineArtist>, found: List<OnlineSong>): Profiles {
+    private fun profiles(country: String, term: String, candidates: List<OnlineArtist>, found: List<OnlineSong>): Profiles {
         if (candidates.isEmpty()) return Profiles(emptyList(), emptyMap())
         val ids = candidates.map { it.id }.toSet()
         val asked = list(country, "lookup?id=${candidates.joinToString(",") { it.id.toString() }}&entity=song&limit=$OWN_SONGS",
@@ -742,8 +786,10 @@ internal class OnlineMusic(
             .distinctBy { it.id to it.title }.groupBy { it.artistId }
         // When Apple could not be asked nobody can be ruled out.
         val real = if (asked.value != null) candidates.filter { own[it.id].orEmpty().isNotEmpty() } else emptyList()
-        val kept = real.ifEmpty { candidates }.take(ARTISTS_SHOWN)
-        return Profiles(kept.map { it.copy(genre = ArtistGenres.pick(own[it.id].orEmpty(), it.genre)) }, own)
+        // Apple holds several records for one artist (same name, or a record per collaboration): each artist is shown once.
+        val distinct = ArtistRecords.distinct(term, real.ifEmpty { candidates }, own)
+        val kept = distinct.artists.take(ARTISTS_SHOWN)
+        return Profiles(kept.map { it.copy(genre = ArtistGenres.pick(distinct.own[it.id].orEmpty(), it.genre)) }, distinct.own)
     }
 
     /**
@@ -817,7 +863,7 @@ internal class OnlineMusic(
             if (extra.isNotEmpty()) songList = SongVersions.collapse(songs.value.orEmpty() + extra)
         }
         val asked = ArtistResults.relevant(term, artists.value.orEmpty()).take(ARTISTS_ASKED)
-        val profile = runCatching { profiles(country, asked, songList) }.getOrNull()
+        val profile = runCatching { profiles(country, term, asked, songList) }.getOrNull()
         val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
         val shown = SearchFound(artistList, songList,
             runCatching { pictures(artistList, profile?.own ?: emptyMap()) }.getOrDefault(emptyMap()))
@@ -829,7 +875,7 @@ internal class OnlineMusic(
         val found = searchArtists(country, name, ARTIST_CANDIDATES)
         val all = found.value ?: return Loaded(null, found.problem, false, country)
         val asked = ArtistResults.relevant(name, all).take(ARTISTS_ASKED)
-        val real = runCatching { profiles(country, asked, emptyList()) }.getOrNull()?.artists ?: asked
+        val real = runCatching { profiles(country, name, asked, emptyList()) }.getOrNull()?.artists ?: asked
         val match = ArtistShelves.match(name, real)
             ?: return Loaded(null, OnlineProblem.UNAVAILABLE, false, found.country)
         return Loaded(match, null, found.stale, found.country)
