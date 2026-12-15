@@ -210,7 +210,12 @@ internal class WaveSeekBar(
         canvas.drawCircle(x, mid, dpf(if (scrubbing) 10f else 7f), paint)
     }
 
-    private fun fraction(x: Float) = (x / width).coerceIn(0f, 1f)
+    /** The bar is drawn from 8dp to 8dp short of the right edge, so a finger is measured along that line. */
+    private fun fraction(x: Float): Float {
+        val left = dpf(8f)
+        val span = width - 2f * left
+        return if (span <= 0f) 0f else ((x - left) / span).coerceIn(0f, 1f)
+    }
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {

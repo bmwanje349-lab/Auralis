@@ -684,6 +684,7 @@ class PlaybackService : Service() {
     }
 
     @Volatile private var seekTargetMs = -1L
+    @Volatile private var seekAskedAt = 0L
     private var retriedUri: Uri? = null
 
     /** Playing, or still opening a song that is meant to play. */
@@ -697,6 +698,7 @@ class PlaybackService : Service() {
         val wasPlaying = wantsToPlay()
         if (isPlaying() && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
             seekTargetMs = target
+            seekAskedAt = SystemClock.elapsedRealtime()
             pendingSeekAfterFade = target to true
             fadeInOnStartMs = transitionSettings.seekFadeMs
             requestOutputFade(1.0f, 0.0f, transitionSettings.seekFadeMs)
@@ -753,7 +755,8 @@ class PlaybackService : Service() {
     fun isPlaying(): Boolean = outputTrack?.playState == AudioTrack.PLAYSTATE_PLAYING
     fun playbackPositionMs(): Long {
         val seeking = seekTargetMs
-        if (seeking >= 0L) return seeking
+        // Held only while the fade before the seek runs; if the seek never happens the real position shows again.
+        if (seeking >= 0L && SystemClock.elapsedRealtime() - seekAskedAt < SEEK_HOLD_MAX_MS) return seeking
         val s = session ?: return 0L
         val track = outputTrack ?: return s.startPositionMs
         val frames = (track.playbackHeadPosition.toLong() and 0xffffffffL)
@@ -790,7 +793,12 @@ class PlaybackService : Service() {
             }
             val format = sourceFormat ?: throw IOException("The selected file has no supported audio track")
             extractor.selectTrack(selectedTrack)
-            if (s.startPositionMs > 0L) extractor.seekTo(s.startPositionMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (s.requestedStartMs > 0L) {
+                // Start a little before the wanted spot: decoders need the frames before it to sound right (MP3 and
+                // AAC both build each frame on the one before), and the decoder trims to the exact spot afterwards.
+                val from = (s.requestedStartMs - SeekTrim.PREROLL_MS).coerceAtLeast(0L)
+                extractor.seekTo(from * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
             val mime = format.getString(MediaFormat.KEY_MIME) ?: throw IOException("Missing audio MIME type")
             s.durationMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else s.entry.durationMs).coerceAtLeast(0L)
 
@@ -1039,7 +1047,9 @@ class PlaybackService : Service() {
         var actualChannels = start.channels
         val info = start.info
         var heldOutput = start.outputIndex
-        var decodedUpToMs = s.startPositionMs
+        var decodedUpToMs = s.requestedStartMs
+        // Sound before the wanted spot is decoded but not played, so the song starts exactly where it was asked to.
+        var trimToUs = if (s.requestedStartMs > 0L) s.requestedStartMs * 1000L else -1L
         var decoderRate = if (s.sourceRate > 0) s.sourceRate else s.sampleRate
         var resampler: StreamResampler? =
             if (decoderRate != s.sampleRate) StreamResampler(decoderRate, s.sampleRate) else null
@@ -1068,10 +1078,25 @@ class PlaybackService : Service() {
                             pcmEncoding = outputFormat.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                             actualChannels = outputFormat.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
                             if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
-                            output.position(info.offset)
-                            output.limit(info.offset + info.size)
-                            convertPcmToStereo(output.slice().order(ByteOrder.LITTLE_ENDIAN), pcmEncoding, actualChannels,
-                                staging, { stagedFrames = it }, { publishStaging() }, s, resampler)
+                            var offset = info.offset
+                            var size = info.size
+                            if (trimToUs >= 0L) {
+                                val bytesPerFrame = pcmBytesPerSample(pcmEncoding) * actualChannels
+                                val step = SeekTrim.step(info.presentationTimeUs, size / bytesPerFrame, decoderRate, trimToUs)
+                                offset += step.skipFrames * bytesPerFrame
+                                size -= step.skipFrames * bytesPerFrame
+                                if (step.done) {
+                                    // From here on the position is counted from the first sound that really plays.
+                                    s.startPositionMs = step.playsFromUs / 1000L
+                                    trimToUs = -1L
+                                }
+                            }
+                            if (size > 0) {
+                                output.position(offset)
+                                output.limit(offset + size)
+                                convertPcmToStereo(output.slice().order(ByteOrder.LITTLE_ENDIAN), pcmEncoding, actualChannels,
+                                    staging, { stagedFrames = it }, { publishStaging() }, s, resampler)
+                            }
                         }
                         if (info.size > 0) decodedUpToMs = info.presentationTimeUs / 1000L
                         decoder.releaseOutputBuffer(outputIndex, false)
@@ -1177,6 +1202,13 @@ class PlaybackService : Service() {
             // The converter is called once per output buffer. Flush the partial block now.
             flush()
         }
+    }
+
+    private fun pcmBytesPerSample(encoding: Int): Int = when (encoding) {
+        AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        else -> 2
     }
 
     private fun readPcmSample(buffer: ByteBuffer, encoding: Int): Float = when (encoding) {
@@ -1334,6 +1366,7 @@ class PlaybackService : Service() {
                         val seeking = session
                         Handler(Looper.getMainLooper()).post {
                             if (index >= 0 && session === seeking) startQueueEntry(index, position, wasPlaying)
+                            else seekTargetMs = -1L
                         }
                         break
                     }
@@ -2101,7 +2134,11 @@ class PlaybackService : Service() {
     private class DecoderStart(val rate: Int, val channels: Int, val outputIndex: Int,
                                val info: MediaCodec.BufferInfo, val inputEos: Boolean)
 
-    private inner class PlaybackSession(val entry: QueueEntry, val startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+    private inner class PlaybackSession(val entry: QueueEntry, requestedStartMs: Long = 0L, autoPlay: Boolean = true) {
+        /** Where the listener asked the song to start. */
+        val requestedStartMs: Long = requestedStartMs
+        /** Where the first sound that plays really is; set again once the decoder has reached it. */
+        @Volatile var startPositionMs: Long = requestedStartMs
         @Volatile var autoPlay: Boolean = autoPlay
         val uri: Uri = entry.uri
         @Volatile var sampleRate: Int = 48000
@@ -2129,6 +2166,7 @@ class PlaybackService : Service() {
         try { if (containsKey(key)) getInteger(key) else fallback } catch (_: Throwable) { fallback }
 
     companion object {
+        private const val SEEK_HOLD_MAX_MS = 5_000L
         const val REPEAT_OFF = 0
         const val REPEAT_ALL = 1
         const val REPEAT_ONE = 2
