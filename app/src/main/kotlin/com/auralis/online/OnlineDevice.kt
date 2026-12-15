@@ -17,6 +17,7 @@ import android.widget.ImageView
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 
 // The phone side of the online Music page: where it saves things, which country it is in,
 // online pictures and the 30 second previews.
@@ -52,8 +53,20 @@ private class FileCache(private val folder: File) : PageCache {
     }
 }
 
+/**
+ * Threads for work that goes on while the listener looks at a spinner. They run behind the screen: a new thread
+ * starts with the priority of the one that made it, which here is the screen's own, and a dozen of them reading
+ * charts at that priority leave the screen no time to answer a tap on a tab.
+ */
+internal fun backgroundThreads(name: String): ThreadFactory = ThreadFactory { task ->
+    Thread({
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        task.run()
+    }, name).apply { isDaemon = true }
+}
+
 internal object Online {
-    private val executor = Executors.newFixedThreadPool(3) { r -> Thread(r, "Auralis-online").apply { isDaemon = true } }
+    private val executor = Executors.newFixedThreadPool(3, backgroundThreads("Auralis-online"))
     private val main = Handler(Looper.getMainLooper())
     private var music: OnlineMusic? = null
 
@@ -109,7 +122,7 @@ internal object RemoteArt {
     private val memory = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 12).toInt()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024 + 1
     }
-    private val executor = Executors.newFixedThreadPool(4) { r -> Thread(r, "Auralis-online-art").apply { isDaemon = true } }
+    private val executor = Executors.newFixedThreadPool(4, backgroundThreads("Auralis-online-art"))
     private val main = Handler(Looper.getMainLooper())
     private val fetcher = UrlImageFetcher("Auralis/2.1 (Android music player)", 2_000_000)
     private var written = 0

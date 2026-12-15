@@ -232,6 +232,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         body.removeAllViews()
         rows.clear()
         filled = false
+        val request = wanted
         val songs = result.value
         if (songs == null) {
             body.add(app.problemState(result.problem) { refreshPage() })
@@ -295,14 +296,14 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         val rest = songs.drop(3)
         if (rest.isNotEmpty()) {
             body.add(app.sectionTitle(if (chosen == 0) "Top ${songs.size}" else "Top ${songs.size} $genreName"))
-            rest.forEachIndexed { i, song -> addRow(song, i + 4) }
         }
         val from = when (chosen) {
             ChartGenres.CONTINENT -> "Combined from the Apple Music charts of ${result.sources} ${region?.adjective} countries."
             ChartGenres.INTERNATIONAL -> "Combined from the Apple Music charts of ${result.sources} countries worldwide."
             else -> "Most played on Apple Music in ${Online.countryName(asked)}."
         }
-        body.add(app.onlineCredit("$from Covers and previews courtesy of iTunes."))
+        // The long list goes on the page a few rows at a time, so the tabs answer a tap while it fills.
+        addRows(request, rest, 4) { body.add(app.onlineCredit("$from Covers and previews courtesy of iTunes.")) }
     }
 
     /** The circle that turns while songs are on their way. */
@@ -319,6 +320,25 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         val row = OnlineRow(app, song, rank)
         rows.add(row)
         body.add(row.view)
+    }
+
+    /**
+     * Puts song rows on the page a dozen at a time, then runs [then]. A hundred rows built in one go hold the screen
+     * still for as long as that takes, and a tap on Home or Library waits behind them. A list that has been
+     * replaced meanwhile is dropped. [firstRank] numbers the rows from there, or leaves them unnumbered.
+     */
+    private fun addRows(request: Int, songs: List<OnlineSong>, firstRank: Int?, then: () -> Unit) {
+        var next = 0
+        fun batch() {
+            if (request != wanted) return
+            val end = minOf(next + ROWS_PER_FRAME, songs.size)
+            while (next < end) {
+                addRow(songs[next], firstRank?.let { it + next })
+                next++
+            }
+            if (next < songs.size) handler.postDelayed({ batch() }, 16L) else then()
+        }
+        batch()
     }
 
     private fun runSearch() {
@@ -340,6 +360,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         body.removeAllViews()
         rows.clear()
         filled = false
+        val request = wanted
         val found = result.value
         if (found == null) {
             body.add(app.problemState(result.problem) { refreshPage() })
@@ -364,11 +385,8 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
                 })
             }
         }
-        if (found.songs.isNotEmpty()) {
-            body.add(app.sectionTitle("Songs"))
-            found.songs.forEach { addRow(it, null) }
-        }
-        body.add(app.onlineCredit())
+        if (found.songs.isNotEmpty()) body.add(app.sectionTitle("Songs"))
+        addRows(request, found.songs, null) { body.add(app.onlineCredit()) }
     }
 
     private fun chooseCountry() {
@@ -413,6 +431,8 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     }
 
     private companion object {
+        /** Song rows put on the page per frame while a long list fills. */
+        const val ROWS_PER_FRAME = 12
         /** Countries found to have no chart, so they are not asked again while the app is open. */
         val withoutChart: MutableSet<String> = HashSet()
     }

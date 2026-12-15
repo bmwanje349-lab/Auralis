@@ -969,6 +969,6 @@ internal class OnlineMusic(
         const val SEARCH_MS = 30L * 60 * 1000
         const val PHOTO_MS = 7L * 24 * 60 * 60 * 1000
         const val ARTIST_MS = 6L * 60 * 60 * 1000
-        val fanOut = Executors.newFixedThreadPool(6) { r -> Thread(r, "Auralis-charts").apply { isDaemon = true } }
+        val fanOut = Executors.newFixedThreadPool(6, backgroundThreads("Auralis-charts"))
     }
 }
