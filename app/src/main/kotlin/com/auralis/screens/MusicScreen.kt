@@ -1,6 +1,5 @@
 package com.auralis
 
-import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -13,7 +12,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -308,13 +306,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     }
 
     /** The circle that turns while songs are on their way. */
-    private fun loadingCircle(): View = FrameLayout(app).apply {
-        contentDescription = "Loading"
-        addView(ProgressBar(app).apply {
-            isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(Theme.c.accent)
-        }, FrameLayout.LayoutParams(app.dp(44), app.dp(44), Gravity.CENTER))
-    }
+    private fun loadingCircle(): View = app.loadingCircle()
 
     private fun note(text: String) {
         body.add(app.text(text, 12.5f, Theme.c.text, 550).apply {

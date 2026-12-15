@@ -38,7 +38,7 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         rows.clear()
         filled = false
         body.removeAllViews()
-        body.add(app.loadingShapes(true))
+        body.add(app.loadingCircle(), MATCH, app.dp(280))
         fetch(false, { render(Loaded(null, OnlineProblem.UNAVAILABLE, false, country())) }) { result ->
             if (request == wanted) render(result)
         }
@@ -168,7 +168,7 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         app.sheets.show { close ->
             add(app.text(album.title, 18f, Theme.c.text, 760, 2), left = 22, right = 22)
             add(app.text(albumLine(album), 13f, Theme.c.muted, 500, 1), left = 22, right = 22, top = 5, bottom = 8)
-            val list = app.column { add(app.loadingShapes(false)) }
+            val list = app.column { add(app.loadingCircle(), MATCH, app.dp(160)) }
             add(list)
             if (album.storeUrl.isNotEmpty()) add(app.pillButton("Get it on Apple Music / iTunes", R.drawable.ic_note, false) {
                 close()
