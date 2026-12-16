@@ -128,7 +128,8 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
                 render(result)
                 scroll.post { scroll.scrollTo(0, at) }
             })
-            shown.forEach { addRow(it, null) }
+            // The day each came out is shown in full, so a wrong date is noticed at once.
+            shown.forEach { addRow(it, null, exactDate = true) }
         }
         if (page.hits.isNotEmpty()) {
             body.add(app.sectionTitle("Greatest hits"))
@@ -156,13 +157,13 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         body.add(app.onlineCredit())
     }
 
-    private fun addRow(song: OnlineSong, rank: Int?, fromArtist: Boolean = true) {
-        val row = OnlineRow(app, song, rank, fromArtist)
+    private fun addRow(song: OnlineSong, rank: Int?, fromArtist: Boolean = true, exactDate: Boolean = false) {
+        val row = OnlineRow(app, song, rank, fromArtist, exactDate)
         rows.add(row)
         body.add(row.view)
     }
 
-    private fun albumLine(album: OnlineAlbum): String = listOf(album.released.take(4),
+    private fun albumLine(album: OnlineAlbum): String = listOf(releaseDate(album.released),
         if (album.songs > 0) songCount(album.songs) else "").filter { it.isNotEmpty() }.joinToString(" · ")
 
     private fun openAlbum(album: OnlineAlbum) {

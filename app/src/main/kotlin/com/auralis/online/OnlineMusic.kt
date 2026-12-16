@@ -3,6 +3,9 @@ package com.auralis
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -402,6 +405,123 @@ internal object ArtistResults {
     }
 }
 
+/**
+ * Spelling help for a typed search, the way YouTube gives it: "blinding lites" finds "Blinding Lights".
+ * Apple's search takes the words literally, so a typo finds other songs. The spelling comes from what a
+ * suggestion service offers for the typed words, or failing that from the best answer of a fuzzier search.
+ */
+internal object SearchCorrection {
+    /** [text] is what the listener most likely meant; [changed] is false when the typed words were already right. */
+    class Meant(val text: String, val changed: Boolean)
+
+    /** The suggestions out of the answer (`["typed",["one","two"]]`), or null when the text is not that answer. */
+    fun suggestions(body: String): List<String>? = runCatching {
+        val list = JSONArray(body).optJSONArray(1)
+        if (list == null) null else (0 until list.length()).map { list.optString(it) }.filter { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun distance(a: String, b: String, limit: Int): Int {
+        if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1
+        var previous = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val row = IntArray(b.length + 1)
+            row[0] = i
+            for (j in 1..b.length) {
+                row[j] = minOf(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            previous = row
+        }
+        return previous[b.length]
+    }
+
+    /** True when [typed] is [wanted] with a slip or two: short words must be exact, long ones may be a letter or two off. */
+    fun near(typed: String, wanted: String): Boolean {
+        if (typed == wanted) return true
+        val limit = when {
+            typed.length <= 3 -> 0
+            typed.length <= 6 -> 1
+            else -> 2
+        }
+        return limit > 0 && distance(typed, wanted, limit) <= limit
+    }
+
+    /**
+     * How far [typed] is from [wanted] as a spelling, or null when they are not the same word. A suggestion has already
+     * been judged a likely meaning, so a word may be well off ("lites" for "lights") as long as it starts the same way.
+     * Short words must be exact. The last word may also be the start of a longer one, being still typed.
+     */
+    private fun gap(typed: String, wanted: String, last: Boolean): Int? {
+        if (typed == wanted) return 0
+        if (last && typed.length >= 3 && wanted.startsWith(typed)) return 1
+        if (typed.length <= 3 || typed.first() != wanted.first()) return null
+        val limit = (typed.length + 1) / 2
+        val d = distance(typed, wanted, limit)
+        return if (d <= limit) d else null
+    }
+
+    /**
+     * The typed words as the first suggestion that fits them spells them. A suggestion fits when each typed word
+     * is found in it, in order, as that word or a near spelling of it. Extra words in the suggestion are not taken
+     * over: "ojuelegba wizkd" becomes "ojuelegba wizkid", not "ojuelegba by wizkid". Null when no suggestion fits,
+     * so nobody can say what was meant.
+     */
+    fun fix(term: String, suggestions: List<String>): Meant? {
+        val typed = ArtistNames.words(term)
+        if (typed.isEmpty()) return null
+        for (suggestion in suggestions.take(3)) {
+            val offered = ArtistNames.words(suggestion)
+            val spelled = ArrayList<String>()
+            var at = 0
+            for ((n, word) in typed.withIndex()) {
+                var best = -1
+                var bestGap = Int.MAX_VALUE
+                for (k in at until offered.size) {
+                    val d = gap(word, offered[k], n == typed.lastIndex) ?: continue
+                    if (d < bestGap) { best = k; bestGap = d }
+                    if (d == 0) break
+                }
+                if (best < 0) break
+                spelled.add(offered[best])
+                at = best + 1
+            }
+            if (spelled.size == typed.size) return Meant(spelled.joinToString(" "), spelled != typed)
+        }
+        return null
+    }
+
+    /** True when some song answers every word typed (a slip or two allowed), so that the search needs no help. */
+    fun matches(term: String, songs: List<OnlineSong>): Boolean {
+        val typed = ArtistNames.words(term)
+        if (typed.isEmpty()) return true
+        return songs.any { song ->
+            val has = ArtistNames.words(song.title + " " + song.artist)
+            typed.all { word -> has.any { near(word, it) || it.startsWith(word) } }
+        }
+    }
+
+    /**
+     * Deezer's own fuzzy search, as a second opinion: the first of its songs that answers every typed word
+     * (a slip or two allowed) gives the right spelling as "title artist". Null when there is none or nothing to correct.
+     */
+    fun fromTracks(term: String, body: String): Meant? = runCatching {
+        val typed = ArtistNames.words(term)
+        val data = JSONObject(body).getJSONArray("data")
+        var found: Meant? = null
+        for (i in 0 until minOf(data.length(), 5)) {
+            if (found != null) break
+            val track = data.optJSONObject(i) ?: continue
+            val title = track.optString("title_short", "").ifEmpty { track.optString("title", "") }
+            val artist = track.optJSONObject("artist")?.optString("name", "").orEmpty()
+            val has = ArtistNames.words("$title $artist")
+            if (typed.isNotEmpty() && typed.all { word -> has.any { near(word, it) || it.startsWith(word) } }) {
+                val text = (SongNames.plainTitle(title) + " " + artist).trim()
+                found = Meant(text, ArtistNames.words(text) != typed)
+            }
+        }
+        found
+    }.getOrNull()
+}
+
 /** Apple keeps several records for one real artist; a search must show each artist once. */
 internal object ArtistRecords {
     /** An artist with at least this many songs of their own is the one the search is about; stray records beside them are not. */
@@ -541,10 +661,17 @@ internal object SongVersions {
     private val collection = Regex(
         "\\b(hits|best of|greatest|essentials|playlist|compilation|anthology|collection|throwback|workout|tribute|now that'?s|karaoke)\\b",
         RegexOption.IGNORE_CASE)
+    private val mixed = Regex("[(\\[]\\s*(dj\\s+)?(mixed|mix)\\s*[)\\]]|\\bdj\\s+(mix|set)\\b|\\bmegamix\\b", RegexOption.IGNORE_CASE)
     private val marks = Regex("\\p{Mn}+")
 
     private fun fold(text: String): String =
         Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").lowercase().trim()
+
+    /**
+     * True for a track of a DJ mix ("Update (Mixed)" on "Africa Now: December 2026 (DJ Mix)"). Apple files each under the
+     * artist and dates it by the mix, so it is neither a song of theirs nor a sign of when anything came out.
+     */
+    fun isMix(song: OnlineSong): Boolean = mixed.containsMatchIn(song.title) || mixed.containsMatchIn(song.album)
 
     /** 0: the song as it is, 1: a remix or a live take, 2: an instrumental or another altered version. */
     fun kind(title: String): Int = if (otherVersion.containsMatchIn(title)) 2 else if (remix.containsMatchIn(title)) 1 else 0
@@ -606,11 +733,22 @@ internal object ArtistShelves {
     private fun kind(album: OnlineAlbum): String =
         single.find(album.title)?.groupValues?.get(1)?.lowercase() ?: if (album.songs in 1..3) "single" else ""
 
-    /** One entry per release (editions and versions of it folded), newest first. */
-    private fun shelf(albums: List<OnlineAlbum>): List<OnlineAlbum> = albums
-        .sortedBy { if (otherVersion.containsMatchIn(it.title)) 1 else 0 }
-        .distinctBy { SongNames.title(it.title.replace(single, "")) to kind(it) }
-        .sortedByDescending { it.released }
+    /** True when [day] (yyyy-MM-dd) has come, or when there is no [today] to tell by. */
+    private fun isOut(day: String, today: String) = today.isEmpty() || day.isEmpty() || day <= today
+
+    /**
+     * One entry per release, newest first. The editions of a release (a deluxe, a re-issue, "Song - Single" put out
+     * again with more tracks) are one release and are dated when the first of them came out, under that edition's name.
+     * A release that is still to come is not shown.
+     */
+    private fun shelf(albums: List<OnlineAlbum>, today: String): List<OnlineAlbum> =
+        albums.groupBy { SongNames.title(it.title.replace(single, "")) to kind(it) }.values
+            .map { editions ->
+                val plain = editions.filter { !otherVersion.containsMatchIn(it.title) }.ifEmpty { editions }
+                plain.filter { it.released.isNotEmpty() }.minByOrNull { it.released } ?: plain.first()
+            }
+            .filter { isOut(it.released, today) }
+            .sortedByDescending { it.released }
 
     /** The ids of the records that are the artist's own, reissues and deluxe editions included. */
     fun ownAlbumIds(albums: List<OnlineAlbum>, name: String): Set<Long> =
@@ -619,7 +757,9 @@ internal object ArtistShelves {
     private fun isOwn(song: OnlineSong, artistId: Long, name: String): Boolean = when {
         name.isBlank() -> artistId <= 0L || song.artistId == artistId
         ArtistCredits.guestInTitle(song.title, name) -> false
-        else -> song.artistId == artistId || ArtistCredits.leads(song.artist, name)
+        // Apple files a song under every artist on it; "Kool & The Gang & Burna Boy" is not Burna Boy's own song.
+        // A page named for a whole credit ("A & B") owns the songs of A alone and of B alone that carry its record's id.
+        else -> ArtistCredits.leads(song.artist, name) || (song.artistId == artistId && ArtistCredits.names(name, song.artist))
     }
 
     /** One entry per song, from its real record and dated when the song first came out. */
@@ -636,13 +776,25 @@ internal object ArtistShelves {
      */
     fun arrange(popular: List<OnlineSong>, recent: List<OnlineSong>, albums: List<OnlineAlbum>,
                 artistId: Long = 0L, name: String = "", ranks: Map<String, Int> = emptyMap(),
-                albumOf: Map<String, String> = emptyMap()): ArtistPage {
-        val (mine, guest) = (popular + recent).partition { isOwn(it, artistId, name) }
-        val all = unique(mine, name, ownAlbumIds(albums, name), albumOf)
-        val latest = all.filter { it.released.isNotEmpty() }.sortedByDescending { it.released }.take(8)
+                albumOf: Map<String, String> = emptyMap(), today: String = ""): ArtistPage {
+        // The tracks of a DJ mix are not songs of the artist, whatever Apple files them under.
+        val (mine, guest) = (popular + recent).filterNot { SongVersions.isMix(it) }.partition { isOwn(it, artistId, name) }
+        val named = albums.filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
+        // A song came out when its single did: an album copy of it can carry the later date of the album.
+        val singled = named.filter { isSingle(it) && !otherVersion.containsMatchIn(it.title) && it.released.isNotEmpty() }
+            .groupBy { SongNames.title(it.title.replace(single, "")) }.mapValues { entry -> entry.value.minOf { it.released } }
+        val all = unique(mine, name, ownAlbumIds(albums, name), albumOf).map { song ->
+            val first = singled[SongNames.title(song.title)]
+            if (first != null && (song.released.isEmpty() || first < song.released)) song.copy(released = first) else song
+        }
+        // Latest means the newest songs that really came out: not a copy that only sits on a compilation (its date is
+        // the compilation's), not an instrumental, and not one still to come.
+        val latest = all.filter {
+            it.released.isNotEmpty() && isOut(it.released, today) && SongVersions.kind(it.title) < 2 &&
+                !SongVersions.onCompilation(it, name)
+        }.sortedByDescending { it.released }.take(8)
         val hits = all.sortedByDescending { ranks[SongNames.title(it.title)] ?: -1 }.take(10)
         val shown = (latest + hits).map { SongNames.title(it.title) }.toSet()
-        val named = albums.filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
         // A single or EP that another artist heads ("Shakira & Burna Boy") is that artist's; it is shown apart, not as the artist's own.
         val (collabs, own) = named.partition {
             name.isNotBlank() && it.artist.isNotBlank() && isSingle(it) && !ArtistCredits.headlines(it.artist, name)
@@ -650,9 +802,9 @@ internal object ArtistShelves {
         return ArtistPage(
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
-            shelf(own),
+            shelf(own, today),
             features = unique(guest, "", emptySet(), emptyMap()).take(20),
-            collabs = shelf(collabs)
+            collabs = shelf(collabs, today)
         )
     }
 
@@ -671,7 +823,8 @@ internal class OnlineMusic(
     private val now: () -> Long = System::currentTimeMillis,
     private val base: String = "https://itunes.apple.com",
     private val charts: String = "https://rss.marketingtools.apple.com",
-    private val photos: String = "https://api.deezer.com"
+    private val photos: String = "https://api.deezer.com",
+    private val suggest: String = "https://suggestqueries.google.com"
 ) {
     private class Page(val body: String?, val code: Int, val stale: Boolean)
 
@@ -868,23 +1021,51 @@ internal class OnlineMusic(
             .mapNotNull { runCatching { it.get() }.getOrNull() }.flatten()
     }
 
+    private fun songSearch(country: String, term: String, force: Boolean): Loaded<List<OnlineSong>> =
+        list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
+            SEARCH_MS, force, ItunesParser::songs)
+
+    /**
+     * What the listener most likely meant when what they typed is misspelt ("blinding lites"), or null when it needs no
+     * correction or none can be told. Apple takes the words literally; YouTube does not, and this is how it feels to type
+     * into it. The suggestion service is asked first; when it cannot say and nothing Apple found answers the typed words,
+     * Deezer's fuzzier search is the second opinion. Best effort: a failure here only means the search goes on as typed.
+     */
+    private fun meant(term: String, found: List<OnlineSong>): String? {
+        if (term.trim().length < 3) return null
+        val url = "$suggest/complete/search?" + Urls.query("client" to "firefox", "ds" to "yt", "hl" to "en", "q" to term)
+        val said = page(url, SEARCH_MS, false) { SearchCorrection.suggestions(it) != null }.body
+            ?.let { SearchCorrection.suggestions(it) }?.let { SearchCorrection.fix(term, it) }
+        if (said != null) return said.text.takeIf { said.changed }
+        if (SearchCorrection.matches(term, found)) return null
+        val tracks = page("$photos/search?" + Urls.query("q" to term, "limit" to "5"), SEARCH_MS, false) { ArtistPictures.valid(it) }
+        val guess = tracks.body?.let { SearchCorrection.fromTracks(term, it) } ?: return null
+        return guess.text.takeIf { guess.changed }
+    }
+
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
         val artists = searchArtists(country, term, ARTIST_CANDIDATES, force)
         // With no connection there is no point in asking twice.
         if (artists.problem == OnlineProblem.OFFLINE || artists.problem == OnlineProblem.BUSY)
             return Loaded(null, artists.problem, false, country)
-        val songs = list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
-            SEARCH_MS, force, ItunesParser::songs)
+        val songs = songSearch(country, term, force)
         if (artists.value == null && songs.value == null) return Loaded(null, songs.problem, false, country)
+        // What was typed may be misspelt. What the listener meant is searched as well and answers first.
+        val meant = runCatching { meant(term, songs.value.orEmpty()) }.getOrNull()
+        val meantSongs = meant?.let { songSearch(country, it, force) }
+        val meantArtists = meant?.let { searchArtists(country, it, ARTIST_CANDIDATES, force) }
+        val effective = meant ?: term
+        val found = meantSongs?.value.orEmpty() + songs.value.orEmpty()
         // The same song comes back once for every record it sits on; show it once, from its real record.
-        var songList = SongVersions.collapse(songs.value.orEmpty())
+        var songList = SongVersions.collapse(found)
         val onCompilations = songList.filter { SongVersions.kind(it.title) == 0 && SongVersions.onCompilation(it) }.take(SEARCH_COPIES)
         if (onCompilations.isNotEmpty()) {
             val extra = runCatching { moreCopies(songs.country, onCompilations, "") }.getOrDefault(emptyList())
-            if (extra.isNotEmpty()) songList = SongVersions.collapse(songs.value.orEmpty() + extra)
+            if (extra.isNotEmpty()) songList = SongVersions.collapse(found + extra)
         }
-        val asked = ArtistResults.relevant(term, artists.value.orEmpty()).take(ARTISTS_ASKED)
-        val profile = runCatching { profiles(country, term, asked, songList) }.getOrNull()
+        val candidates = (meantArtists?.value.orEmpty() + artists.value.orEmpty()).distinctBy { it.id }
+        val asked = ArtistResults.relevant(effective, candidates).take(ARTISTS_ASKED)
+        val profile = runCatching { profiles(country, effective, asked, songList) }.getOrNull()
         val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
         val shown = SearchFound(artistList, songList,
             runCatching { pictures(artistList, profile?.own ?: emptyMap()) }.getOrDefault(emptyMap()))
@@ -912,7 +1093,8 @@ internal class OnlineMusic(
         // A name from a chart can be a whole credit ("A & B"); the artist's own record, in the same answer, is exact.
         val known = list(store, lookup, ARTIST_MS, false, ItunesParser::artists).value
             ?.firstOrNull { it.id == id }?.name ?: name
-        val recent = list(store, "lookup?id=$id&entity=song&limit=40&sort=recent", ARTIST_MS, force, ItunesParser::songs)
+        // DJ mixes and compilations crowd Apple's newest list, so ask for plenty: the real new songs are among them.
+        val recent = list(store, "lookup?id=$id&entity=song&limit=200&sort=recent", ARTIST_MS, force, ItunesParser::songs)
         val albums = list(store, "lookup?id=$id&entity=album&limit=200&sort=recent", ARTIST_MS, force, ItunesParser::albums)
         // A search by artist name comes back roughly most popular first, which a lookup by id does not.
         val searched = if (known.isEmpty()) emptyList() else {
@@ -932,8 +1114,9 @@ internal class OnlineMusic(
         val ranks = match?.let { ArtistPictures.ranks(it.second) }.orEmpty()
         // The record Deezer says each song is on, which tells an album from a compilation of the same song.
         val onRecord = match?.let { ArtistPictures.albums(it.second) }.orEmpty()
+        val today = today()
         var arranged = ArtistShelves.arrange(searched + popular.value, recent.value.orEmpty(), albums.value.orEmpty(),
-            id, known, ranks, onRecord)
+            id, known, ranks, onRecord, today)
         // A song Apple only lists on a compilation is looked up by name, so that its real record, cover and year are found.
         val ownIds = ArtistShelves.ownAlbumIds(albums.value.orEmpty(), known)
         val doubtful = (arranged.hits + arranged.latest + arranged.more).distinctBy { it.id }
@@ -941,12 +1124,16 @@ internal class OnlineMusic(
         if (doubtful.isNotEmpty()) {
             val extra = runCatching { moreCopies(store, doubtful, known) }.getOrDefault(emptyList())
             if (extra.isNotEmpty()) arranged = ArtistShelves.arrange(searched + popular.value + extra, recent.value.orEmpty(),
-                albums.value.orEmpty(), id, known, ranks, onRecord)
+                albums.value.orEmpty(), id, known, ranks, onRecord, today)
         }
         val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums,
             match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known, arranged.collabs)
         return Loaded(page, null, popular.stale, store, failure = popular.failure)
     }
+
+    /** Today as yyyy-MM-dd, with a day in hand so that a release dated today is not "still to come" in a time zone behind Apple's. */
+    private fun today(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() + 86_400_000L))
 
     fun albumSongs(country: String, albumId: Long): Loaded<List<OnlineSong>> =
         list(country, "lookup?id=$albumId&entity=song&limit=100", ARTIST_MS, false, ItunesParser::songs)

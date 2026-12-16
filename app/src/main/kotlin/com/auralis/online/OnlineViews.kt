@@ -42,6 +42,16 @@ internal fun isNewRelease(released: String): Boolean {
     return released >= since
 }
 
+private val releaseMonths = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** "2026-11-19" as "19 Nov 2026" (the same in every language, so it can be checked against a store page), or just the year when only that is known. */
+internal fun releaseDate(day: String): String {
+    val month = day.takeIf { it.length >= 10 && it[4] == '-' && it[7] == '-' }?.substring(5, 7)?.toIntOrNull()
+    val date = day.takeIf { it.length >= 10 }?.substring(8, 10)?.toIntOrNull()
+    if (month == null || date == null || month !in 1..12) return day.take(4)
+    return "$date ${releaseMonths[month - 1]} ${day.take(4)}"
+}
+
 internal fun MainActivity.openWeb(url: String) {
     if (url.isEmpty()) return
     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -84,7 +94,8 @@ internal fun MainActivity.onlineMenu(song: OnlineSong, fromArtist: Boolean = fal
 }
 
 /** A song from the internet: place in the list, cover, names, preview button and menu. */
-internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, rank: Int?, fromArtist: Boolean = false) {
+internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, rank: Int?, fromArtist: Boolean = false,
+                         exactDate: Boolean = false) {
     private val owned = OwnedSongs.find(song) != null
     private val title: TextView = app.text(song.title, 15f, Theme.c.text, 600, 1)
     private val button = app.iconButton(R.drawable.ic_play, "Preview ${song.title}", Theme.c.accent, 40, 18, Theme.c.raised) {
@@ -113,7 +124,7 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
                     background = app.box(alpha(Theme.c.accent, 32), 6)
                     setPadding(dp(5), dp(2), dp(5), dp(2))
                 }, WRAP, WRAP, right = 6)
-                val year = if (fromArtist) song.released.take(4) else ""
+                val year = if (!fromArtist) "" else if (exactDate) releaseDate(song.released) else song.released.take(4)
                 val under = if (fromArtist) listOf(year, song.album).filter { it.isNotEmpty() }.joinToString(" · ") else song.artist
                 add(app.text(under, 12.5f, Theme.c.muted, 400, 1), 0, WRAP, 1f)
             }, top = 5)

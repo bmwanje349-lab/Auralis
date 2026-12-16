@@ -600,4 +600,152 @@ class OnlineMusicTest {
         assertEquals(listOf(7L), found.artists.map { it.id })
         assertEquals("Afrobeats", found.artists.single().genre)
     }
+
+    // ---- A search that finds what was meant, and artist pages whose dates can be trusted ----
+
+    @Test fun aMisspeltSearchIsCorrectedFromWhatTheSuggestionsSay() {
+        val lights = SearchCorrection.fix("blinding lites", listOf("blinding lights", "blinding lights the weeknd"))!!
+        assertEquals("blinding lights", lights.text)
+        assertTrue(lights.changed)
+        assertEquals("bohemian rhapsody", SearchCorrection.fix("bohemian rapsody", listOf("bohemian rhapsody queen"))!!.text)
+        assertEquals("ed sheeran perfect", SearchCorrection.fix("ed sheran perfec", listOf("ed sheeran perfect", "ed sheeran perfect lyrics"))!!.text)
+        // Words the suggestion adds are not taken over.
+        assertEquals("ojuelegba wizkid", SearchCorrection.fix("ojuelegba wizkd", listOf("ojuelegba by wizkid", "ojuelegba lyrics"))!!.text)
+        // The exact word wins over a near one that comes first.
+        assertEquals("like", SearchCorrection.fix("like", listOf("lake like"))!!.text)
+    }
+
+    @Test fun aSearchThatIsAlreadyRightIsLeftAlone() {
+        val right = SearchCorrection.fix("sitya loss", listOf("sitya loss eddy kenzo", "sitya loss remix"))!!
+        assertTrue(!right.changed)
+        // Words that are not near anything offered say nothing about what was meant.
+        assertNull(SearchCorrection.fix("zzzz qqqq", listOf("blinding lights")))
+        assertNull(SearchCorrection.fix("blinding lites", emptyList()))
+        // A short word must be exact, and the first letter must agree.
+        assertNull(SearchCorrection.fix("up", listOf("us")))
+        assertNull(SearchCorrection.fix("palm", listOf("calm")))
+    }
+
+    @Test fun suggestionsAreReadOutOfTheirAnswer() {
+        assertEquals(listOf("blinding lights", "blinding lights lyrics"),
+            SearchCorrection.suggestions("""["blinding lites",["blinding lights","","blinding lights lyrics"]]"""))
+        assertNull(SearchCorrection.suggestions(results(song("Tune", "2026-01-01"))))
+        assertNull(SearchCorrection.suggestions("<html>nope</html>"))
+    }
+
+    @Test fun deezersFuzzierSearchGivesASecondOpinion() {
+        val body = """{"data":[{"title":"Other","artist":{"name":"Someone"}},""" +
+            """{"title":"Calm Down","title_short":"Calm Down","artist":{"name":"Rema"}}],"total":2}"""
+        val meant = SearchCorrection.fromTracks("calm down reema", body)!!
+        assertEquals("Calm Down Rema", meant.text)
+        assertTrue(meant.changed)
+        assertTrue(!SearchCorrection.fromTracks("calm down rema", body)!!.changed)
+        assertNull(SearchCorrection.fromTracks("something else entirely", body))
+        assertNull(SearchCorrection.fromTracks("calm down reema", "<html>error</html>"))
+    }
+
+    @Test fun aMisspeltSongSearchAlsoSearchesWhatWasMeantAndShowsThatFirst() {
+        val music = OnlineMusic(HttpFetcher {
+            when {
+                "suggestqueries" in it -> HttpResult(200, """["blinding lites",["blinding lights","blinding lights the weeknd"]]""")
+                "entity=musicArtist" in it -> HttpResult(200, results())
+                "term=blinding+lights" in it -> HttpResult(200, results(song("Blinding Lights", "2019-11-29")))
+                else -> HttpResult(200, results(song("Blinding Lies", "2020-01-01")))
+            }
+        }, MemoryCache(), { 1_000L })
+        val found = music.search("ug", "blinding lites").value!!
+        assertEquals(listOf("Blinding Lights", "Blinding Lies"), found.songs.map { it.title })
+    }
+
+    @Test fun aSearchThatIsRightIsAskedOnlyOnce() {
+        val asked = ArrayList<String>()
+        val music = OnlineMusic(HttpFetcher {
+            asked.add(it)
+            when {
+                "suggestqueries" in it -> HttpResult(200, """["sing",["sing","sing a song"]]""")
+                "entity=musicArtist" in it -> HttpResult(200, results())
+                else -> HttpResult(200, results(song("Sing", "2020-01-01")))
+            }
+        }, MemoryCache(), { 1_000L })
+        assertEquals("Sing", music.search("ug", "sing").value!!.songs[0].title)
+        assertEquals(1, asked.count { "/search?" in it && "entity=song" in it })
+    }
+
+    @Test fun aSearchStillWorksWhenNoSuggestionCanBeHad() {
+        val music = OnlineMusic(HttpFetcher {
+            when {
+                "suggestqueries" in it -> HttpResult(503, "")
+                "api.deezer.com" in it -> HttpResult(503, "")
+                "entity=musicArtist" in it -> HttpResult(200, results())
+                else -> HttpResult(200, results(song("Tune", "2026-01-01")))
+            }
+        }, MemoryCache(), { 1_000L })
+        assertEquals("Tune", music.search("ug", "tunne").value!!.songs[0].title)
+    }
+
+    private fun own(title: String, date: String, album: String = "Record", albumArtist: String = "Singer",
+                    artist: String = "Singer", artistId: Long = 7, id: Long = 1L) =
+        OnlineSong(id, title, artist, artistId, album, "", "", "", "", date, albumId = 5L, albumArtist = albumArtist)
+
+    @Test fun aDjMixIsNotASongOfTheArtist() {
+        assertTrue(SongVersions.isMix(own("Update (Mixed)", "2026-12-04")))
+        assertTrue(SongVersions.isMix(own("Update", "2026-12-04", album = "Africa Now: December 2026 (DJ Mix)")))
+        assertTrue(!SongVersions.isMix(own("Mixed Feelings", "2020-01-01")))
+        assertTrue(!SongVersions.isMix(own("Remix Culture", "2020-01-01", album = "Mix Tape Vol 1")))
+    }
+
+    @Test fun theLatestSongsAreRealReleases() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Real New", "2026-12-01", id = 1),
+            own("Update (Mixed)", "2026-12-04", album = "Africa Now: December 2026 (DJ Mix)", id = 2),
+            own("Only On A Compilation", "2026-11-20", album = "Hits 2026", albumArtist = "Various Artists", id = 3),
+            own("Ye / Hollywood Swinging", "2026-08-22", artist = "Kool & The Gang & Singer", id = 4),
+            own("Coming Soon", "2027-03-01", id = 5),
+            own("Older", "2020-01-01", id = 6)
+        ), emptyList(), emptyList(), 7, "Singer", today = "2026-12-15")
+        assertEquals(listOf("Real New", "Older"), page.latest.map { it.title })
+        // Someone else's record with the artist on it is not theirs, and the mix is nobody's.
+        assertEquals(listOf("Ye / Hollywood Swinging"), page.features.map { it.title })
+        assertTrue(page.hits.none { it.title == "Update (Mixed)" })
+    }
+
+    @Test fun aPageNamedForAWholeCreditStillOwnsItsRecordsSongs() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Solo", "2026-11-01", artist = "Singer", id = 1),
+            own("Elsewhere", "2026-10-01", artist = "Kool & The Gang & Singer & Other", id = 2)
+        ), emptyList(), emptyList(), 7, "Singer & Other", today = "2026-12-15")
+        assertEquals(listOf("Solo"), page.hits.map { it.title })
+    }
+
+    @Test fun aSongOnACompilationIsDatedByItsRealRecord() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Hit", "2026-11-20", album = "Soundtrack", albumArtist = "Various Artists", id = 1),
+            own("Hit", "2026-11-19", album = "Hit - Single", id = 2)
+        ), emptyList(), emptyList(), 7, "Singer", today = "2026-12-15")
+        assertEquals("2026-11-19", page.latest.single().released)
+        assertEquals("Hit - Single", page.latest.single().album)
+    }
+
+    @Test fun aSongIsDatedByItsSingleWhenTheAlbumCameLater() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Change Your Mind (feat. Guest)", "2025-07-11", album = "Big Record", id = 1)
+        ), emptyList(), listOf(
+            OnlineAlbum(1, "Change Your Mind (feat. Guest) - Single", "Singer", "", "", "2025-07-08", 1),
+            OnlineAlbum(2, "Big Record", "Singer", "", "", "2025-07-09", 16)
+        ), 7, "Singer", today = "2026-12-15")
+        assertEquals("2025-07-08", page.latest.single().released)
+    }
+
+    @Test fun aReleaseIsDatedWhenItFirstCameOut() {
+        fun album(id: Long, title: String, date: String, songs: Int = 1) = OnlineAlbum(id, title, "Singer", "", "", date, songs)
+        val page = ArtistShelves.arrange(emptyList(), emptyList(), listOf(
+            album(1, "Duet - Single", "2026-08-07", 4), album(2, "Duet - Single", "2026-05-14"),
+            album(3, "Duet (Instrumental) - Single", "2026-05-15"),
+            album(4, "Big Record (Deluxe)", "2026-06-01", 20), album(5, "Big Record", "2025-07-09", 16),
+            album(6, "Future Record", "2027-01-01", 12)
+        ), 7, "Singer", today = "2026-12-15")
+        // One entry per release, dated by its first edition and named by it; what is still to come is not shown.
+        assertEquals(listOf(2L, 5L), page.albums.map { it.id })
+        assertEquals(listOf("2026-05-14", "2025-07-09"), page.albums.map { it.released })
+    }
 }
