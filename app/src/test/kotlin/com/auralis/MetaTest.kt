@@ -142,4 +142,21 @@ class MetaTest {
         assertTrue(deezer.parse(grey).hits[0].artUrls.isEmpty())
         assertEquals(1, deezer.parse(real).hits[0].artUrls.size)
     }
+
+    // The name a song's lyrics, cover and "checked" mark are saved under -------------------
+
+    @Test fun songKeyIsTheSameSha1TextAsBefore() {
+        // Standard SHA-1 test values: lower-case, 40 digits, leading zeros kept.
+        assertEquals("da39a3ee5e6b4b0d3255bfef95601890afd80709", SongKey.hash(""))
+        assertEquals("a9993e364706816aba3e25717850c26c9cd0d89d", SongKey.hash("abc"))
+        // Anything else must match the standard library's digest written the long way round, so nothing saved
+        // under the old names is lost: unicode, a long path, and 300 short keys (digests with bytes below 0x10).
+        val keys = listOf("/storage/emulated/0/Music/Wizkid/Essence.mp3", "Tems\nEssence", "日本語 ♪ é", "x".repeat(5000)) +
+            (0 until 300).map { "song $it" }
+        for (key in keys) {
+            val expected = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(expected, SongKey.hash(key))
+        }
+    }
 }

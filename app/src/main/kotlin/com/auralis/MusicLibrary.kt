@@ -131,8 +131,11 @@ internal object Library {
                 scannedAt = SystemClock.elapsedRealtime()
                 // The engine must know the songs before any cover view asks it for one.
                 MetaEngine.onLibrary(app, raw)
-                LyricsEngine.onLibrary(app, visible)
+                // The screens are told now. The lyrics line-up below walks every song, and nothing drawn needs it:
+                // a song that starts playing before it has finished is remembered by LyricsEngine.request and
+                // picked up by onLibrary.
                 main.post { done(changed) }
+                LyricsEngine.onLibrary(app, visible)
             }
         }
     }

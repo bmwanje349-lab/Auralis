@@ -121,9 +121,24 @@ internal object MetaRules {
 }
 
 internal object SongKey {
-    /** A short, file-safe name for a song's key. */
-    fun hash(key: String): String =
-        MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    private val HEX = "0123456789abcdef".toCharArray()
+
+    /**
+     * A short, file-safe name for a song's key (40 lower-case hex digits of its SHA-1).
+     * It is asked for once per song on every library scan and for every song row that is drawn, so the digits
+     * are written straight into a char array: `"%02x".format` twenty times per call was most of the cost.
+     * The text is exactly what it always was, because saved lyrics, covers and "checked" marks are named by it.
+     */
+    fun hash(key: String): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val b = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX[b ushr 4]
+            out[i * 2 + 1] = HEX[b and 0x0F]
+        }
+        return String(out)
+    }
 }
 
 /** Songs the catalogues were asked about, kept in one small file that is rewritten as a whole. */

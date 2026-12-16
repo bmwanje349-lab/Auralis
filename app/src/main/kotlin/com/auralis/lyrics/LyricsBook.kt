@@ -13,22 +13,35 @@ internal class KeptLyrics(val source: LyricsSource, val detail: String, val sync
  * which songs have lyrics.
  */
 internal class LyricsBook(private val dir: File) {
+
+    /**
+     * Which songs have words. It has a lock of its own, apart from the book's: the lists ask "does this song have
+     * lyrics?" for every row they draw, on the main thread, while the lyrics worker reads song after song from the
+     * disk under the book's lock. Asking must never wait for a file to be read.
+     */
+    private val nameLock = Any()
     private var names: HashSet<String>? = null
 
+    /** Only called with [nameLock] held. */
     private fun known(): HashSet<String> =
         names ?: HashSet<String>().also { set ->
             dir.list()?.forEach { if (it.endsWith(".json")) set.add(it.removeSuffix(".json")) }
             names = set
         }
 
+    private fun hasName(name: String): Boolean = synchronized(nameLock) { name in known() }
+    private fun addName(name: String) { synchronized(nameLock) { known().add(name) } }
+    private fun dropName(name: String) { synchronized(nameLock) { known().remove(name) } }
+    private fun allNames(): List<String> = synchronized(nameLock) { known().toList() }
+
     private fun file(name: String) = File(dir, "$name.json")
 
-    @Synchronized fun has(key: String): Boolean = SongKey.hash(key) in known()
+    fun has(key: String): Boolean = hasName(SongKey.hash(key))
 
     @Synchronized fun get(key: String): KeptLyrics? = read(SongKey.hash(key))
 
     private fun read(name: String): KeptLyrics? {
-        if (name !in known()) return null
+        if (!hasName(name)) return null
         return try {
             val o = JSONObject(file(name).readText())
             KeptLyrics(
@@ -37,7 +50,7 @@ internal class LyricsBook(private val dir: File) {
             )
         } catch (_: Exception) {
             file(name).delete()
-            known().remove(name)
+            dropName(name)
             null
         }
     }
@@ -53,7 +66,7 @@ internal class LyricsBook(private val dir: File) {
                 JSONObject().put("source", words.source.name).put("detail", words.detail)
                     .put("synced", words.synced).put("text", words.text).toString()
             )
-            known().add(name)
+            addName(name)
             old == null
         } catch (_: Exception) {
             false
@@ -63,17 +76,17 @@ internal class LyricsBook(private val dir: File) {
     @Synchronized fun remove(key: String) {
         val name = SongKey.hash(key)
         file(name).delete()
-        known().remove(name)
+        dropName(name)
     }
 
     /** Drops every song whose words came from an online service and returns how many there were. */
     @Synchronized fun removeOnline(): Int {
         var removed = 0
-        for (name in known().toList()) {
+        for (name in allNames()) {
             val source = read(name)?.source ?: continue
             if (source == LyricsSource.CACHED || source == LyricsSource.LRCLIB || source == LyricsSource.LYRICS_OVH) {
                 file(name).delete()
-                known().remove(name)
+                dropName(name)
                 removed++
             }
         }

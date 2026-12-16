@@ -64,10 +64,12 @@ internal object LyricsEngine {
     fun request(context: Context, uri: Uri) {
         val application = context.applicationContext
         app = application
-        val track = songs.firstOrNull { it.uri == uri }
+        var track = songs.firstOrNull { it.uri == uri }
         if (track == null) {
             wanted = uri
-            return
+            // onLibrary may have stored the songs just before the line above: look once more, so the song is not lost.
+            track = songs.firstOrNull { it.uri == uri } ?: return
+            wanted = null
         }
         synchronized(lock) {
             urgent.clear()

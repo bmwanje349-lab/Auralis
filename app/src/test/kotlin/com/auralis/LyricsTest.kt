@@ -356,4 +356,17 @@ class LyricsTest {
         assertEquals(1, book.removeOnline())
         assertFalse(book.has("/music/a.mp3"))
     }
+
+    @Test fun askingWhetherASongHasWordsNeverWaitsForTheBook() {
+        // The lists ask for every row they draw, on the main thread, while the lyrics worker may be reading a file
+        // under the book's lock: the answer must come at once.
+        val book = LyricsBook(folder())
+        book.put("/music/a.mp3", KeptLyrics(LyricsSource.LRCLIB, "", false, "words"))
+        val answer = java.util.concurrent.CompletableFuture<Boolean>()
+        synchronized(book) {
+            Thread { answer.complete(book.has("/music/a.mp3")) }.start()
+            assertTrue(answer.get(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        assertFalse(book.has("/music/none.mp3"))
+    }
 }
