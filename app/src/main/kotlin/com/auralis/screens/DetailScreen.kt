@@ -46,6 +46,31 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             onMore = { menuFor(it) }, onLong = { menuFor(it) })
     }
     private var headerSignature = ""
+    /** Set on coming back to a playlist that was left open; cleared once the list is on the playing song. */
+    private var seekPlaying = false
+
+    /** Playlists, the automatic ones included, stay open while the other tabs are visited. */
+    val isPlaylist get() = source is DetailSource.Playlist || source is DetailSource.Smart
+
+    fun showPlayingSong() {
+        seekPlaying = true
+    }
+
+    /** Puts the list where the playing song is, unless that song is already in view. */
+    private fun showPlaying() {
+        // Right after a restart the player and the songs may not be there yet, so it is tried again.
+        if (!seekPlaying || adapter.tracks.isEmpty()) return
+        val uri = app.currentUri() ?: return
+        seekPlaying = false
+        val index = adapter.tracks.indexOfFirst { it.uri == uri }
+        if (index < 0) return
+        list.post {
+            val row = index + list.headerViewsCount
+            if (row <= list.firstVisiblePosition || row >= list.lastVisiblePosition) {
+                list.setSelectionFromTop(row, if (list.height > 0) list.height / 3 else app.dp(160))
+            }
+        }
+    }
 
     private fun menuFor(track: MusicTrack) =
         app.trackMenu(track, (source as? DetailSource.Playlist)?.name)
@@ -60,6 +85,8 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
         list = app.plainList()
         list.addHeaderView(headerBox, null, false)
         list.adapter = adapter
+        // Once the listener scrolls, the list is theirs and is not moved for them.
+        list.setOnTouchListener { _, _ -> seekPlaying = false; false }
         add(list, MATCH, 0, 1f)
         refresh()
     }
@@ -96,6 +123,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             headerSignature = signature
             buildHeader(songs)
         }
+        showPlaying()
     }
 
     /** Shows the first of these songs that has a picture. */
@@ -190,7 +218,9 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
     }
 
     override fun playbackChanged() {
-        if (::list.isInitialized) adapter.notifyDataSetChanged()
+        if (!::list.isInitialized) return
+        adapter.notifyDataSetChanged()
+        showPlaying()
     }
 }
 

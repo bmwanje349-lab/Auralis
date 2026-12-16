@@ -36,6 +36,7 @@ class MainActivity : Activity() {
         const val TAB_DISCOVER = 3
         const val TAB_SOUND = 2
         private const val STATE_TAB = "tab"
+        private const val STATE_PLAYLIST = "playlist"
         private const val STATE_SETTINGS = "settings"
         private const val STATE_WELCOME = "welcome"
         private const val EXTRA_DEMO = "auralis.demo"
@@ -70,6 +71,8 @@ class MainActivity : Activity() {
     /** Pages that are fading out; each one is taken off the screen when it is gone. */
     private val leaving = ArrayList<View>()
     private val stack = ArrayList<Screen>()
+    /** The playlist left open in the library while another tab is on show; null once it has been closed. */
+    private var keptPlaylist: DetailScreen? = null
     private val pending = ArrayList<(PlaybackService) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private var bound = false
@@ -164,6 +167,9 @@ class MainActivity : Activity() {
         val returning = prefs.welcomed
         if (hasAudioPermission()) prefs.welcomed = true
         tab = savedInstanceState?.getInt(STATE_TAB) ?: if (returning) TAB_LIBRARY else TAB_HOME
+        keptPlaylist = savedInstanceState?.getString(STATE_PLAYLIST)?.let { restoredPlaylist(it) }
+        // Closing a restored playlist lands on the list of playlists, as it did before.
+        if (keptPlaylist != null) (screenFor(TAB_LIBRARY) as LibraryScreen).showTab(LibraryScreen.PLAYLISTS)
         selectTab(tab)
         if (savedInstanceState?.getBoolean(STATE_SETTINGS) == true) openSettings()
         if (savedInstanceState == null) handleIntent(intent)
@@ -387,14 +393,28 @@ class MainActivity : Activity() {
     }
 
     internal fun selectTab(index: Int) {
+        // Leaving the library keeps the playlist that is open there. Tapping Library while inside it closes it.
+        if (tab == TAB_LIBRARY && index != TAB_LIBRARY) keptPlaylist = openedPlaylist()
+        else if (tab == TAB_LIBRARY && stack.isNotEmpty()) keptPlaylist = null
         tab = index
         stack.clear()
         styleNavigation()
         val screen = screenFor(index)
-        // The library always opens on Songs, whatever was showing when it was left.
+        val kept = keptPlaylist
+        if (index == TAB_LIBRARY && kept != null) {
+            keptPlaylist = null
+            stack.add(kept)
+            kept.showPlayingSong()
+            present(kept, true)
+            return
+        }
+        // With no playlist left open, the library opens on Songs, whatever was showing when it was left.
         (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)
         present(screen, true)
     }
+
+    /** The playlist among the open pages; pages opened on top of it, such as an artist, are not kept. */
+    private fun openedPlaylist(): DetailScreen? = stack.filterIsInstance<DetailScreen>().lastOrNull { it.isPlaylist }
 
     internal fun push(screen: Screen) {
         stack.add(screen)
@@ -423,11 +443,14 @@ class MainActivity : Activity() {
     }
 
     internal fun openLibrary(section: Int) {
+        // Asking for one part of the library by name goes there, not back into a playlist.
+        keptPlaylist = null
         selectTab(TAB_LIBRARY)
         (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.showTab(section)
     }
 
     internal fun openLibrarySearch() {
+        keptPlaylist = null
         selectTab(TAB_LIBRARY)
         (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.openSearch()
     }
@@ -761,6 +784,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, tab)
+        outState.putString(STATE_PLAYLIST, (if (tab == TAB_LIBRARY) openedPlaylist() else keptPlaylist)?.let { playlistKey(it) })
         outState.putBoolean(STATE_SETTINGS, stack.lastOrNull() is SettingsScreen)
         outState.putBoolean(STATE_WELCOME, welcome != null)
     }
@@ -776,6 +800,19 @@ class MainActivity : Activity() {
         service = null
         if (bound) runCatching { unbindService(connection) }
         super.onDestroy()
+    }
+
+    private fun playlistKey(screen: DetailScreen): String? = when (val s = screen.source) {
+        is DetailSource.Playlist -> "P:" + s.name
+        is DetailSource.Smart -> "S:" + s.list.name
+        is DetailSource.Group -> null
+    }
+
+    private fun restoredPlaylist(key: String): DetailScreen? {
+        val name = key.substring(2)
+        val source = if (key.startsWith("S:")) SmartList.values().firstOrNull { it.name == name }?.let { DetailSource.Smart(it) }
+        else name.takeIf { it in playlists.playlists() }?.let { DetailSource.Playlist(it) }
+        return source?.let { DetailScreen(this, it) }
     }
 
     @Deprecated("The classic back callback works on every supported Android version")
