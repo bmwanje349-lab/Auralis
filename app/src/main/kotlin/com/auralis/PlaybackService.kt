@@ -36,6 +36,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.os.PowerManager
+import java.util.concurrent.TimeUnit
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -703,7 +704,7 @@ class PlaybackService : Service() {
             fadeInOnStartMs = transitionSettings.seekFadeMs
             requestOutputFade(1.0f, 0.0f, transitionSettings.seekFadeMs)
         } else {
-            startQueueEntry(index, target, wasPlaying)
+            startQueueEntry(index, target, wasPlaying, keepReader = true)
         }
     }
 
@@ -774,26 +775,43 @@ class PlaybackService : Service() {
     }
 
     private fun prepareAndStart(s: PlaybackSession, forPreload: Boolean = false) {
-        var extractor: MediaExtractor? = null
-        var codec: MediaCodec? = null
+        var holding = false
         try {
-            extractor = MediaExtractor()
-            s.extractor = extractor
-            extractor.setDataSource(this, s.uri, null)
-            var selectedTrack = -1
-            var sourceFormat: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    selectedTrack = i
-                    sourceFormat = format
-                    break
+            var reader = s.reader
+            if (reader != null) {
+                // Handed over by a seek: the session before lets go of it within a few milliseconds.
+                holding = reader.inUse.tryAcquire(READER_WAIT_MS, TimeUnit.MILLISECONDS)
+                if (!holding || reader.broken || reader.extractor == null || reader.format == null) {
+                    if (holding) reader.inUse.release()
+                    holding = false
+                    s.reader = null
+                    reader.drop()
+                    reader = null
                 }
             }
-            val format = sourceFormat ?: throw IOException("The selected file has no supported audio track")
-            extractor.selectTrack(selectedTrack)
-            if (s.requestedStartMs > 0L) {
+            val reused = reader != null
+            if (reader == null) {
+                reader = SongReader(s.uri)
+                reader.inUse.acquire()
+                holding = true
+                s.reader = reader
+                val opened = MediaExtractor()
+                reader.extractor = opened
+                opened.setDataSource(this, s.uri, null)
+                for (i in 0 until opened.trackCount) {
+                    val candidate = opened.getTrackFormat(i)
+                    val mime = candidate.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) {
+                        opened.selectTrack(i)
+                        reader.format = candidate
+                        break
+                    }
+                }
+            }
+            val song = checkNotNull(reader)
+            val extractor = song.extractor ?: throw IOException("The selected file could not be opened")
+            val format = song.format ?: throw IOException("The selected file has no supported audio track")
+            if (reused || s.requestedStartMs > 0L) {
                 // Start a little before the wanted spot: decoders need the frames before it to sound right (MP3 and
                 // AAC both build each frame on the one before), and the decoder trims to the exact spot afterwards.
                 val from = (s.requestedStartMs - SeekTrim.PREROLL_MS).coerceAtLeast(0L)
@@ -802,11 +820,14 @@ class PlaybackService : Service() {
             val mime = format.getString(MediaFormat.KEY_MIME) ?: throw IOException("Missing audio MIME type")
             s.durationMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else s.entry.durationMs).coerceAtLeast(0L)
 
-            codec = openDecoder(mime, format)
-            s.codec = codec
+            // A decoder that has already played is emptied and used again; making a new one takes far longer.
+            val kept = song.codec
+            if (kept != null && !(song.warm && runCatching { kept.flush() }.isSuccess)) song.closeDecoder()
+            val codec = song.codec ?: openDecoder(mime, format).also { song.codec = it }
             // What the decoder really puts out is not always what the file declares (HE-AAC files say half
             // their rate, some leave it out), so the output is set up from the first decoded sound.
             val start = probeDecoder(s, codec, extractor, format)
+            song.warm = true
             if (start.channels > 8) throw IOException("Unsupported channel layout")
             s.sourceRate = start.rate
             var sampleRate = if (forPreload) OutputRules.preloadRate(start.rate, s.targetRate) else OutputRules.playableRate(start.rate)
@@ -821,7 +842,8 @@ class PlaybackService : Service() {
             s.audioTrack = track
             s.sampleRate = sampleRate
 
-            val replayGainTags = ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()
+            val replayGainTags = song.replayGain
+                ?: (ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()).also { song.replayGain = it }
             val nativeEngine = NativeAudioEngine(sampleRate)
             s.engine = nativeEngine
             synchronized(configLock) {
@@ -858,6 +880,7 @@ class PlaybackService : Service() {
                 s.decoderThread = Thread({ runDecoder(s, start) }, "Auralis-decoder")
                 s.dspThread?.start()
                 s.decoderThread?.start()
+                holding = false   // The decoder thread lets go of the song when it ends.
                 if (!forPreload) {
                     val generation = ++outputGeneration
                     val output = track!!
@@ -877,6 +900,10 @@ class PlaybackService : Service() {
             }
         } catch (t: Throwable) {
             s.running.set(false)
+            s.reader?.let {
+                if (session === s || preloadedSession === s) it.broken = true
+                if (holding) it.inUse.release()
+            }
             try { s.audioTrack?.pause(); s.audioTrack?.stop() } catch (_: Throwable) { }
             val failedCurrent = synchronized(sessionLock) {
                 if (session === s) { session = null; true } else false
@@ -1037,8 +1064,13 @@ class PlaybackService : Service() {
 
     private fun runDecoder(s: PlaybackSession, start: DecoderStart) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        val decoder = s.codec ?: return
-        val extractor = s.extractor ?: return
+        val reader = s.reader ?: return
+        val decoder = reader.codec
+        val extractor = reader.extractor
+        if (decoder == null || extractor == null) {
+            reader.inUse.release()
+            return
+        }
         val staging = ByteBuffer.allocateDirect(1024 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
         var stagedFrames = 0
         var inputEos = start.inputEos
@@ -1121,6 +1153,7 @@ class PlaybackService : Service() {
             // Damage in the last seconds of a file (common in downloads) just ends the song normally.
             val nearEnd = s.durationMs > 0L && decodedUpToMs >= s.durationMs - 3_000L
             if (s.running.get() && !nearEnd) {
+                reader.broken = true
                 s.running.set(false)
                 val at = playbackPositionMs()
                 main.post {
@@ -1145,9 +1178,8 @@ class PlaybackService : Service() {
             }
         } finally {
             s.decoderDone.set(true)
-            try { decoder.stop() } catch (_: Throwable) { }
-            try { decoder.release() } catch (_: Throwable) { }
-            try { extractor.release() } catch (_: Throwable) { }
+            // The file and decoder stay open until the session is cleared away, so a seek can use them again.
+            reader.inUse.release()
         }
     }
 
@@ -1337,8 +1369,15 @@ class PlaybackService : Service() {
             if (fadeDrainTargetFrames >= 0L) {
                 // Never wait for ever: a few phones stop reporting just short of the last frame.
                 val drainUntil = SystemClock.elapsedRealtime() + 2_000L
+                var lastHead = -1L
+                var movedAt = SystemClock.elapsedRealtime()
                 while (outputGeneration == generation && SystemClock.elapsedRealtime() < drainUntil) {
                     val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+                    // A head that stands still has played all it is going to.
+                    if (head != lastHead) {
+                        lastHead = head
+                        movedAt = SystemClock.elapsedRealtime()
+                    } else if (SystemClock.elapsedRealtime() - movedAt > DRAIN_STALL_MS) break
                     // A pause from outside (call, unplug) stops the head; waiting on would never end.
                     if (head >= fadeDrainTargetFrames || track.playState != AudioTrack.PLAYSTATE_PLAYING) break
                     try { Thread.sleep(1) } catch (_: InterruptedException) { break }
@@ -1365,7 +1404,7 @@ class PlaybackService : Service() {
                         val index = synchronized(queueLock) { queueIndex }
                         val seeking = session
                         Handler(Looper.getMainLooper()).post {
-                            if (index >= 0 && session === seeking) startQueueEntry(index, position, wasPlaying)
+                            if (index >= 0 && session === seeking) startQueueEntry(index, position, wasPlaying, keepReader = true)
                             else seekTargetMs = -1L
                         }
                         break
@@ -1652,24 +1691,25 @@ class PlaybackService : Service() {
         if (old.resourcesReleased.compareAndSet(false, true)) {
             try { old.audioTrack?.pause(); old.audioTrack?.flush(); old.audioTrack?.stop() } catch (_: Throwable) { }
             try { old.audioTrack?.release() } catch (_: Throwable) { }
-            try { old.codec?.stop() } catch (_: Throwable) { }
-            try { old.codec?.release() } catch (_: Throwable) { }
-            try { old.extractor?.release() } catch (_: Throwable) { }
+            old.reader?.drop()
             try { old.engine?.close() } catch (_: Throwable) { }
         }
         return true
     }
 
-    private fun startQueueEntry(index: Int, positionMs: Long, autoPlay: Boolean = true) {
+    private fun startQueueEntry(index: Int, positionMs: Long, autoPlay: Boolean = true, keepReader: Boolean = false) {
         val entry = synchronized(queueLock) {
             if (index !in queue.indices) return
             queueIndex = index
             queue[index]
         }
+        // Taken before the old session is cleared away, which would otherwise close it.
+        val reader = if (keepReader) session?.reader?.takeIf { it.uri == entry.uri && !it.broken }?.share() else null
         stopCurrent(changingSong = true)
         if (autoPlay) acquireWakeLock() else releaseWakeLock()
         preloadBlockedUntil = 0L
         val next = PlaybackSession(entry, positionMs.coerceAtLeast(0L), autoPlay)
+        next.reader = reader
         synchronized(sessionLock) {
             session = next
             val thread = Thread({ prepareAndStart(next, false) }, "Auralis-prepare")
@@ -2152,8 +2192,7 @@ class PlaybackService : Service() {
         val cleanupQueued = AtomicBoolean(false)
         val resourcesReleased = AtomicBoolean(false)
         @Volatile var prepareThread: Thread? = null
-        @Volatile var extractor: MediaExtractor? = null
-        @Volatile var codec: MediaCodec? = null
+        @Volatile var reader: SongReader? = null
         @Volatile var engine: NativeAudioEngine? = null
         @Volatile var audioTrack: AudioTrack? = null
         @Volatile var outputHeadStartFrames: Long = 0L
@@ -2167,6 +2206,8 @@ class PlaybackService : Service() {
 
     companion object {
         private const val SEEK_HOLD_MAX_MS = 5_000L
+        private const val DRAIN_STALL_MS = 150L
+        private const val READER_WAIT_MS = 1_500L
         const val REPEAT_OFF = 0
         const val REPEAT_ALL = 1
         const val REPEAT_ONE = 2
