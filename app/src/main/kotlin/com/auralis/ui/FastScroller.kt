@@ -21,15 +21,34 @@ import kotlin.math.roundToInt
 /** The capital letter a name is filed under; digits, symbols and the like go under "#". */
 internal fun indexLetter(name: String): String {
     val first = name.trim().firstOrNull() ?: return "#"
+    if (first in 'a'..'z') return first.uppercaseChar().toString()
+    if (first in 'A'..'Z') return first.toString()
     // Accents are dropped for the bubble, so "Edith" and "Édith" both read as E.
     val plain = java.text.Normalizer.normalize(first.toString(), java.text.Normalizer.Form.NFD).firstOrNull() ?: first
     return if (plain.isLetter()) plain.uppercaseChar().toString() else "#"
 }
 
 /**
+ * What a name is put in order by, so that the order and [indexLetter] always agree: accents and case are ignored,
+ * and names that start with a digit or a symbol come before every letter (after every letter when the order is
+ * reversed). Every name that [indexLetter] files under one letter therefore sits in one unbroken run.
+ */
+internal fun nameKey(name: String): String {
+    val trimmed = name.trim()
+    val plain = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+        .filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+        .lowercase()
+    return if (indexLetter(trimmed) == "#") "\u0000$plain" else plain
+}
+
+/**
  * A handle along the right edge of a long list. It slides in while the list scrolls and goes away a moment later.
  * Take hold of it and drag to run through the whole list at once; while it is held a bubble beside it says where
  * in the list it is (a letter, a month, a length), whatever [attach] was told to say.
+ *
+ * For a list in letter order ([setIndexed]) the track is shared out between the letters that are in the list, one
+ * equal stretch each, in the order they come: the stretch for A holds the A songs and nothing else, so while the
+ * bubble says A the list is among the A songs, and the first letter on the track is Z when the list runs Z to A.
  *
  * It lies over the list and only takes touches that start on the handle, so the list underneath works as usual.
  */
@@ -64,6 +83,12 @@ internal class FastScroller(context: Context) : View(context) {
     private var grabOffset = 0f
     private var lastFirst = -1
     private var text = ""
+    /** A letter in a list in letter order, and the first row it has. */
+    private class Section(val label: String, val start: Int)
+    private var indexed = false
+    private var sections: List<Section> = emptyList()
+    /** How many rows [sections] was worked out for, so it is only redone when the list changes. */
+    private var sectionsFor = -1
     private var shownAnim: ValueAnimator? = null
     private var heldAnim: ValueAnimator? = null
     private val hide = Runnable { if (!dragging) animateShown(0f, 320L) }
@@ -79,6 +104,9 @@ internal class FastScroller(context: Context) : View(context) {
         heldAnim?.cancel()
         list = target
         label = labeler
+        indexed = false
+        sections = emptyList()
+        sectionsFor = -1
         dragging = false
         usable = false
         fraction = -1f
@@ -89,6 +117,70 @@ internal class FastScroller(context: Context) : View(context) {
         held = 0f
         heldTarget = 0f
         invalidate()
+    }
+
+    /**
+     * Says whether the list on show is in letter order (by title, artist, album or name, either way round), so the
+     * handle stands on letters. Call it again whenever the list is filled or put in a different order.
+     */
+    fun setIndexed(on: Boolean) {
+        indexed = on && list != null && label != null
+        sectionsFor = -1
+    }
+
+    private fun headerCount() = (list as? ListView)?.headerViewsCount ?: 0
+
+    /** How many rows are songs, albums or the like, leaving out the header and footer views of a ListView. */
+    private fun itemTotal(): Int {
+        val l = list ?: return 0
+        val footers = (l as? ListView)?.footerViewsCount ?: 0
+        return (l.count - headerCount() - footers).coerceAtLeast(0)
+    }
+
+    /** The letters in the list, each with its first row, in the order they come; null when the handle is not to stand on letters. */
+    private fun letters(): List<Section>? {
+        if (!indexed) return null
+        val items = itemTotal()
+        if (items != sectionsFor) {
+            val named = label
+            val found = ArrayList<Section>()
+            if (named != null) {
+                var previous: String? = null
+                for (i in 0 until items) {
+                    val s = named(i)
+                    if (s != previous) {
+                        found.add(Section(s, i))
+                        previous = s
+                    }
+                }
+            }
+            sections = found
+            sectionsFor = items
+        }
+        return sections.takeIf { it.size >= 2 }
+    }
+
+    /** Which letter the handle stands on at [fraction] of the way down: every letter gets the same share of the track. */
+    private fun sectionAt(letters: List<Section>, fraction: Float): Int =
+        (fraction.coerceIn(0f, 1f) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+
+    /** The row the list is put at for [fraction]: the first row of the letter at the start of its stretch, its last row at the end. */
+    private fun rowAt(letters: List<Section>, fraction: Float, items: Int): Int {
+        val k = sectionAt(letters, fraction)
+        val from = letters[k].start
+        val length = ((if (k < letters.lastIndex) letters[k + 1].start else items) - from).coerceAtLeast(1)
+        val into = (fraction.coerceIn(0f, 1f) * letters.size - k).coerceIn(0f, 1f)
+        return from + (into * length).toInt().coerceAtMost(length - 1)
+    }
+
+    /** The other way round: how far down the track the handle is when the list shows [row], so it agrees with [rowAt]. */
+    private fun fractionOfRow(letters: List<Section>, row: Float, items: Int): Float {
+        val at = row.coerceIn(0f, (items - 1).coerceAtLeast(0).toFloat())
+        val k = letters.indexOfLast { it.start <= at }.coerceAtLeast(0)
+        val from = letters[k].start
+        val length = ((if (k < letters.lastIndex) letters[k + 1].start else items) - from).coerceAtLeast(1)
+        val into = ((at - from) / length).coerceIn(0f, 0.999f)
+        return (k + into) / letters.size
     }
 
     /** The list scrolled; the page passes on what its scroll listener was told. */
@@ -103,7 +195,13 @@ internal class FastScroller(context: Context) : View(context) {
         val columns = (view as? GridView)?.numColumns?.coerceAtLeast(1) ?: 1
         val top = view.getChildAt(0)
         val into = if (top != null && top.height > 0) -top.top.toFloat() / top.height else 0f
-        val next = ((first + into * columns) / (total - visible)).coerceIn(0f, 1f)
+        val stops = letters()
+        val next = if (stops != null) {
+            // Letters: where the top row sits among its own letter; the bottom of the list is the bottom of the track.
+            val last = view.getChildAt(view.childCount - 1)
+            val atEnd = first + visible >= total && last != null && last.bottom <= view.height - view.paddingBottom
+            if (atEnd) 1f else fractionOfRow(stops, (first - headerCount()) + into * columns, itemTotal())
+        } else ((first + into * columns) / (total - visible)).coerceIn(0f, 1f)
         // The first report only says where the list starts; it is not a scroll, so the handle stays hidden.
         val firstReport = fraction < 0f
         if (!firstReport && abs(next - fraction) < 0.0005f) return
@@ -168,6 +266,22 @@ internal class FastScroller(context: Context) : View(context) {
         val span = (height - 2f * inset - thumbHeight).coerceAtLeast(1f)
         thumbTop = (y - grabOffset).coerceIn(inset, inset + span)
         fraction = (thumbTop - inset) / span
+        val stops = letters()
+        if (stops != null) {
+            // The list goes to the letter's own rows, and the bubble names that letter, so what it says is what the list shows.
+            val row = rowAt(stops, fraction, itemTotal()) + headerCount()
+            if (row != lastFirst) {
+                lastFirst = row
+                target.setSelection(row)
+            }
+            val letter = stops[sectionAt(stops, fraction)].label
+            if (letter != text) {
+                text = letter
+                if (letter.isNotEmpty()) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+            invalidate()
+            return
+        }
         val count = target.count
         val visible = max(1, target.childCount)
         val last = (count - visible).coerceAtLeast(0)

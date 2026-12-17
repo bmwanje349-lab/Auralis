@@ -180,6 +180,15 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (::scroller.isInitialized) scroller.scrolled(view, first, visible, total)
     }
 
+    private val monthFormat by lazy { java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.getDefault()) }
+
+    /** Whether the list on show is in letter order (either way round), so the scroll handle can stand on letters. */
+    private fun lettered(): Boolean = when (tab) {
+        SONGS -> sortedBy == 0 || sortedBy == 1 || sortedBy == 2 || sortedBy == 5
+        ALBUMS, ARTISTS, FOLDERS -> true
+        else -> false
+    }
+
     /** Points the scroll handle at the list on show, and sets what its bubble says: a letter for lists in name order. */
     private fun pointScroller() {
         if (!::scroller.isInitialized) return
@@ -191,22 +200,29 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             tab == FOLDERS -> scroller.attach(groupList) { i -> indexLetter(Library.data.folders.getOrNull(i)?.name.orEmpty()) }
             else -> scroller.attach(null, null)
         }
+        scroller.setIndexed(lettered())
     }
 
     /**
-     * What the bubble says at song [index]: always a letter, taken from whatever the list is ordered by.
-     * Artist order uses the artist's letter and Album order the album's; every other order, including
-     * Newest and Longest first, uses the title's letter, so the bubble never turns into a date or a length.
-     * It follows the order that was last applied, so changing the sort changes the letter at once.
+     * What the bubble says at song [index]: the letter of whatever the list is ordered by (title, artist or album,
+     * A to Z or Z to A), which is the letter the scroll handle stands on; the month when newest first and the length
+     * when longest first, where no letter could be right because the songs are not in letter order.
+     * It follows the order that was last applied, so changing the sort changes it at once.
      */
     private fun songLabel(index: Int): String {
         val t = songs.tracks.getOrNull(index) ?: return ""
         return when (sortedBy) {
+            0, 5 -> indexLetter(t.title)
             1 -> indexLetter(t.artist)
             2 -> indexLetter(t.album)
-            else -> indexLetter(t.title)
+            3 -> if (t.dateAddedSeconds > 0L) monthFormat.format(java.util.Date(t.dateAddedSeconds * 1000L)) else ""
+            4 -> if (t.durationMs > 0L) formatTime(t.durationMs) else ""
+            else -> ""
         }
     }
+
+    /** A song with the keys its place in a name order is made from, worked out once instead of at every comparison. */
+    private class Keyed(val track: MusicTrack, val a: String, val b: String)
 
     /** The fade under the tabs only shows once the page has scrolled, so the first row is never dimmed. */
     private fun updateEdge() {
@@ -364,13 +380,16 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 if (sortedFrom !== data || sortedBy != sort) {
                     sortedFrom = data
                     sortedBy = sort
+                    // Name orders go by nameKey, the same thing the scroll handle's letters go by, so A songs sit together.
                     val sorted = when (sort) {
-                        1 -> data.tracks.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-                        2 -> data.tracks.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }))
+                        1 -> data.tracks.map { Keyed(it, nameKey(it.artist), nameKey(it.title)) }
+                            .sortedWith(compareBy<Keyed>({ it.a }, { it.b })).map { it.track }
+                        2 -> data.tracks.map { Keyed(it, nameKey(it.album), "") }
+                            .sortedWith(compareBy<Keyed>({ it.a }, { it.track.trackNumber })).map { it.track }
                         3 -> data.recentlyAdded
                         4 -> data.tracks.sortedByDescending { it.durationMs }
-                        5 -> data.tracks.sortedByDescending { it.title.lowercase() }
-                        else -> data.tracks.sortedBy { it.title.lowercase() }
+                        5 -> data.tracks.map { Keyed(it, nameKey(it.title), "") }.sortedByDescending { it.a }.map { it.track }
+                        else -> data.tracks.map { Keyed(it, nameKey(it.title), "") }.sortedBy { it.a }.map { it.track }
                     }
                     songs.submit(sorted, when (sort) {
                         0 -> { t -> t.title }
@@ -390,6 +409,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             FOLDERS -> groups.submit(data.folders, GroupKind.FOLDER)
             PLAYLISTS -> fillPlaylists()
         }
+        // The list may have been filled or put in a different order, so the handle works out its letters again.
+        if (::scroller.isInitialized) scroller.setIndexed(lettered())
         updateEmpty()
     }
 

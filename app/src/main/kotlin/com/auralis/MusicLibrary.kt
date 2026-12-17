@@ -58,19 +58,19 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
             val sorted = list.sortedWith(compareBy({ it.trackNumber }, { it.title.lowercase() }))
             val artists = list.map { it.artist }.distinct()
             TrackGroup(key, list[0].album, if (artists.size == 1) artists[0] else "Various artists", sorted)
-        }.sortedBy { it.name.lowercase() }
+        }.sortedBy { nameKey(it.name) }
     }
     val artists: List<TrackGroup> by lazy {
         tracks.groupBy { it.artist }.map { (name, list) ->
             val albums = list.map { it.album }.distinct().size
             TrackGroup(name, name, "${songCount(list.size)} · $albums ${if (albums == 1) "album" else "albums"}",
                 list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() })))
-        }.sortedBy { it.name.lowercase() }
+        }.sortedBy { nameKey(it.name) }
     }
     val folders: List<TrackGroup> by lazy {
         tracks.groupBy { it.folderPath }.map { (path, list) ->
             TrackGroup(path, list[0].folderName, songCount(list.size), list.sortedBy { it.path.lowercase() })
-        }.sortedBy { it.name.lowercase() }
+        }.sortedBy { nameKey(it.name) }
     }
     /** Every folder that holds audio, including hidden ones, for the folder filter in Settings. */
     val allFolders: List<Pair<String, Int>> by lazy {
