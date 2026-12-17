@@ -39,6 +39,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var chips: FrameLayout
     private lateinit var topBar: LinearLayout
     private lateinit var fade: View
+    private lateinit var scroller: FastScroller
     private lateinit var subtitle: TextView
     private var wash: android.graphics.drawable.Drawable? = null
     private var edgeOn = false
@@ -155,16 +156,56 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, fadeColors)
             alpha = 0f
         }
+        // The scroll handle lies over whichever list is on show; pointScroller() says which.
+        scroller = FastScroller(app).apply {
+            // Once the handle is used, the list is the listener's and is not moved for them.
+            onGrab = { seekPlaying = false }
+        }
         add(FrameLayout(app).apply {
             addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
+            addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
         }, MATCH, 0, 1f)
         showTab(tab)
     }
 
     private val edgeListener = object : AbsListView.OnScrollListener {
         override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) = Unit
-        override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) = updateEdge()
+        override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) =
+            listScrolled(view, firstVisibleItem, visibleItemCount, totalItemCount)
+    }
+
+    private fun listScrolled(view: AbsListView?, first: Int, visible: Int, total: Int) {
+        updateEdge()
+        if (::scroller.isInitialized) scroller.scrolled(view, first, visible, total)
+    }
+
+    private val monthFormat by lazy { java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.getDefault()) }
+
+    /** Points the scroll handle at the list on show, and sets what its bubble says: a letter for lists in name order. */
+    private fun pointScroller() {
+        if (!::scroller.isInitialized) return
+        when {
+            searching -> scroller.attach(null, null)
+            tab == SONGS -> scroller.attach(songList) { i -> songLabel(i) }
+            tab == ALBUMS -> scroller.attach(albumGrid) { i -> indexLetter(Library.data.albums.getOrNull(i)?.name.orEmpty()) }
+            tab == ARTISTS -> scroller.attach(groupList) { i -> indexLetter(Library.data.artists.getOrNull(i)?.name.orEmpty()) }
+            tab == FOLDERS -> scroller.attach(groupList) { i -> indexLetter(Library.data.folders.getOrNull(i)?.name.orEmpty()) }
+            else -> scroller.attach(null, null)
+        }
+    }
+
+    /** What the bubble says at song [index]: its letter in the name orders, its month when newest first, its length when longest first. */
+    private fun songLabel(index: Int): String {
+        val t = songs.tracks.getOrNull(index) ?: return ""
+        return when (sortedBy) {
+            0, 5 -> indexLetter(t.title)
+            1 -> indexLetter(t.artist)
+            2 -> indexLetter(t.album)
+            3 -> if (t.dateAddedSeconds > 0L) monthFormat.format(java.util.Date(t.dateAddedSeconds * 1000L)) else ""
+            4 -> if (t.durationMs > 0L) formatTime(t.durationMs) else ""
+            else -> ""
+        }
     }
 
     /** The fade under the tabs only shows once the page has scrolled, so the first row is never dimmed. */
@@ -247,6 +288,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             } else page.alpha = 1f
         } else showPage(page)
         shownTab = tab
+        pointScroller()
         refresh()
         if (tab == ARTISTS || tab == FOLDERS) groupList.setSelection(0)
         content.post { updateEdge() }
@@ -467,6 +509,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (!::content.isInitialized) return
         stopSelecting()
         searching = true
+        pointScroller()
         header.visibility = View.GONE
         chips.visibility = View.GONE
         searchBar.visibility = View.VISIBLE
