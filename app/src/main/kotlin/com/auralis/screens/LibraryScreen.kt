@@ -180,8 +180,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (::scroller.isInitialized) scroller.scrolled(view, first, visible, total)
     }
 
-    private val monthFormat by lazy { java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.getDefault()) }
-
     /** Points the scroll handle at the list on show, and sets what its bubble says: a letter for lists in name order. */
     private fun pointScroller() {
         if (!::scroller.isInitialized) return
@@ -195,16 +193,18 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    /** What the bubble says at song [index]: its letter in the name orders, its month when newest first, its length when longest first. */
+    /**
+     * What the bubble says at song [index]: always a letter, taken from whatever the list is ordered by.
+     * Artist order uses the artist's letter and Album order the album's; every other order, including
+     * Newest and Longest first, uses the title's letter, so the bubble never turns into a date or a length.
+     * It follows the order that was last applied, so changing the sort changes the letter at once.
+     */
     private fun songLabel(index: Int): String {
         val t = songs.tracks.getOrNull(index) ?: return ""
         return when (sortedBy) {
-            0, 5 -> indexLetter(t.title)
             1 -> indexLetter(t.artist)
             2 -> indexLetter(t.album)
-            3 -> if (t.dateAddedSeconds > 0L) monthFormat.format(java.util.Date(t.dateAddedSeconds * 1000L)) else ""
-            4 -> if (t.durationMs > 0L) formatTime(t.durationMs) else ""
-            else -> ""
+            else -> indexLetter(t.title)
         }
     }
 
