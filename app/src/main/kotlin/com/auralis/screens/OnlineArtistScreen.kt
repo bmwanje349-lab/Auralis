@@ -97,7 +97,7 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
             return
         }
         val songs = page.hits + page.latest
-        val newest = page.albums.firstOrNull()
+        val newest = page.newest
         // Only songs the artist recorded may stand for them: a song that just features them wears someone else's cover and genre.
         val mine = songs.filter { it.artistId == artistId }
         val picture = page.picture.ifEmpty { mine.firstOrNull { it.artUrl.isNotEmpty() }?.artUrl ?: newest?.artUrl.orEmpty() }

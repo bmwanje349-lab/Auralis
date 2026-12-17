@@ -748,4 +748,52 @@ class OnlineMusicTest {
         assertEquals(listOf(2L, 5L), page.albums.map { it.id })
         assertEquals(listOf("2026-05-14", "2025-07-09"), page.albums.map { it.released })
     }
+
+    private fun cut(title: String, date: String, album: String, albumId: Long) =
+        OnlineSong(albumId * 100 + title.length, title, "Singer", 7, album, "", "", "", "", date, albumId = albumId)
+
+    private fun record(id: Long, title: String, date: String, songs: Int) =
+        OnlineAlbum(id, title, "Singer", "", "", date, songs)
+
+    @Test fun oldSongsPutOutAgainAreNeitherTheNewestReleaseNorLatestSongs() {
+        val old = listOf(cut("Exodus", "1977-06-03", "Exodus", 1), cut("Jamming", "1977-06-03", "Exodus", 1))
+        val tape = listOf(cut("Exodus (Live At The Odeon, 1976)", "2026-08-28", "Live At The Odeon", 2))
+        val film = listOf(cut("Exodus", "1977-06-03", "Songs From The Film", 3), cut("Jamming", "2026-04-24", "Songs From The Film", 3))
+        val remix = listOf(cut("Jamming (Salaam Remi Remix)", "2026-09-18", "Jamming (Salaam Remi Remix) - Single", 4))
+        val records = listOf(record(1, "Exodus", "1977-06-03", 2), record(2, "Live At The Odeon", "2026-08-28", 18),
+            record(3, "Songs From The Film", "2026-04-24", 14), record(4, "Jamming (Salaam Remi Remix) - Single", "2026-09-18", 1))
+        val page = ArtistShelves.arrange(old + tape + film + remix, emptyList(), records, 7, "Singer",
+            today = "2026-12-17", tracks = mapOf(1L to old, 3L to film))
+        assertEquals("Exodus", page.newest!!.title)
+        assertEquals(setOf("Exodus", "Jamming"), page.latest.map { it.title }.toSet())
+        assertTrue(page.latest.all { it.released == "1977-06-03" })
+        // They are still on the shelf.
+        assertEquals(4, page.albums.size)
+    }
+
+    @Test fun aNewSingleStaysNewWithASpedUpCopyOrNoTrackList() {
+        val love = listOf(cut("Love", "2025-07-10", "Love - Single", 5), cut("Love (Sped Up)", "2025-07-10", "Love - Single", 5))
+        val records = listOf(record(5, "Love - Single", "2025-08-12", 2), record(6, "Bigger - Single", "2026-11-19", 1))
+        val page = ArtistShelves.arrange(love, emptyList(), records, 7, "Singer", today = "2026-12-17",
+            tracks = mapOf(5L to love, 6L to emptyList()))
+        assertEquals("Bigger - Single", page.newest!!.title)
+        assertEquals("Love", page.latest.first().title)
+    }
+
+    @Test fun aBoxOfOldTakesIsNotNew() {
+        val tracks = listOf(cut("Beat It", "1982-11-29", "Thriller 40", 8), cut("Toy (Demo)", "2022-11-18", "Thriller 40", 8))
+        assertTrue(Repackages.mostlyOld("2022-11-18", tracks, emptyMap()))
+        // Singles sent ahead of a new album are part of it, not old songs.
+        val album = listOf(cut("Lead", "2023-12-16", "Album", 9), cut("Fresh", "2024-11-29", "Album", 9))
+        assertTrue(!Repackages.mostlyOld("2024-11-29", album, emptyMap()))
+        assertTrue(Repackages.altered("Opalite (Track by Track)"))
+        assertTrue(!Repackages.altered("Live Your Life"))
+    }
+
+    @Test fun aSongIsDatedByItsSingleWhenAppleDatesTheTrackWeeksEarlier() {
+        val song = cut("We Don't Get Along", "2026-02-13", "We Don't Get Along - Single", 10)
+        val page = ArtistShelves.arrange(listOf(song), emptyList(),
+            listOf(record(10, "We Don't Get Along - Single", "2026-03-05", 1)), 7, "Singer", today = "2026-12-17")
+        assertEquals("2026-03-05", page.latest.single().released)
+    }
 }
