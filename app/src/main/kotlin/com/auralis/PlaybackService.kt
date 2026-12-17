@@ -697,15 +697,63 @@ class PlaybackService : Service() {
         val duration = session?.durationMs ?: 0L
         val target = positionMs.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
         val wasPlaying = wantsToPlay()
-        if (isPlaying() && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
+        if (seekRamp != null) {
+            // The sound is already going quiet for an earlier seek, so only where it lands changes.
             seekTargetMs = target
             seekAskedAt = SystemClock.elapsedRealtime()
-            pendingSeekAfterFade = target to true
-            fadeInOnStartMs = transitionSettings.seekFadeMs
-            requestOutputFade(1.0f, 0.0f, transitionSettings.seekFadeMs)
+            seekRampTo = target
+        } else if (isPlaying() && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
+            rampDownThenSeek(index, target, wasPlaying, transitionSettings.seekFadeMs.coerceAtLeast(30))
         } else {
+            // A song that was still opening from an earlier seek is replaced; the new one fades in as usual.
+            if (wasPlaying && transitionSettings.fadeSeek && transitionSettings.seekFadeMs > 0) {
+                fadeInOnStartMs = transitionSettings.seekFadeMs
+            }
             startQueueEntry(index, target, wasPlaying, keepReader = true)
         }
+    }
+
+    /** The seek that is waiting for the sound to go quiet, and where it will land. Only touched on the main thread. */
+    private var seekRamp: Runnable? = null
+    @Volatile private var seekRampTo = -1L
+
+    /**
+     * Quietens the output at once, then plays from [target]. The track's own volume acts on the sound already queued
+     * in the output (a quarter of a second of it), so the old spot is gone in a moment. A fade written into the sound
+     * would only be heard after everything queued before it had played, and then had to be waited for.
+     */
+    private fun rampDownThenSeek(index: Int, target: Long, wasPlaying: Boolean, rampMs: Int) {
+        val track = outputTrack
+        val seeking = session
+        seekTargetMs = target
+        seekAskedAt = SystemClock.elapsedRealtime()
+        seekRampTo = target
+        fadeInOnStartMs = rampMs
+        val begun = SystemClock.elapsedRealtime()
+        val step = object : Runnable {
+            override fun run() {
+                // A pause, a stop or another song clears the seek: then there is nothing left to finish.
+                if (seekTargetMs < 0L || session !== seeking || pauseAfterFade || stopAfterFade) {
+                    seekRamp = null
+                    seekRampTo = -1L
+                    fadeInOnStartMs = 0
+                    try { track?.setVolume(1.0f) } catch (_: Throwable) { }
+                    return
+                }
+                val done = ((SystemClock.elapsedRealtime() - begun).toFloat() / rampMs).coerceIn(0f, 1f)
+                try { track?.setVolume(1.0f - done) } catch (_: Throwable) { }
+                if (done < 1f) {
+                    main.postDelayed(this, 8L)
+                    return
+                }
+                seekRamp = null
+                val where = seekRampTo
+                seekRampTo = -1L
+                startQueueEntry(index, where, wasPlaying, keepReader = true)
+            }
+        }
+        seekRamp = step
+        main.post(step)
     }
 
     fun setShuffle(enabled: Boolean) {
@@ -774,6 +822,10 @@ class PlaybackService : Service() {
         normalized.write(this)
     }
 
+    /** False once a newer request has replaced this session, so a song being opened for nothing stops at once. */
+    private fun stillWanted(s: PlaybackSession, forPreload: Boolean): Boolean =
+        if (forPreload) preloadedSession === s else session === s
+
     private fun prepareAndStart(s: PlaybackSession, forPreload: Boolean = false) {
         var holding = false
         try {
@@ -828,6 +880,9 @@ class PlaybackService : Service() {
             // their rate, some leave it out), so the output is set up from the first decoded sound.
             val start = probeDecoder(s, codec, extractor, format)
             song.warm = true
+            // Seeks that follow each other quickly replace the song before it has opened; the song they replace
+            // holds the file until it lets go, so it lets go as early as it can.
+            if (!stillWanted(s, forPreload)) throw IOException("Playback request was superseded")
             if (start.channels > 8) throw IOException("Unsupported channel layout")
             s.sourceRate = start.rate
             var sampleRate = if (forPreload) OutputRules.preloadRate(start.rate, s.targetRate) else OutputRules.playableRate(start.rate)
@@ -841,6 +896,10 @@ class PlaybackService : Service() {
             }
             s.audioTrack = track
             s.sampleRate = sampleRate
+            if (!stillWanted(s, forPreload)) {
+                try { track?.release() } catch (_: Throwable) { }
+                throw IOException("Playback request was superseded")
+            }
 
             val replayGainTags = song.replayGain
                 ?: (ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()).also { song.replayGain = it }
@@ -1637,6 +1696,9 @@ class PlaybackService : Service() {
         stopAfterFade = false
         pendingSeekAfterFade = null
         seekTargetMs = -1L
+        seekRamp?.let { main.removeCallbacks(it) }
+        seekRamp = null
+        seekRampTo = -1L
         endSilenceRemainingFrames = 0L
         endSilenceAppliedForSession = false
         outputTrack = null
