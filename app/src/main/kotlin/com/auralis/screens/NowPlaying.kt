@@ -616,8 +616,8 @@ internal class NowPlaying(private val app: MainActivity) {
                 text.setPadding(0, app.dp(9), 0, app.dp(9))
                 // Tapping a line while the words move does nothing: it used to seek, which restarted the song from that line.
             } else {
+                // Plain words stay put when tapped; the page closes by swiping it right or by Back, never by a tap on the words.
                 text.setPadding(0, app.dp(4), 0, app.dp(4))
-                text.setOnClickListener { showLyrics(false) }
             }
             lyricsColumn.add(text)
             lyricLines.add(text)
