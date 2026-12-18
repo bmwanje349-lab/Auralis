@@ -141,6 +141,12 @@ internal object MetaEngine {
         return TitleSplitter.guesses(track.title, fileNameOf(track)).getOrNull(1)?.let { Identity(it.title, it.artist) }
     }
 
+    /** Makes the songs known by address, so a cover view can ask for one; the rest of [onLibrary] can follow. */
+    fun know(context: Context, tracks: List<MusicTrack>) {
+        app = context.applicationContext
+        raw = tracks.associateBy { it.uri }
+    }
+
     /** Called after every library scan. Queues the songs whose artist is still unknown. */
     fun onLibrary(context: Context, tracks: List<MusicTrack>) {
         val application = context.applicationContext

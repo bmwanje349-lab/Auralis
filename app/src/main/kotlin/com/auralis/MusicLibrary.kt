@@ -77,6 +77,15 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
         all.groupBy { it.folderPath }.map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
     }
     val recentlyAdded: List<MusicTrack> by lazy { tracks.sortedByDescending { it.dateAddedSeconds } }
+
+    /** What search looks through, built once per scan (in the background, see [Library.warmSearch]) so the first search does not wait for it. */
+    val searchTitles: List<Pair<MusicTrack, String>> by lazy { tracks.map { it to foldTitle(it.title) } }
+    val searchDetails: List<Pair<MusicTrack, String>> by lazy {
+        tracks.sortedBy { it.title.lowercase() }.map { t ->
+            val artist = t.artist.takeUnless { it == "<unknown>" }.orEmpty()
+            t to foldTitle("${t.title} $artist ${t.album} ${t.folderName} ${t.path.substringAfterLast('/')}")
+        }
+    }
 }
 
 /** Which songs the listener wants to see. */
@@ -108,6 +117,10 @@ internal object Library {
 
     /** True when no scan has finished yet, or the last one finished more than [ms] ago. */
     fun olderThan(ms: Long): Boolean = !scanned || SystemClock.elapsedRealtime() - scannedAt > ms
+
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
+    /** True while a scan is queued or running, so coming back to the app does not start a second one on top of it. */
+    val scanning: Boolean get() = inFlight.get() > 0
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-scan").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
 
@@ -117,7 +130,27 @@ internal object Library {
     /** Rescans in the background; [done] gets true when the visible library changed. */
     fun refresh(context: Context, done: (Boolean) -> Unit) {
         val app = context.applicationContext
+        inFlight.incrementAndGet()
         executor.execute {
+            try {
+                scan(app, done)
+            } finally {
+                inFlight.decrementAndGet()
+            }
+        }
+    }
+
+    /** Builds the search text now, on the scan thread, rather than on the main thread at the first key typed. */
+    private fun warmSearch() {
+        runCatching {
+            val d = data
+            d.searchTitles.size
+            d.searchDetails.size
+        }
+    }
+
+    private fun scan(app: Context, done: (Boolean) -> Unit) {
+        run {
             val raw = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
             if (raw == null) {
                 main.post { done(false) }
@@ -129,12 +162,15 @@ internal object Library {
                 if (changed) data = LibraryData(result, visible)
                 scanned = true
                 scannedAt = SystemClock.elapsedRealtime()
-                // The engine must know the songs before any cover view asks it for one.
-                MetaEngine.onLibrary(app, raw)
+                // The engine must know the songs before any cover view asks it for one. Only that is needed now:
+                // working out which songs to look up online waits until the screens have been told.
+                MetaEngine.know(app, raw)
                 // The screens are told now. The lyrics line-up below walks every song, and nothing drawn needs it:
                 // a song that starts playing before it has finished is remembered by LyricsEngine.request and
                 // picked up by onLibrary.
                 main.post { done(changed) }
+                warmSearch()
+                MetaEngine.onLibrary(app, raw)
                 LyricsEngine.onLibrary(app, visible)
             }
         }
@@ -152,6 +188,7 @@ internal object Library {
                 LyricsEngine.onLibrary(app, visible)
             }
             main.post { done() }
+            warmSearch()
         }
     }
 }

@@ -18,6 +18,8 @@ internal object LyricsEngine {
     private const val RETRY_MS = 7L * 24L * 3600L * 1000L
     private const val PAUSE_MS = 10L * 60L * 1000L
     private const val GAP_MS = 500L
+    /** Songs are read one by one in the background only once the library has been on screen this long. */
+    private const val SETTLE_MS = 20_000L
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-lyrics-fill").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
@@ -33,6 +35,7 @@ internal object LyricsEngine {
     @Volatile private var pausedUntil = 0L
     @Volatile private var app: Context? = null
     @Volatile private var wanted: Uri? = null
+    @Volatile private var backgroundNotBefore = 0L
     private var watching = false
 
     private fun checked(context: Context) = context.getSharedPreferences("lyrics_checked", Context.MODE_PRIVATE)
@@ -47,6 +50,7 @@ internal object LyricsEngine {
         val application = context.applicationContext
         app = application
         songs = tracks
+        if (backgroundNotBefore == 0L) backgroundNotBefore = android.os.SystemClock.elapsedRealtime() + SETTLE_MS
         watch(application)
         synchronized(lock) {
             // A song that was playing before the library had been read.
@@ -112,10 +116,24 @@ internal object LyricsEngine {
         }
     }
 
+    /**
+     * Going through every song's lyrics reads each file, which competes with drawing the library and with
+     * search right after launch. The song now playing still goes first, straight away.
+     */
+    private fun settle() {
+        while (true) {
+            val wait = backgroundNotBefore - android.os.SystemClock.elapsedRealtime()
+            if (wait <= 0L) return
+            if (synchronized(lock) { urgent.isNotEmpty() }) return
+            try { Thread.sleep(minOf(wait, 250L)) } catch (_: InterruptedException) { return }
+        }
+    }
+
     private fun drain(application: Context) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         var failures = 0
         while (true) {
+            settle()
             val (track, now) = next() ?: return
             runCatching {
                 if (LyricsStore.hasTimed(application, track)) return@runCatching

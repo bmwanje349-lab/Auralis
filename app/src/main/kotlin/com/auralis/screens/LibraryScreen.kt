@@ -568,11 +568,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         val data = Library.data
         if (indexed !== data) {
             indexed = data
-            titles = data.tracks.map { it to foldTitle(it.title) }
-            details = data.tracks.sortedBy { it.title.lowercase() }.map { t ->
-                val artist = t.artist.takeUnless { it == "<unknown>" }.orEmpty()
-                t to foldTitle("${t.title} $artist ${t.album} ${t.folderName} ${t.path.substringAfterLast('/')}")
-            }
+            titles = data.searchTitles
+            details = data.searchDetails
         }
         val typed = field.text.toString().trim()
         searchTop.removeAllViews()

@@ -777,7 +777,7 @@ class MainActivity : Activity() {
         main.post(ticker)
         // The media observer only lives as long as this activity. Songs added while it was gone (the music kept
         // playing, the process stayed alive, so the list still counted as scanned) are found here.
-        if (hasAudioPermission() && Library.olderThan(5_000L)) rescan(false)
+        if (hasAudioPermission() && !Library.scanning && Library.olderThan(5_000L)) rescan(false)
         current()?.refresh()
         playbackChanged()
         nowPlaying.startVisuals()
