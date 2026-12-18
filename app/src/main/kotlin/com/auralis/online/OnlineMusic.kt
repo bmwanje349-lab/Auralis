@@ -767,6 +767,23 @@ internal object Repackages {
     }
 }
 
+/** Joins the answers of two stores to one search: what the listener's store sold, and what the wider US store knows. */
+internal object StoreMerge {
+    /**
+     * [wider] sets the order, since it holds the most and Apple has ranked it by how well each song matches; a song also
+     * in [home] is taken from [home], and a song only [home] has comes last. A song is the same in every store (same id).
+     */
+    fun songs(home: List<OnlineSong>, wider: List<OnlineSong>): List<OnlineSong> {
+        if (wider.isEmpty()) return home
+        val mine = home.filter { it.id != 0L }.associateBy { it.id }
+        val seen = HashSet<Long>()
+        val merged = ArrayList<OnlineSong>(wider.size + home.size)
+        wider.forEach { if (it.id == 0L || seen.add(it.id)) merged.add(mine[it.id] ?: it) }
+        home.forEach { if (it.id == 0L || seen.add(it.id)) merged.add(it) }
+        return merged
+    }
+}
+
 internal object ArtistShelves {
     private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
     private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
@@ -1092,9 +1109,21 @@ internal class OnlineMusic(
             .mapNotNull { runCatching { it.get() }.getOrNull() }.flatten()
     }
 
-    private fun songSearch(country: String, term: String, force: Boolean): Loaded<List<OnlineSong>> =
-        list(country, "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "30"),
-            SEARCH_MS, force, ItunesParser::songs)
+    /**
+     * The songs that match [term]. Apple takes the best matches of its whole catalogue first and only then leaves out
+     * the ones not sold in [country], so a short answer from a small store (Uganda's gives 6 of 30 for "burna boy")
+     * loses songs that exist. Ask for the most Apple gives, and add what the US store has that this store does not:
+     * a preview and a cover work the same wherever the song is sold.
+     */
+    private fun songSearch(country: String, term: String, force: Boolean): Loaded<List<OnlineSong>> {
+        val path = "search?" + Urls.query("term" to term, "media" to "music", "entity" to "song", "limit" to "$SEARCH_SONGS")
+        val home = list(country, path, SEARCH_MS, force, ItunesParser::songs)
+        val mine = home.value ?: return home
+        if (country == FALLBACK) return home
+        val wider = runCatching { list(FALLBACK, path, SEARCH_MS, force, ItunesParser::songs) }.getOrNull()?.value
+            ?: return home
+        return Loaded(StoreMerge.songs(mine, wider), home.problem, home.stale, home.country, failure = home.failure)
+    }
 
     /**
      * What the listener most likely meant when what they typed is misspelt ("blinding lites"), or null when it needs no
@@ -1234,6 +1263,8 @@ internal class OnlineMusic(
         /** Songs per artist page, and per search, that are looked up by name when they seem to sit on the wrong record. */
         const val COPIES_CHECKED = 8
         const val SEARCH_COPIES = 4
+        /** Songs asked for in a search: the most Apple's search gives. Fewer lose songs that its own ranking puts below the first few dozen. */
+        const val SEARCH_SONGS = 200
         /** Newest releases whose tracks are looked at (in one question) to tell new music from old. */
         const val RELEASES_CHECKED = 20
         /** Not an HTTP answer: this country has no chart. */

@@ -796,4 +796,21 @@ class OnlineMusicTest {
             listOf(record(10, "We Don't Get Along - Single", "2026-03-05", 1)), 7, "Singer", today = "2026-12-17")
         assertEquals("2026-03-05", page.latest.single().released)
     }
+
+    private fun stored(id: Long, title: String) =
+        OnlineSong(id, title, "Singer", 7, "Record", "", "", "", "", "2025-01-01", albumId = 1)
+
+    @Test fun songsOnlyTheWiderStoreHasStillShowInASearchInItsRankedPlace() {
+        val home = listOf(stored(2, "Home Only"), stored(3, "Both"))
+        val wider = listOf(stored(1, "Abroad"), stored(3, "Both"), stored(4, "Also Abroad"))
+        assertEquals(listOf(1L, 3L, 4L, 2L), StoreMerge.songs(home, wider).map { it.id })
+        // A song both stores have is the listener's own store's copy.
+        val own = stored(3, "Both").copy(released = "2024-06-01")
+        assertEquals("2024-06-01", StoreMerge.songs(listOf(own), wider).first { it.id == 3L }.released)
+    }
+
+    @Test fun aSearchWithNothingFromTheWiderStoreIsUnchanged() {
+        val home = listOf(stored(2, "Home Only"), stored(3, "Both"))
+        assertEquals(home, StoreMerge.songs(home, emptyList()))
+    }
 }
