@@ -392,6 +392,12 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Opens Sound on its Effects page, where the Stereo widener sits at the top. */
+    internal fun openStereoWidener() {
+        selectTab(TAB_SOUND)
+        (tabScreens[TAB_SOUND] as? SoundScreen)?.showTab(1)
+    }
+
     internal fun selectTab(index: Int) {
         // Leaving the library keeps the playlist that is open there. Tapping Library while inside it closes it.
         if (tab == TAB_LIBRARY && index != TAB_LIBRARY) keptPlaylist = openedPlaylist()
