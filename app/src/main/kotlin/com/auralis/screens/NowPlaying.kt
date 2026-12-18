@@ -67,6 +67,7 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var timerLabel: TextView
     private lateinit var timerButton: ImageView
     private lateinit var speedButton: TextView
+    private var soundBlink: Blink? = null
 
     private var topInset = 0
     private var bottomInset = 0
@@ -96,12 +97,14 @@ internal class NowPlaying(private val app: MainActivity) {
         update()
         tick()
         startVisuals()
+        if (SoundHints.buttonBlinks(app.prefs.soundButtonTapped)) soundBlink?.start()
     }
 
     fun close() {
         if (!isOpen) return
         isOpen = false
         stopVisuals()
+        soundBlink?.stop()
         view.animate().translationY(view.height.toFloat()).setDuration(220).withEndAction {
             if (!isOpen) view.visibility = View.GONE
             view.translationY = 0f
@@ -310,8 +313,28 @@ internal class NowPlaying(private val app: MainActivity) {
             pressable(null, 24) { app.speedSheet() }
         }
         val equalizer = app.iconButton(R.drawable.ic_equalizer, "Equalizer and effects", Theme.c.muted, 48, 23) {
+            app.prefs.soundButtonTapped = true
+            soundBlink?.stop()
             close()
-            app.selectTab(MainActivity.TAB_SOUND)
+            app.openEffects()
+        }
+        // Until it has been tapped once, the sound button blinks light green.
+        val haloColor = alpha(HINT_GREEN, 70)
+        val halo = View(app).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(haloColor) }
+            this.alpha = 0f
+        }
+        val soundBox = FrameLayout(app).apply {
+            addView(halo, FrameLayout.LayoutParams(app.dp(44), app.dp(44), Gravity.CENTER))
+            addView(equalizer, FrameLayout.LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER))
+        }
+        soundBlink = Blink(equalizer) { t ->
+            halo.alpha = t
+            halo.scaleX = 0.8f + 0.25f * t
+            halo.scaleY = halo.scaleX
+            equalizer.scaleX = 1f + 0.1f * t
+            equalizer.scaleY = equalizer.scaleX
+            equalizer.tint(if (t == 0f) Theme.c.muted else blend(Theme.c.muted, HINT_GREEN, t))
         }
         val queue = app.iconButton(R.drawable.ic_queue, "Queue", Theme.c.muted, 48, 23) { app.queueSheet() }
         val timerBox = FrameLayout(app).apply {
@@ -323,7 +346,7 @@ internal class NowPlaying(private val app: MainActivity) {
             space()
             add(speedButton, dp(48), dp(48))
             space()
-            add(equalizer, dp(48), dp(48))
+            add(soundBox, dp(48), dp(48))
             space()
             add(queue, dp(48), dp(48))
         }, left = 26, right = 26, top = 4)
@@ -430,7 +453,7 @@ internal class NowPlaying(private val app: MainActivity) {
         }
         app.sheets.menu(entry.title, entry.artist, null, listOf(
             MenuItem(R.drawable.ic_lyrics, "Add lyrics") { app.lyricsSheet() },
-            MenuItem(R.drawable.ic_equalizer, "Equalizer and effects") { close(); app.selectTab(MainActivity.TAB_SOUND) }
+            MenuItem(R.drawable.ic_equalizer, "Equalizer and effects") { close(); app.openEffects() }
         ))
     }
 

@@ -393,6 +393,7 @@ class MainActivity : Activity() {
     }
 
     internal fun selectTab(index: Int) {
+        val from = tab
         // Leaving the library keeps the playlist that is open there. Tapping Library while inside it closes it.
         if (tab == TAB_LIBRARY && index != TAB_LIBRARY) keptPlaylist = openedPlaylist()
         else if (tab == TAB_LIBRARY && stack.isNotEmpty()) keptPlaylist = null
@@ -400,6 +401,10 @@ class MainActivity : Activity() {
         stack.clear()
         styleNavigation()
         val screen = screenFor(index)
+        // Coming to Sound while a song is loaded opens the Effects page, not whichever page was left open.
+        if (index == TAB_SOUND && from != TAB_SOUND && service?.currentEntry() != null) {
+            (screen as? SoundScreen)?.showTab(SOUND_EFFECTS)
+        }
         val kept = keptPlaylist
         if (index == TAB_LIBRARY && kept != null) {
             keptPlaylist = null
@@ -411,6 +416,12 @@ class MainActivity : Activity() {
         // With no playlist left open, the library opens on Songs, whatever was showing when it was left.
         (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)
         present(screen, true)
+    }
+
+    /** Opens Sound on its Effects page, whichever page it was left on. */
+    internal fun openEffects() {
+        (screenFor(TAB_SOUND) as? SoundScreen)?.showTab(SOUND_EFFECTS)
+        selectTab(TAB_SOUND)
     }
 
     /** The playlist among the open pages; pages opened on top of it, such as an artist, are not kept. */

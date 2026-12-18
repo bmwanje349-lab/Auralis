@@ -6,6 +6,9 @@ import android.view.View
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
+/** The Effects page of [SoundScreen]; the Equalizer page is 0. */
+internal const val SOUND_EFFECTS = 1
+
 /** Equalizer and effects. */
 internal class SoundScreen(app: MainActivity) : Screen(app) {
     private var tab = 0
@@ -212,7 +215,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         val s = service.sound
 
         fun dial(title: String, on: Boolean, amount: Int, setOn: (Boolean) -> Unit, setAmount: (Int) -> Unit,
-                 part: SoundPart): LinearLayout {
+                 part: SoundPart, blinks: Boolean = false): LinearLayout {
             lateinit var knob: KnobView
             lateinit var toggle: ToggleView
             toggle = ToggleView(app, on) { value ->
@@ -230,19 +233,49 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 service.soundChanged(part)
             })
             knob.active = on
-            return card {
+            val heading = app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            if (!blinks) return card {
                 setPadding(dp(10), dp(16), dp(10), dp(14))
                 gravity = Gravity.CENTER_HORIZONTAL
-                add(app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                add(heading)
                 add(knob, dp(124), WRAP, top = 12)
                 add(toggle, WRAP, WRAP, top = 8)
             }
+            // This card blinks light green until the listener first touches it, then keeps its own colours.
+            val shape = app.box(Theme.c.surface, 24, Theme.c.line)
+            lateinit var blink: Blink
+            val watched = TouchWatch(app) {
+                app.prefs.wideHintDone = true
+                blink.stop()
+            }.apply {
+                orientation = LinearLayout.VERTICAL
+                background = shape
+                setPadding(dp(10), dp(16), dp(10), dp(14))
+                gravity = Gravity.CENTER_HORIZONTAL
+                add(heading)
+                add(knob, dp(124), WRAP, top = 12)
+                add(toggle, WRAP, WRAP, top = 8)
+            }
+            blink = Blink(watched) { t ->
+                if (t == 0f) {
+                    shape.setColor(Theme.c.surface)
+                    shape.setStroke(app.dp(1), Theme.c.line)
+                    heading.setTextColor(Theme.c.text)
+                } else {
+                    shape.setColor(blend(Theme.c.surface, HINT_GREEN, 0.16f * t))
+                    shape.setStroke(app.dp(1) + (app.dpf(2.5f) * t).toInt(), blend(Theme.c.line, HINT_GREEN, t))
+                    heading.setTextColor(blend(Theme.c.text, HINT_GREEN, t))
+                }
+            }
+            blink.start()
+            return watched
         }
         body.add(app.row {
             gravity = Gravity.TOP
             add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS),
                 0, WRAP, 1f, right = 6)
-            add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE),
+            add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE,
+                blinks = SoundHints.widenerBlinks(app.prefs.soundButtonTapped, app.prefs.wideHintDone)),
                 0, WRAP, 1f, left = 6)
         })
 

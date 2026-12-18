@@ -26,6 +26,14 @@ internal class Prefs(context: Context) {
     var welcomed: Boolean
         get() = flag("welcomed", false)
         set(v) = put("welcomed", v)
+    /** True once the sound button on the playback page has been tapped; until then it blinks light green. */
+    var soundButtonTapped: Boolean
+        get() = flag("sound_button_tapped", false)
+        set(v) = put("sound_button_tapped", v)
+    /** True once the stereo widener has been touched after that; until then it blinks light green on the Effects page. */
+    var wideHintDone: Boolean
+        get() = flag("wide_hint_done", false)
+        set(v) = put("wide_hint_done", v)
     var speed: Float
         get() = p.getFloat("speed", 1.0f)
         set(v) = p.edit().putFloat("speed", v).apply()
