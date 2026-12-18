@@ -247,6 +247,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             val watched = TouchWatch(app) {
                 app.prefs.wideHintDone = true
                 blink.stop()
+                // The first touch of the blinking widener says what suits it; the message goes away by itself.
+                app.toast("Headphones recommended")
             }.apply {
                 orientation = LinearLayout.VERTICAL
                 background = shape
