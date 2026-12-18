@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         navIcons.clear()
         navLabels.clear()
         val items = listOf(R.drawable.ic_home to "Home", R.drawable.ic_library to "Library",
-            R.drawable.ic_equalizer to "Sound", R.drawable.ic_search to "Discover")
+            R.drawable.ic_equalizer to "Sound", R.drawable.ic_discover to "Discover")
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
             val image: ImageView = icon(iconRes, if (chosen) Color.WHITE else Theme.c.muted).apply {
