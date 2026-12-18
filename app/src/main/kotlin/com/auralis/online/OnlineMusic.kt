@@ -390,7 +390,8 @@ internal object ArtistResults {
         if (got.startsWith(wanted) || (got.length >= 3 && wanted.startsWith(got))) return 1
         val typed = ArtistNames.words(term)
         val has = ArtistNames.words(name)
-        if (got.contains(wanted) || typed.all { word -> has.any { it.startsWith(word) } }) return 2
+        if ((wanted.length >= 4 && got.contains(wanted)) || typed.all { word -> has.any { it.startsWith(word) } }) return 2
+        if (typed.all { word -> has.any { SearchCorrection.near(word, it) } }) return 2
         return 3
     }
 
@@ -405,6 +406,121 @@ internal object ArtistResults {
         return close.ifEmpty { ranked }
             .sortedWith(compareBy<Triple<Int, Int, OnlineArtist>>({ it.first }, { it.second }))
             .map { it.third }
+    }
+
+    /**
+     * The artists a search really asks for: only names that are, begin like, hold every word of, or are a slip of
+     * spelling away from one of the [terms] typed (what was typed, and what was probably meant), closest first.
+     * Apple answers a search for a song with every artist that looks a little like it; none of them is shown.
+     * When no name answers, there are no artists to show.
+     */
+    fun answering(terms: List<String>, found: List<OnlineArtist>): List<OnlineArtist> {
+        val ranked = found.mapIndexed { i, artist ->
+            Triple(terms.minOfOrNull { closeness(it, artist.name) } ?: 3, i, artist)
+        }
+        return ranked.filter { it.first < 3 }
+            .sortedWith(compareBy<Triple<Int, Int, OnlineArtist>>({ it.first }, { it.second }))
+            .map { it.third }
+    }
+}
+
+/**
+ * Which songs a search answers. Apple answers a search with everything that looks a little like it (a search for
+ * "sikiwa" brings back 200 songs by other people), so each song is checked against the words that were typed and only
+ * the songs that answer them stay, best answer first (ties keep Apple's order). Nothing is cut off by a count:
+ * every song that answers stays. The ranks, best first:
+ * 0 the title is what was typed (with or without the artist), 1 the title begins with it, 2 the title has every word,
+ * 3 the title has them with a slip of spelling, 4 the artist and the title together have every word (a search for an
+ * artist), 5 the record's name has the rest, 6 all but one word of three or more, when the title has one of them.
+ * Songs that match only with a slip of spelling come after the others, and only when nothing matches properly.
+ */
+internal object SongRelevance {
+    private val marks = Regex("\\p{Mn}+")
+    private val others = Regex("[^\\p{L}\\p{N}]+")
+    /** Words that only join a title and an artist ("sikiwa by fik"). */
+    private val joiners = setOf("by", "feat", "ft", "featuring", "x", "and", "with", "vs")
+    /** Words people add to a search that are in no title ("sikiwa lyrics mp3"). */
+    private val noise = setOf("lyrics", "lyric", "official", "audio", "video", "mp3", "download", "song", "music", "hd")
+    private const val SLIP = 10
+
+    private fun words(text: String): List<String> =
+        Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "").lowercase()
+            .replace("ø", "o").replace("æ", "ae").replace("œ", "oe").replace("ß", "ss").replace("đ", "d").replace("ł", "l")
+            .replace("&", " and ").split(others).filter { it.isNotEmpty() }
+
+    /** What was asked for: the typed words without the ones that only join or describe. Never empty for a typed word. */
+    fun typedWords(term: String): List<String> {
+        val all = words(term)
+        val spoken = all.filter { it !in joiners }
+        return spoken.filter { it !in noise }.ifEmpty { spoken }.ifEmpty { all }
+    }
+
+    /** 0: the same word, 1: the start of a longer word (still being typed), 2: a slip or two away; null: not that word. */
+    private fun grade(word: String, have: List<String>, slips: Boolean): Int? {
+        var best: Int? = null
+        for (h in have) {
+            val g = if (h == word) 0
+            else if (word.length >= 2 && h.startsWith(word)) 1
+            else if (slips && SearchCorrection.near(word, h)) 2
+            else null
+            if (g != null && (best == null || g < best)) best = g
+            if (best == 0) break
+        }
+        return best
+    }
+
+    /**
+     * The rank of [song] for the [wanted] words, or null when it has little to do with them. [slips] lets a word
+     * be a slip of spelling away; [missing] lets one word of three or more be absent.
+     */
+    fun tier(song: OnlineSong, wanted: List<String>, slips: Boolean = false, missing: Boolean = false): Int? {
+        if (wanted.isEmpty()) return null
+        val title = words(song.title)
+        val core = words(SongNames.plainTitle(song.title))
+        val artist = words(song.artist)
+        val album = words(song.album)
+        fun has(word: String, vararg pools: List<String>) = pools.any { grade(word, it, slips) != null }
+        val inTitle = wanted.count { has(it, title) }
+        if (inTitle == wanted.size) {
+            val typed = wanted.joinToString("")
+            val flat = core.joinToString("")
+            return when {
+                flat == typed -> 0
+                flat.startsWith(typed) -> 1
+                wanted.all { (grade(it, title, false) ?: 3) <= 1 } -> 2
+                else -> 3
+            }
+        }
+        if (wanted.all { has(it, title, artist) }) {
+            if (inTitle == 0) return 4
+            val spoken = core.isNotEmpty() && core.all { t -> wanted.any { w -> t == w || (slips && SearchCorrection.near(w, t)) } }
+            return if (spoken) 0 else 2
+        }
+        if (wanted.all { has(it, title, artist, album) }) return 5
+        val most = wanted.count { has(it, title, artist, album) }
+        return if (missing && wanted.size >= 3 && inTitle >= 1 && most >= wanted.size - 1) 6 else null
+    }
+
+    /**
+     * [songs] cut down to the ones that answer what was [typed] or, when that was misspelt, what was probably [meant],
+     * best answers first. A song that answers neither is left out; with nothing answering, the list is empty.
+     */
+    fun arrange(typed: String, meant: String?, songs: List<OnlineSong>): List<OnlineSong> {
+        val asked = listOfNotNull(typedWords(typed) to true, meant?.let { typedWords(it) to false })
+            .filter { it.first.isNotEmpty() }
+        if (asked.isEmpty() || songs.isEmpty()) return songs
+        val best = arrayOfNulls<Int>(songs.size)
+        for ((wanted, missing) in asked) {
+            val exact = songs.map { tier(it, wanted, false, missing) }
+            val tiers = if (exact.any { it != null }) exact else songs.map { tier(it, wanted, true, missing)?.plus(SLIP) }
+            tiers.forEachIndexed { i, t ->
+                val now = best[i]
+                if (t != null && (now == null || t < now)) best[i] = t
+            }
+        }
+        return songs.indices.filter { best[it] != null }
+            .sortedWith(compareBy<Int>({ best[it]!! }, { it }))
+            .map { songs[it] }
     }
 }
 
@@ -786,22 +902,16 @@ internal object StoreMerge {
 
 /**
  * Songs from Deezer's search, for what Apple's catalogue does not hold: a lot of East African music (a Ugandan song such
- * as "Sikiwa") is on Deezer and nowhere in Apple's. Deezer's search is loose, so only a song that has every word the
- * listener typed (as a whole word of its title, artist or record) is taken, and never one Apple already has.
+ * as "Sikiwa") is on Deezer and nowhere in Apple's. Deezer's search is loose, so only a song that answers every word the
+ * listener typed (in its title, artist or record) is taken, and never one Apple already has.
  * These songs have no Apple artist id or store page; the artist is found by name and the preview is Deezer's.
  */
 internal object DeezerSongs {
-    private val skip = setOf("by", "feat", "ft", "featuring", "x", "and")
+    /** The words that were typed, without the ones that only join a title and an artist ("sikiwa by fik") or describe the search ("lyrics"). */
+    fun words(term: String): List<String> = SongRelevance.typedWords(term)
 
-    /** The words that were typed, without the ones that only join a title and an artist ("sikiwa by fik"). */
-    fun words(term: String): List<String> = ArtistNames.words(term).filter { it !in skip }
-
-    /** True when every one of [wanted] is a whole word of the song's title, artist or record. */
-    fun matches(song: OnlineSong, wanted: List<String>): Boolean {
-        if (wanted.isEmpty()) return false
-        val have = ArtistNames.words(song.title + " " + song.artist + " " + song.album).toSet()
-        return wanted.all { it in have }
-    }
+    /** True when the song answers every one of [wanted] in its title, artist or record (see [SongRelevance.tier]). */
+    fun matches(song: OnlineSong, wanted: List<String>): Boolean = SongRelevance.tier(song, wanted) != null
 
     /** The songs of a Deezer search answer. Their ids are negative, so that none is taken for an Apple song. */
     fun songs(body: String): List<OnlineSong> = runCatching {
@@ -1218,16 +1328,16 @@ internal class OnlineMusic(
         val abroad = runCatching { typed.flatMap { deezerSongs(it, force) } }.getOrDefault(emptyList())
         val found = DeezerSongs.place(meantSongs?.value.orEmpty() + songs.value.orEmpty(), abroad, typed)
         // The same song comes back once for every record it sits on; show it once, from its real record.
-        var songList = SongVersions.collapse(found)
+        var songList = SongRelevance.arrange(term, meant, SongVersions.collapse(found))
         val onCompilations = songList.filter {
             SongVersions.kind(it.title) == 0 && (SongVersions.onCompilation(it) || SongVersions.isReissue(it))
         }.take(SEARCH_COPIES)
         if (onCompilations.isNotEmpty()) {
             val extra = runCatching { moreCopies(songs.country, onCompilations, "") }.getOrDefault(emptyList())
-            if (extra.isNotEmpty()) songList = SongVersions.collapse(found + extra)
+            if (extra.isNotEmpty()) songList = SongRelevance.arrange(term, meant, SongVersions.collapse(found + extra))
         }
         val candidates = (meantArtists?.value.orEmpty() + artists.value.orEmpty()).distinctBy { it.id }
-        val asked = ArtistResults.relevant(effective, candidates).take(ARTISTS_ASKED)
+        val asked = ArtistResults.answering(typed, candidates).take(ARTISTS_ASKED)
         val profile = runCatching { profiles(country, effective, asked, songList) }.getOrNull()
         val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
         val shown = SearchFound(artistList, songList,

@@ -837,4 +837,69 @@ class OnlineMusicTest {
         assertEquals(apple, DeezerSongs.place(apple, deezer, listOf("sikiwa")))
         assertEquals(apple, DeezerSongs.place(apple, emptyList(), listOf("sikiwa")))
     }
+
+    // ---- A search shows what answers the words typed, not everything that looks a little like it ----
+
+    private fun heard(title: String, artist: String = "Singer", album: String = "Record", id: Long = 1) =
+        OnlineSong(id, title, artist, 7, album, "", "", "", "", "2025-01-01")
+
+    private fun appleTrack(id: Long, title: String, artist: String, album: String = "Record", artistId: Long = 50) = """
+        {"wrapperType":"track","kind":"song","trackId":$id,"trackName":"$title","artistName":"$artist","artistId":$artistId,
+         "collectionName":"$album","primaryGenreName":"Pop","releaseDate":"2026-01-01T12:00:00Z",
+         "artworkUrl100":"https://a.example/x/100x100bb.jpg","previewUrl":"https://a.example/p.m4a","trackViewUrl":"https://music.apple.com/t"}
+    """
+
+    @Test fun songsThatHaveNothingToDoWithTheWordsTypedAreLeftOut() {
+        val found = listOf(heard("Marry Me", "Dominic Fike"), heard("Sikiwa", "Fik Fameica"), heard("Sikiwa (Remix)", "Fik Fameica"),
+            heard("Gutujja", "Rema", "Sikiwa Riddim"), heard("Babydoll", "Dominic Fike"))
+        assertEquals(listOf("Sikiwa", "Sikiwa (Remix)", "Gutujja"), SongRelevance.arrange("sikiwa", null, found).map { it.title })
+    }
+
+    @Test fun aSearchForAnArtistKeepsTheirSongsAndTitlesNamedLikeThem() {
+        val found = listOf(heard("Last Last", "Burna Boy"), heard("Boy Burna Blues", "Someone"), heard("Calm Down", "Rema"),
+            heard("Ye", "Burna Boy & Ed Sheeran"), heard("Burna Boy", "Tribute Band"))
+        assertEquals(listOf("Burna Boy", "Boy Burna Blues", "Last Last", "Ye"),
+            SongRelevance.arrange("burna boy", null, found).map { it.title })
+    }
+
+    @Test fun aSlipOfSpellingFindsASongOnlyWhenNothingMatchesProperly() {
+        assertEquals(listOf("Sikwa"), SongRelevance.arrange("sikiwa", null, listOf(heard("Sikwa", "Someone"), heard("Marry Me"))).map { it.title })
+        val both = listOf(heard("Sikwa", "Someone"), heard("Sikiwa", "Fik Fameica"))
+        assertEquals(listOf("Sikiwa"), SongRelevance.arrange("sikiwa", null, both).map { it.title })
+    }
+
+    @Test fun wordsThatOnlyDescribeASearchDoNotHideTheSong() {
+        val found = listOf(heard("Sikiwa", "Fik Fameica"), heard("Other", "Fik Fameica"))
+        assertEquals(listOf("Sikiwa"), SongRelevance.arrange("sikiwa lyrics mp3", null, found).map { it.title })
+        assertEquals(listOf("Sikiwa"), SongRelevance.arrange("sikiwa by fik fameica", null, found).map { it.title })
+        assertEquals(listOf("sikiwa"), SongRelevance.typedWords("Sikiwa official audio"))
+    }
+
+    @Test fun oneWordTooManyOfThreeOrMoreIsForgivenOnlyForWhatWasTyped() {
+        val found = listOf(heard("Calm Down", "Rema"), heard("Calm Down", "Someone Else"))
+        assertEquals(listOf("Rema"), SongRelevance.arrange("calm down rema remix", null, found).map { it.artist })
+        // A guess at what was meant never gets that allowance.
+        assertTrue(SongRelevance.arrange("zzz", "calm down rema remix", found).isEmpty())
+    }
+
+    @Test fun aSearchShowsNoArtistThatIsNotNamedLikeIt() {
+        val found = listOf(listed("Sidhu Moose Wala", 1), listed("Zlatan", 2))
+        assertTrue(ArtistResults.answering(listOf("sikiwa", "Sikiwa Fik Fameica"), found).isEmpty())
+        val named = listOf(listed("Bentley Boy Burna", 2), listed("Burna Boy", 3), listed("City Boy", 4))
+        assertEquals(listOf("Burna Boy", "Bentley Boy Burna"), ArtistResults.answering(listOf("burna boy"), named).map { it.name })
+        // A slip of spelling still finds the artist.
+        assertEquals(listOf("Wizkid"), ArtistResults.answering(listOf("wizkd"), listOf(listed("Wizkid", 1), listed("Zlatan", 2))).map { it.name })
+    }
+
+    @Test fun searchingForASongShowsTheSongAndNeitherUnrelatedArtistsNorUnrelatedSongs() {
+        val deezerBody = """{"data":[{"id":4222858602,"title":"Sikiwa","type":"track","preview":"https://cdn.example/p.mp3",
+            "artist":{"name":"Fik Fameica"},"album":{"title":"Sikiwa","cover_medium":"https://cdn.example/c.jpg"}}]}"""
+        val music = searchMusic(
+            listOf(itunesArtist(1, "Sidhu Moose Wala"), itunesArtist(2, "Zlatan")),
+            listOf(appleTrack(11, "Marry Me", "Dominic Fike"), appleTrack(12, "Babydoll", "Dominic Fike")),
+            { HttpResult(200, deezerBody) })
+        val found = music.search("ug", "sikiwa").value!!
+        assertTrue(found.artists.isEmpty())
+        assertEquals(listOf("Sikiwa"), found.songs.map { it.title })
+    }
 }
