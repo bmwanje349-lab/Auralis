@@ -275,7 +275,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS),
                 0, WRAP, 1f, right = 6)
             add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE,
-                blinks = SoundHints.widenerBlinks(app.prefs.soundButtonTapped, app.prefs.wideHintDone)),
+                blinks = SoundHints.widenerBlinks(app.prefs.wideHintDone)),
                 0, WRAP, 1f, left = 6)
         })
 
