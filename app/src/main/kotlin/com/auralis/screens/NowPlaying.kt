@@ -56,6 +56,7 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var artist: TextView
     private lateinit var heart: ImageView
     private lateinit var gameChip: TextView
+    private lateinit var enhanceChip: TextView
     private lateinit var spectrum: SpectrumView
     private lateinit var seek: WaveSeekBar
     private lateinit var position: TextView
@@ -235,15 +236,27 @@ internal class NowPlaying(private val app: MainActivity) {
             setPadding(app.dp(12), app.dp(7), app.dp(12), app.dp(7))
             pressable(app.box(alpha(Theme.c.text, 28), 16), 16) { gameTapped() }
         }
+        // Same box as the game chip, in the app's own colour: it opens Sound on the Stereo widener.
+        val enhanceColor = if (Theme.c.light) blend(Theme.c.accent, Color.BLACK, 0.12f) else Theme.c.accent
+        enhanceChip = app.text("Enhance your\nmusic experience", 12f, enhanceColor, 700, 2).apply {
+            gravity = Gravity.CENTER
+            setPadding(app.dp(12), app.dp(7), app.dp(12), app.dp(7))
+            contentDescription = "Enhance your music experience. Opens the stereo widener in Sound settings"
+            pressable(app.box(alpha(Theme.c.accent, 38), 16, alpha(Theme.c.accent, 150)), 16) { enhanceTapped() }
+        }
         column.add(app.row {
             add(app.column {
                 add(title)
                 add(artist, top = 7)
                 pressable(null, 10) { openArtist() }
             }, 0, WRAP, 1f, right = 8)
-            add(gameChip, WRAP, WRAP, right = 2)
             add(heart, dp(48), dp(48))
         }, left = 28, right = 16, top = 8)
+        // The two chips sit side by side under the title, so the title keeps its full width.
+        column.add(app.row {
+            add(gameChip, 0, WRAP, 1f, right = 5)
+            add(enhanceChip, 0, WRAP, 1f, left = 5)
+        }, left = 28, right = 28, top = 8)
 
         spectrum = SpectrumView(app) { app.service }
         column.add(spectrum, MATCH, app.dp(30), left = 28, right = 28, top = 10)
@@ -400,6 +413,12 @@ internal class NowPlaying(private val app: MainActivity) {
             GameStore.isReady(app, track) -> "Play this\ngame"
             else -> "Make this song\na game"
         })
+    }
+
+    /** Leaves the player and opens Sound on Effects, where the Stereo widener is. */
+    private fun enhanceTapped() {
+        close()
+        app.openStereoWidener()
     }
 
     private fun gameTapped() {
