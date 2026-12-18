@@ -145,3 +145,9 @@ Java_com_auralis_NativeAudioEngine_nativeParseReplayGain(JNIEnv* env, jclass, jb
     env->SetDoubleArrayRegion(result, 0, 6, values);
     return result;
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeAudioEngine_nativeSetNoDvcMb(JNIEnv*, jclass, jlong handle, jint millibels) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    if (p) p->setNoDvcMb(millibels);
+}

@@ -42,6 +42,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     @Synchronized fun setReplayGain(type: Int, source: Int, defaultGainMb: Int, preampMb: Int) =
         nativeSetReplayGain(handle, type, source, defaultGainMb, preampMb)
     @Synchronized fun setMasterGainDb(db: Double) = nativeSetMasterGainDb(handle, db.coerceIn(-30.0, 30.0))
+    @Synchronized fun setNoDvcMb(millibels: Int) = nativeSetNoDvcMb(handle, millibels.coerceIn(-1000, 0))
     @Synchronized fun setEqVolumeMatch(enabled: Boolean) = nativeSetEqVolumeMatch(handle, enabled)
     @Synchronized fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 12.0))
     @Synchronized fun setReplayGainMetadata(tags: ReplayGainTags) = nativeSetReplayGainMetadata(
@@ -83,6 +84,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
         @JvmStatic private external fun nativeSetReplayGain(handle: Long, type: Int, source: Int,
                                                             defaultGainMb: Int, preampMb: Int)
         @JvmStatic private external fun nativeSetMasterGainDb(handle: Long, db: Double)
+        @JvmStatic private external fun nativeSetNoDvcMb(handle: Long, millibels: Int)
         @JvmStatic private external fun nativeSetEqVolumeMatch(handle: Long, enabled: Boolean)
         @JvmStatic private external fun nativeSetVolumeBoostDb(handle: Long, db: Double)
         @JvmStatic private external fun nativeParseReplayGain(bytes: ByteArray, length: Int): DoubleArray?

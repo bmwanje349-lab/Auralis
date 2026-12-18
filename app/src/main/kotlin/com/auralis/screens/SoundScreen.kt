@@ -262,6 +262,22 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             }), top = 6)
         }, top = 12)
 
+        // No-DVC headroom: 0.5 dB steps from -10 dB to 0 dB
+        val headLabel = app.text("", 14f, Theme.c.accent, 700)
+        fun headText() { headLabel.text = "%.1f dB".format(s.noDvcMb / 100f) }
+        headText()
+        body.add(card {
+            add(app.row {
+                add(app.text("No-DVC headroom", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(headLabel, WRAP, WRAP)
+            })
+            add(SliderView(app, -20, 0, s.noDvcMb / 50, { v ->
+                s.noDvcMb = v * 50
+                headText()
+                service.soundChanged(SoundPart.OUTPUT)
+            }), top = 6)
+        }, top = 12)
+
         // Room effect
         body.add(card {
             add(app.text("Room", 16f, Theme.c.text, 700))

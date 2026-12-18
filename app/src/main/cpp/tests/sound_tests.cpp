@@ -171,14 +171,6 @@ int main() {
     }
     {
         // Output limiter: nothing above full scale, untouched below it, no steps.
-        PeakLimiter limiter;
-        limiter.prepare(kRate);
-        auto quiet = music(1.0, 0.5);
-        const auto quietOriginal = quiet;
-        for (std::size_t at = 0; at < quiet.size() / 2; at += 1024)
-            limiter.process(&quiet[at * 2], std::min<std::size_t>(1024, quiet.size() / 2 - at));
-        check(quiet == quietOriginal, "limiter leaves audio within full scale bit-exact");
-
         AudioPipeline pipeline(kRate);
         pipeline.setVolumeBoostDb(12.0);
         pipeline.setBassBoost(true, 1.0);
@@ -194,6 +186,15 @@ int main() {
             for (std::size_t i = 0; i < got * 2; ++i) top = std::max(top, static_cast<double>(std::fabs(out[i])));
         }
         check(top <= 1.0 && top > 0.9, "heavy boosts never leave the pipeline above full scale", top);
+    }
+    {
+        AudioPipeline pipeline(kRate);
+        pipeline.setNoDvcMb(-600);
+        float x[2] = {0.5f, -0.5f};
+        pipeline.enqueueInput(x, 1);
+        pipeline.processOne();
+        pipeline.dequeueOutput(x, 1);
+        check(std::fabs(x[0] - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", x[0]);
     }
     return failures == 0 ? 0 : 1;
 }

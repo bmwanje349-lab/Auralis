@@ -4,9 +4,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include "bass_boost.h"
 #include "room_reverb.h"
+
+namespace poweramp { class Engine; }
 
 namespace auralis {
 
@@ -120,6 +123,9 @@ private:
 class AuralisDsp {
 public:
     explicit AuralisDsp(int sampleRate);
+    ~AuralisDsp();
+    void setNoDvcMb(int millibels) noexcept;
+    void setLimiter(bool enabled) noexcept;
     void setStereoWide(bool enabled, double sliderPercent) noexcept;
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
@@ -138,18 +144,16 @@ public:
     double eqMatchGainDb() const noexcept;
     void setMasterGainDb(double db) noexcept;
     void process(float* interleavedStereo, std::size_t frames) noexcept;
-    double stereoSideGain() const noexcept { return stereoWide_.sideGain(); }
-    double balanceLeftGain() const noexcept { return balance_.leftGain(); }
-    double balanceRightGain() const noexcept { return balance_.rightGain(); }
+    double stereoSideGain() const noexcept;
+    double balanceLeftGain() const noexcept;
+    double balanceRightGain() const noexcept;
 private:
+    static void insertStage(void* self, float* x, std::size_t frames);
+    void insert(float* x, std::size_t frames) noexcept;
+    std::unique_ptr<poweramp::Engine> engine_;
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
-    StereoWide stereoWide_{};
-    Balance balance_{};
-    Mono mono_{};
     BassBoost bassBoost_{};
-    ReplayGain replayGain_{};
-    ReplayGainMetadata replayGainMetadata_{};
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
     bool eqMatchDirty_ = false;
@@ -158,8 +162,6 @@ private:
     double postGain_ = 1.0;
     bool processedOnce_ = false;
     void updateEqMatch() noexcept;
-    double eqPreampLinear_ = 1.0;
-    double masterGainLinear_ = 1.0;
 };
 
 // Lock-free single-producer/single-consumer queue. Storage is allocated once during engine setup.
@@ -179,21 +181,6 @@ private:
     std::array<Slot, kQueueSlots> slots_{};
     alignas(64) std::atomic<std::uint32_t> head_{0};
     alignas(64) std::atomic<std::uint32_t> tail_{0};
-};
-
-// Output protection: full scale is the most the phone can play, so anything above it would be cut flat.
-// Turns down only around the peaks that would clip. Audio that stays within full scale is bit-exact.
-// Adds no delay: it looks ahead inside the block it was given.
-class PeakLimiter {
-public:
-    void prepare(int sampleRate) noexcept;
-    // frames must not exceed kChunkFrames.
-    void process(float* interleavedStereo, std::size_t frames) noexcept;
-private:
-    float gain_ = 1.0f;
-    float rise_ = 1.0f;
-    float release_ = 1.0f;
-    std::array<float, kChunkFrames> need_{};
 };
 
 class AudioPipeline {
@@ -218,6 +205,7 @@ public:
     void setMasterGainDb(double db) noexcept;
     void setEqVolumeMatch(bool enabled) noexcept;
     void setVolumeBoostDb(double db) noexcept;
+    void setNoDvcMb(int millibels) noexcept;
 private:
     struct ControlCommand {
         int kind=0, i0=0, i1=0, i2=0, i3=0;
@@ -232,7 +220,6 @@ private:
     AudioRing input_;
     AudioRing output_;
     AuralisDsp dsp_;
-    PeakLimiter limiter_;
     bool limitPeaks_;
     std::array<float, kChunkFrames * 2> scratch_{};
 };

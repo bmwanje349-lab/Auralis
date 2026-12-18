@@ -78,6 +78,7 @@ internal class SoundState {
     var wideOn = false
     var wideAmount = 50
     var boostDb = 0f
+    var noDvcMb = -600          // Poweramp's default headroom
     var room = 0
     var roomAmount = 35
     var balance = 0
@@ -91,7 +92,7 @@ internal class SoundState {
         .put("bassTone", bassTone.toDouble()).put("trebleTone", trebleTone.toDouble())
         .put("bassOn", bassOn).put("bassAmount", bassAmount)
         .put("stereoOn", wideOn).put("stereoWidth", wideAmount)
-        .put("boostDb", boostDb.toDouble()).put("room", room).put("roomAmount", roomAmount)
+        .put("boostDb", boostDb.toDouble()).put("noDvcMb", noDvcMb).put("room", room).put("roomAmount", roomAmount)
         .put("balanceValue", balance).put("mono", mono).put("levelling", levelling)
         .put("bands", JSONArray().also { a ->
             bands.forEach { b ->
@@ -117,6 +118,7 @@ internal class SoundState {
             wideOn = o.optBoolean("stereoOn", false)
             wideAmount = o.optInt("stereoWidth", 50).coerceIn(0, 100)
             boostDb = o.optDouble("boostDb", 0.0).toFloat().coerceIn(0f, SoundPresets.MAX_BOOST_DB)
+            noDvcMb = o.optInt("noDvcMb", -600).coerceIn(-1000, 0)
             room = o.optInt("room", 0).coerceIn(0, RoomPresets.names.lastIndex)
             roomAmount = o.optInt("roomAmount", 35).coerceIn(0, 100)
             balance = o.optInt("balanceValue", 0).coerceIn(-100, 100)
@@ -183,6 +185,7 @@ internal class SoundApplier {
             val type = if (s.levelling == 0) 0 else 2
             engine.setReplayGain(type, if (s.levelling == 2) 0 else 1, 0, 0)
             engine.setMasterGainDb(0.0)
+            engine.setNoDvcMb(s.noDvcMb)
             engine.setVolumeBoostDb(s.boostDb.toDouble())
         }
         if (all || part == SoundPart.ROOM) {

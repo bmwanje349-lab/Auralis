@@ -1,4 +1,5 @@
 #include "audio_engine.h"
+#include "poweramp/poweramp_engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -230,13 +231,17 @@ void Mono::process(float* x, std::size_t frames) const noexcept {
     }
 }
 
-AuralisDsp::AuralisDsp(int sampleRate) : sampleRate_(std::max(1, sampleRate)), reverb_(sampleRate_) {
+AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engine>(sampleRate)), sampleRate_(std::max(1, sampleRate)), reverb_(sampleRate_) {
+    engine_->setNoDvcMb(0.0f);  // the app sends the listener's setting
+    setLimiter(false);
+    engine_->plugins().add({0, 0, &AuralisDsp::insertStage, this});
+
     bassBoost_.prepare(sampleRate_);
 }
 void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_.configure(enabled, amount); }
-void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { stereoWide_.configure(enabled, percent); }
-void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { balance_.configure(enabled, normalized); }
-void AuralisDsp::setMono(bool enabled) noexcept { mono_.configure(enabled); }
+void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
+void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
+void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
 void AuralisDsp::setReverbEnabled(bool enabled) noexcept { reverb_.setEnabled(enabled); }
 void AuralisDsp::setReverbParameter(int index, double value) noexcept { reverb_.setParameter(index, value); }
 bool AuralisDsp::setEqBand(int index, bool enabled, int type, int frequencyHz, double q,
@@ -261,11 +266,17 @@ bool AuralisDsp::setEqBand(int index, bool enabled, int type, int frequencyHz, d
     return true;
 }
 void AuralisDsp::setReplayGain(int type, int source, int defaultGainMb, int preampMb) noexcept {
-    replayGain_.configure(type, source, defaultGainMb, preampMb);
+    engine_->setReplayGain(type, source, defaultGainMb, preampMb);
 }
-void AuralisDsp::setReplayGainMetadata(const ReplayGainMetadata& m) noexcept { replayGainMetadata_ = m; }
-void AuralisDsp::setEqPreampDb(double db) noexcept { eqPreampLinear_ = ReplayGain::dbToLinear(db); }
-void AuralisDsp::setMasterGainDb(double db) noexcept { masterGainLinear_ = ReplayGain::dbToLinear(db); }
+void AuralisDsp::setReplayGainMetadata(const ReplayGainMetadata& m) noexcept { engine_->setTrackTags(0, m, false); }
+void AuralisDsp::setEqPreampDb(double db) noexcept { engine_->setEqPreampMb(static_cast<float>(db * 100.0)); }
+void AuralisDsp::setMasterGainDb(double db) noexcept { engine_->setMasterMb(static_cast<float>(db * 100.0)); }
+void AuralisDsp::setNoDvcMb(int mb) noexcept { engine_->setNoDvcMb(static_cast<float>(std::clamp(mb, -1000, 0))); }
+void AuralisDsp::setLimiter(bool on) noexcept { engine_->setLimiterMode(on ? poweramp::LimiterMode::Hard : poweramp::LimiterMode::Off); }
+double AuralisDsp::stereoSideGain() const noexcept { return engine_->stereoWide().sideGain(); }
+double AuralisDsp::balanceLeftGain() const noexcept { return engine_->balance().leftGain(); }
+double AuralisDsp::balanceRightGain() const noexcept { return engine_->balance().rightGain(); }
+AuralisDsp::~AuralisDsp() = default;
 void AuralisDsp::setEqVolumeMatch(bool enabled) noexcept { eqVolumeMatch_ = enabled; eqMatchDirty_ = true; }
 void AuralisDsp::setVolumeBoostDb(double db) noexcept {
     volumeBoostDb_ = std::isfinite(db) ? clampd(db, 0.0, 12.0) : 0.0;
@@ -298,13 +309,10 @@ void AuralisDsp::updateEqMatch() noexcept {
     const double changeDb = 10.0 * std::log10(std::max(weighted / total, 1.0e-12));
     if (changeDb < 0.0) eqMatchDb_ = std::min(-changeDb, 12.0);
 }
-void AuralisDsp::process(float* x, std::size_t frames) noexcept {
-    if (x == nullptr) return;
-    const double trackGain = replayGain_.linearGain(replayGainMetadata_);
-    const double preGain = trackGain * eqPreampLinear_ * masterGainLinear_;
-    if (preGain != 1.0) {
-        for (std::size_t i = 0; i < frames * 2; ++i) x[i] = static_cast<float>(static_cast<double>(x[i]) * preGain);
-    }
+void AuralisDsp::process(float* x, std::size_t frames) noexcept { engine_->process(x, frames); }
+// Auralis's own effects run inside the engine, between track gain and master.
+void AuralisDsp::insertStage(void* self, float* x, std::size_t frames) { static_cast<AuralisDsp*>(self)->insert(x, frames); }
+void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
     for (EqBand& band : bands_) {
         if (!band.enabled) continue;
         for (std::size_t i = 0; i < frames; ++i) {
@@ -332,9 +340,6 @@ void AuralisDsp::process(float* x, std::size_t frames) noexcept {
         }
     }
     reverb_.process(x, frames);
-    stereoWide_.process(x, frames);
-    mono_.process(x, frames);
-    balance_.process(x, frames);
 }
 
 AudioRing::AudioRing() = default;
@@ -372,36 +377,8 @@ bool AudioRing::full() const noexcept {
     return head - tail >= kQueueSlots;
 }
 
-void PeakLimiter::prepare(int sampleRate) noexcept {
-    const float rate = static_cast<float>(std::max(8000, sampleRate));
-    rise_ = std::pow(4.0f, 1.0f / (0.002f * rate));      // eases down over about 2 ms before a peak
-    release_ = 1.0f - std::exp(-1.0f / (0.120f * rate)); // and recovers over about 120 ms after it
-    gain_ = 1.0f;
-}
-
-void PeakLimiter::process(float* x, std::size_t frames) noexcept {
-    if (x == nullptr || frames == 0 || frames > need_.size()) return;
-    bool over = false;
-    for (std::size_t i = 0; i < frames; ++i) {
-        const float peak = std::max(std::fabs(x[2 * i]), std::fabs(x[2 * i + 1]));
-        need_[i] = peak > 1.0f ? 1.0f / peak : 1.0f;
-        over = over || peak > 1.0f;
-    }
-    if (!over && gain_ == 1.0f) return;
-    for (std::size_t i = frames - 1; i > 0; --i) need_[i - 1] = std::min(need_[i - 1], need_[i] * rise_);
-    for (std::size_t i = 0; i < frames; ++i) {
-        float g = std::min(need_[i], gain_ + (1.0f - gain_) * release_);
-        if (g > 0.9999f && need_[i] == 1.0f) g = 1.0f;
-        gain_ = g;
-        for (std::size_t c = 0; c < 2; ++c) {
-            const float y = x[2 * i + c] * g;
-            x[2 * i + c] = std::isfinite(y) ? std::max(-1.0f, std::min(1.0f, y)) : 0.0f;
-        }
-    }
-}
-
 AudioPipeline::AudioPipeline(int sampleRate, bool limitPeaks) : dsp_(sampleRate), limitPeaks_(limitPeaks) {
-    limiter_.prepare(sampleRate);
+    dsp_.setLimiter(limitPeaks);
 }
 bool AudioPipeline::publish(const ControlCommand& c) noexcept {
     const std::uint32_t head = controlHead_.load(std::memory_order_relaxed);
@@ -486,10 +463,15 @@ void AudioPipeline::applyPendingControls() noexcept {
             dsp_.setBassBoost(c.b0, c.d0);
         } else if (c.kind == 12) {
             dsp_.setEqVolumeMatch(c.b0);
+        } else if (c.kind == 14) {
+            dsp_.setNoDvcMb(c.i0);
         } else if (c.kind == 13) {
             dsp_.setVolumeBoostDb(c.d0);
         }
     }
+}
+void AudioPipeline::setNoDvcMb(int mb) noexcept {
+    ControlCommand c{}; c.kind = 14; c.i0 = mb; (void)publish(c);
 }
 bool AudioPipeline::enqueueInput(const float* x, std::size_t frames) noexcept { return input_.push(x, frames); }
 int AudioPipeline::processOne() noexcept {
@@ -498,7 +480,11 @@ int AudioPipeline::processOne() noexcept {
     const std::size_t frames = input_.pop(scratch_.data(), kChunkFrames);
     if (frames == 0) return 0;
     dsp_.process(scratch_.data(), frames);
-    if (limitPeaks_) limiter_.process(scratch_.data(), frames);
+    // The limiter ramps down without lookahead, so clip what slips past while it catches up.
+    if (limitPeaks_) {
+        for (std::size_t i = 0; i < frames * 2; ++i)
+            scratch_[i] = std::isfinite(scratch_[i]) ? std::clamp(scratch_[i], -1.0f, 1.0f) : 0.0f;
+    }
     const bool queued = output_.push(scratch_.data(), frames);
     return queued ? static_cast<int>(frames) : -1;
 }
