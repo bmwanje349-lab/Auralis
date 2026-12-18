@@ -41,7 +41,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var fade: View
     private lateinit var scroller: FastScroller
     private lateinit var subtitle: TextView
-    private var wash: android.graphics.drawable.Drawable? = null
     private var edgeOn = false
     /** The page on show. Kept here because the scroll listener fires the moment it is attached, while the page is still being built. */
     private var shownPage: View? = null
@@ -137,12 +136,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             add(app.iconButton(R.drawable.ic_more, "More") { selectionMenu() }, dp(44), dp(44))
         }
         chips = FrameLayout(app)
-        // A faint wash of the accent colour sits behind the title and tabs and dissolves downwards,
-        // so the top of the page has some colour without a hard edge.
-        val tint = alpha(Theme.c.accent, if (Theme.c.light) 34 else 46)
-        wash = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(tint, alpha(Theme.c.accent, 0)))
+        // The top of the page has no colour behind it: the title and tabs sit on the plain page background.
         topBar = app.column {
-            background = wash
             add(header, MATCH, dp(76))
             add(searchBar, MATCH, dp(68))
             add(selectionBar, MATCH, dp(68))
@@ -534,7 +529,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         header.visibility = View.GONE
         chips.visibility = View.GONE
         searchBar.visibility = View.VISIBLE
-        topBar.background = null
         updateEdge()
         for (old in leaving.toList()) dropLeaving(old)
         content.removeAllViews()
@@ -555,7 +549,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         searchBar.visibility = View.GONE
         header.visibility = View.VISIBLE
         chips.visibility = View.VISIBLE
-        topBar.background = wash
     }
 
     private fun closeSearch() {
