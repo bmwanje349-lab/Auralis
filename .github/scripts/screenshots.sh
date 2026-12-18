@@ -176,7 +176,45 @@ for file in /tmp/odd-rates/*; do
 done
 cat "$OUT/odd-rates.txt"
 
-adb logcat -d > /tmp/logcat.txt
+
+# Discover while a library song plays: search, leave the page in the middle of the search, come back, and start and
+# stop previews at awkward moments. This is the sequence that closed the app on a phone.
+tap_starting() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 0
+  local at
+  at=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
+import re, sys
+want = sys.argv[1]
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    text = re.search(r" text=\"([^\"]*)\"", node)
+    desc = re.search(r"content-desc=\"([^\"]*)\"", node)
+    if (desc and desc.group(1).startswith(want)) or (text and text.group(1).startswith(want)):
+        a, b, c, d = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node).groups())
+        print((a + c) // 2, (b + d) // 2)
+        break
+' "$1")
+  if [ -n "$at" ]; then adb shell input tap $at; else echo "stress: no control starting $1" >> "$OUT/missing.txt"; fi
+}
+prefs 0 0 ug
+open "play:0"; sleep 8
+for round in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  tap "Discover";               sleep 1
+  tap "Clear search"
+  tap_starting "Search any";    sleep 1
+  adb shell input text "burna%sboy"
+  sleep $((round % 3))
+  tap "Library";                sleep 1
+  tap "Discover";               sleep $((2 + round % 4))
+  tap_starting "Preview ";      sleep 2
+  tap "Library";                sleep 1
+  tap "Discover";               sleep 1
+  tap "Stop preview";           sleep 1
+  adb shell input keyevent KEYCODE_MEDIA_NEXT
+  echo "stress round $round done"
+done
+shot 40-after-stress 2
+
+adb logcat -b all -d > /tmp/logcat.txt
 grep -E "FATAL EXCEPTION|Fatal signal|ANR in $PKG" -A30 /tmp/logcat.txt > "$OUT/crashes.txt" || true
 grep -E "auralis|Auralis" /tmp/logcat.txt | tail -300 > "$OUT/app-log.txt" || true
 adb emu kill || true
