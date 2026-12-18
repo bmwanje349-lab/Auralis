@@ -668,7 +668,8 @@ class OnlineMusicTest {
             }
         }, MemoryCache(), { 1_000L })
         assertEquals("Sing", music.search("ug", "sing").value!!.songs[0].title)
-        assertEquals(1, asked.count { "/search?" in it && "entity=song" in it })
+        // The US store is asked too, for songs the listener's store does not sell; the listener's own store is asked once.
+        assertEquals(1, asked.count { "/search?" in it && "entity=song" in it && "country=ug" in it })
     }
 
     @Test fun aSearchStillWorksWhenNoSuggestionCanBeHad() {
