@@ -121,7 +121,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 add(app.text("Library", 30f, Theme.c.text, 760))
                 add(subtitle, WRAP, WRAP, top = 1)
             }, 0, WRAP, 1f)
-            add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.text, 52, 30, Theme.c.raised) { openSearch() }, dp(52), dp(52))
+            add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
         searchBar = searchBar()
         selectionBar = app.row {
