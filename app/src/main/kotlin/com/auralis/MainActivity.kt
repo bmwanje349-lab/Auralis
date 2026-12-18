@@ -42,6 +42,13 @@ class MainActivity : Activity() {
         private const val EXTRA_DEMO = "auralis.demo"
     }
 
+    /**
+     * Every page is laid out by hand for a phone of at least 360 x 560 dp. A smaller phone, or one set to a
+     * large display size or font, would cut the pages off, so such a phone gets a slightly smaller dp.
+     * A phone that is big enough is left exactly as it was. See [UiScale].
+     */
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(UiScale.fit(base))
+
     internal val prefs by lazy { Prefs(this) }
     internal val playlists by lazy { PlaylistStore(this) }
     internal var service: PlaybackService? = null
