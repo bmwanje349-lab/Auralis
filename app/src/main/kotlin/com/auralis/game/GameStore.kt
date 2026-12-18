@@ -199,10 +199,6 @@ internal class GameScores(context: Context) {
     var level: Int
         get() = p.getInt("level", LEVEL_NORMAL).coerceIn(0, 2)
         set(v) = p.edit().putInt("level", v).apply()
-    /** Milliseconds the tiles are shifted to match what the listener hears (Bluetooth speakers are late). */
-    var syncMs: Int
-        get() = p.getInt("sync_ms", 0).coerceIn(-300, 300)
-        set(v) = p.edit().putInt("sync_ms", v.coerceIn(-300, 300)).apply()
 
     fun best(key: String, level: Int): Int = p.getInt("best_${key}_$level", 0)
     fun stars(key: String, level: Int): Int = p.getInt("stars_${key}_$level", 0)

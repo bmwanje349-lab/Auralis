@@ -108,7 +108,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             }
             refNs = now
         }
-        lastTime = refPos + (now - refNs) / 1e6 * speed - scores.syncMs
+        lastTime = refPos + (now - refNs) / 1e6 * speed
         return lastTime
     }
 
@@ -324,7 +324,6 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     }, WRAP, app.dp(40), left = if (i == 0) 0 else 8)
                 }
             }, top = 22)
-            add(syncRow(), top = 16)
             space()
             add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
             add(app.text("Touch each tile to hit it; on the line scores most. Miss one and it is over.", 12f,
@@ -340,7 +339,6 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             val stats = game.stats()
             add(app.text("${"%,d".format(stats.score)}  ·  ${(stats.progress * 100).toInt()}% through",
                 14f, alpha(Color.WHITE, 160), 600, 1).apply { gravity = Gravity.CENTER }, top = 10)
-            add(syncRow(), top = 26)
             space()
             add(gameButton("Resume", true) { resume() }, MATCH, app.dp(54), left = 8, right = 8)
             add(gameButton("Restart", false) { startRound() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
@@ -484,24 +482,4 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             else app.box(alpha(Color.WHITE, 30), 27)
             pressable(face, 27, onClick)
         }
-
-    /** Shifts the tiles for speakers and headphones that play a little late. */
-    private fun syncRow(): LinearLayout {
-        lateinit var value: TextView
-        fun show() { value.text = "Audio delay  ${if (scores.syncMs > 0) "+" else ""}${scores.syncMs} ms" }
-        return app.row {
-            gravity = Gravity.CENTER
-            add(app.text("−", 20f, Color.WHITE, 760, 1).apply {
-                gravity = Gravity.CENTER
-                pressable(app.box(alpha(Color.WHITE, 30), 20), 20) { scores.syncMs -= 10; show() }
-            }, app.dp(40), app.dp(40))
-            value = app.text("", 13f, alpha(Color.WHITE, 190), 600, 1).apply { gravity = Gravity.CENTER }
-            add(value, app.dp(170), WRAP)
-            add(app.text("+", 20f, Color.WHITE, 760, 1).apply {
-                gravity = Gravity.CENTER
-                pressable(app.box(alpha(Color.WHITE, 30), 20), 20) { scores.syncMs += 10; show() }
-            }, app.dp(40), app.dp(40))
-            show()
-        }
-    }
 }
