@@ -108,7 +108,7 @@ internal class OnlineArtistScreen(app: MainActivity, private var artistId: Long,
         if (top != null) buttons.add(app.glassButton("Top song", R.drawable.ic_play, true) { app.playOnline(top) })
         buttons.add(app.glassButton("YouTube", R.drawable.ic_search, false) { app.findOnYouTube(title) })
         body.add(app.heroCard(picture, title, genre.ifEmpty { "ARTIST" }.uppercase(), title,
-            if (result.stale) "Saved copy · no connection" else "Latest songs and greatest hits", 280, buttons) {
+            if (result.stale) "Saved copy · no connection" else if (page.latest.isEmpty()) "Greatest hits" else "Latest songs and greatest hits", 280, buttons) {
             if (top != null) app.playOnline(top)
         }, MATCH, app.dp(280), left = 20, right = 20, top = 8)
 

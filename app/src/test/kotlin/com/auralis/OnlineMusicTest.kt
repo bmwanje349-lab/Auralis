@@ -116,12 +116,14 @@ class OnlineMusicTest {
     }
 
     @Test fun artistPageSeparatesNewSongsFromHits() {
+        // "Latest" is this year's music, so the dates follow the calendar and this test does not age.
+        val year = java.text.SimpleDateFormat("yyyy", java.util.Locale.US).format(java.util.Date())
         val popular = results("""{"wrapperType":"artist","artistId":7,"artistName":"Singer"}""",
             song("Big Hit", "2019-01-01"), song("Other Hit", "2021-05-05"), song("Big Hit (Remastered)", "2024-01-01"))
-        val recent = results(song("Brand New", "2026-12-01"))
+        val recent = results(song("Brand New", "$year-01-01"))
         val albums = results(
             """{"wrapperType":"collection","collectionId":1,"collectionName":"Old","releaseDate":"2019-01-01T00:00:00Z"}""",
-            """{"wrapperType":"collection","collectionId":2,"collectionName":"New","releaseDate":"2026-12-01T00:00:00Z"}""")
+            """{"wrapperType":"collection","collectionId":2,"collectionName":"New","releaseDate":"$year-01-01T00:00:00Z"}""")
         val music = OnlineMusic(HttpFetcher {
             HttpResult(200, if ("entity=album" in it) albums else if ("sort=recent" in it) recent else popular)
         }, MemoryCache(), { 1_000L })
@@ -779,6 +781,49 @@ class OnlineMusicTest {
             tracks = mapOf(5L to love, 6L to emptyList()))
         assertEquals("Bigger - Single", page.newest!!.title)
         assertEquals("Love", page.latest.first().title)
+    }
+
+    @Test fun anArtistWithNothingNewThisYearHasNoNewestAndNoLatest() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Old Hit", "2019-05-01", id = 1),
+            own("Bonus", "2026-03-01", album = "Legends (5 Year Anniversary Edition)", id = 2)
+        ), emptyList(), listOf(record(1, "Old Record", "2019-05-01", 12),
+            record(2, "Legends (5 Year Anniversary Edition)", "2026-03-01", 26)),
+            7, "Singer", today = "2026-12-15", thisYear = "2026")
+        assertTrue(page.latest.isEmpty())
+        assertNull(page.newest)
+        // They are still on the page, under the day they came out.
+        assertEquals(2, page.albums.size)
+        assertTrue(page.hits.any { it.title == "Old Hit" })
+    }
+
+    @Test fun anArtistWithMusicThisYearHasNewestAndLatest() {
+        val page = ArtistShelves.arrange(listOf(
+            own("Fresh", "2026-12-01", album = "Fresh - Single", id = 1), own("Old Hit", "2019-05-01", id = 2)
+        ), emptyList(), listOf(record(1, "Fresh - Single", "2026-12-01", 1), record(2, "Old Record", "2019-05-01", 12)),
+            7, "Singer", today = "2026-12-15", thisYear = "2026")
+        assertEquals(listOf("Fresh"), page.latest.map { it.title })
+        assertEquals("Fresh - Single", page.newest!!.title)
+    }
+
+    @Test fun oldSongsPutOutAgainThisYearAreNotNewWhenThereIsAYear() {
+        val old = listOf(cut("Exodus", "1977-06-03", "Exodus", 1), cut("Jamming", "1977-06-03", "Exodus", 1))
+        val tape = listOf(cut("Exodus (Live At The Odeon, 1976)", "2026-08-28", "Live At The Odeon", 2))
+        val film = listOf(cut("Exodus", "1977-06-03", "Songs From The Film", 3), cut("Jamming", "2026-04-24", "Songs From The Film", 3))
+        val remix = listOf(cut("Jamming (Salaam Remi Remix)", "2026-09-18", "Jamming (Salaam Remi Remix) - Single", 4))
+        val records = listOf(record(1, "Exodus", "1977-06-03", 2), record(2, "Live At The Odeon", "2026-08-28", 18),
+            record(3, "Songs From The Film", "2026-04-24", 14), record(4, "Jamming (Salaam Remi Remix) - Single", "2026-09-18", 1))
+        val page = ArtistShelves.arrange(old + tape + film + remix, emptyList(), records, 7, "Singer",
+            today = "2026-12-17", tracks = mapOf(1L to old, 3L to film), thisYear = "2026")
+        assertNull(page.newest)
+        assertTrue(page.latest.isEmpty())
+    }
+
+    @Test fun aCopyOnAnAnniversaryEditionIsLookedUpForItsRealDate() {
+        val copy = own("The Way", "2025-07-11", album = "Legends Never Die (5 Year Anniversary Edition)")
+        assertTrue(SongVersions.doubtful(copy, "Singer", setOf(5L), null))
+        assertTrue(!SongVersions.doubtful(own("The Way", "2020-07-10"), "Singer", setOf(5L), null))
+        assertTrue(Repackages.named("Legends Never Die (5 Year Anniversary Edition)"))
     }
 
     @Test fun aBoxOfOldTakesIsNotNew() {

@@ -817,7 +817,7 @@ internal object SongVersions {
      * [ownAlbums] are the ids of the artist's own records, and [album] is the record Deezer says the song is on.
      */
     fun doubtful(song: OnlineSong, name: String, ownAlbums: Set<Long>, album: String?): Boolean =
-        kind(song.title) == 0 && (onCompilation(song, name) ||
+        kind(song.title) == 0 && (onCompilation(song, name) || isReissue(song) ||
             (song.albumId != 0L && ownAlbums.isNotEmpty() && song.albumId !in ownAlbums) ||
             (album != null && song.album.isNotEmpty() && !sameAlbum(song.album, album)))
 
@@ -855,7 +855,7 @@ internal object Repackages {
     /** Said in brackets or after a dash, so that a song called "Live Your Life" is not taken for a concert. */
     private val tag = Regex("[(\\[][^)\\]]*\\b($ALTERED)\\b[^)\\]]*[)\\]]|\\s-\\s.*\\b($ALTERED)\\b", RegexOption.IGNORE_CASE)
     private val record = Regex(
-        "\\blive (at|from|in|on)\\b|\\bapple music live\\b|\\b(remixes|greatest hits|best of|essentials|anthology)\\b",
+        "\\blive (at|from|in|on)\\b|\\bapple music live\\b|\\b(remixes|greatest hits|best of|essentials|anthology|anniversary|re-?issue|remaster(ed)?)\\b",
         RegexOption.IGNORE_CASE)
     private val filler = setOf("intro", "outro", "interlude", "skit")
 
@@ -999,7 +999,7 @@ internal object ArtistShelves {
     fun arrange(popular: List<OnlineSong>, recent: List<OnlineSong>, albums: List<OnlineAlbum>,
                 artistId: Long = 0L, name: String = "", ranks: Map<String, Int> = emptyMap(),
                 albumOf: Map<String, String> = emptyMap(), today: String = "",
-                tracks: Map<Long, List<OnlineSong>> = emptyMap()): ArtistPage {
+                tracks: Map<Long, List<OnlineSong>> = emptyMap(), thisYear: String = ""): ArtistPage {
         // The tracks of a DJ mix are not songs of the artist, whatever Apple files them under.
         val (mine, guest) = (popular + recent).filterNot { SongVersions.isMix(it) }.partition { isOwn(it, artistId, name) }
         val named = albums.filter { name.isBlank() || it.artist.isBlank() || ArtistCredits.leads(it.artist, name) }
@@ -1026,10 +1026,16 @@ internal object ArtistShelves {
             it.released.isNotEmpty() && isOut(it.released, today) && SongVersions.kind(it.title) < 2 &&
                 (!SongVersions.onCompilation(it, name) || SongNames.title(it.title) in singled)
         }
-        val latest = out.filter {
-            !Repackages.altered(it.title) && !Repackages.named(it.album) &&
+        val genuine = out.filter {
+            !Repackages.altered(it.title) && !Repackages.named(it.album) && !SongVersions.isReissue(it) &&
                 (it.albumId !in again || SongNames.title(it.title) in singled)
-        }.ifEmpty { out }.sortedByDescending { it.released }.take(8)
+        }
+        // With [thisYear] (the app always gives it), "latest" is the artist's real new songs of this year, or nothing:
+        // an artist with none this year has no latest songs, and falling back to the unfiltered list would show old
+        // songs that were only put out again, dated by the day that copy went on sale. Without it (no clock) the
+        // newest songs of any year are shown.
+        val latest = (if (thisYear.isEmpty()) genuine.ifEmpty { out } else genuine.filter { it.released.startsWith(thisYear) })
+            .sortedByDescending { it.released }.take(8)
         val hits = all.sortedByDescending { ranks[SongNames.title(it.title)] ?: -1 }.take(10)
         val shown = (latest + hits).map { SongNames.title(it.title) }.toSet()
         // A single or EP that another artist heads ("Shakira & Burna Boy") is that artist's; it is shown apart, not as the artist's own.
@@ -1039,8 +1045,9 @@ internal object ArtistShelves {
         val releases = shelf(own, today)
         // A long record whose tracks were asked for and not given cannot be judged, nor opened, so it is passed over.
         // Apple gives no track list for some new singles, which still are new.
-        val newest = releases.firstOrNull { it.id !in again && (it.songs <= 3 || tracks[it.id]?.isEmpty() != true) }
-            ?: releases.firstOrNull()
+        val fresh = releases.firstOrNull { it.id !in again && (it.songs <= 3 || tracks[it.id]?.isEmpty() != true) }
+        // The newest release is the artist's latest real release, and it is shown only when it came out this year.
+        val newest = if (thisYear.isEmpty()) fresh ?: releases.firstOrNull() else fresh?.takeIf { it.released.startsWith(thisYear) }
         return ArtistPage(
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
@@ -1388,8 +1395,9 @@ internal class OnlineMusic(
         // The record Deezer says each song is on, which tells an album from a compilation of the same song.
         val onRecord = match?.let { ArtistPictures.albums(it.second) }.orEmpty()
         val today = today()
+        val thisYear = year()
         var arranged = ArtistShelves.arrange(searched + popular.value, recent.value.orEmpty(), albums.value.orEmpty(),
-            id, known, ranks, onRecord, today)
+            id, known, ranks, onRecord, today, thisYear = thisYear)
         // A song Apple only lists on a compilation is looked up by name, so that its real record, cover and year are found.
         val ownIds = ArtistShelves.ownAlbumIds(albums.value.orEmpty(), known)
         val doubtful = (arranged.hits + arranged.latest + arranged.more).distinctBy { it.id }
@@ -1398,7 +1406,7 @@ internal class OnlineMusic(
         if (doubtful.isNotEmpty()) {
             extra = runCatching { moreCopies(store, doubtful, known) }.getOrDefault(emptyList())
             if (extra.isNotEmpty()) arranged = ArtistShelves.arrange(searched + popular.value + extra, recent.value.orEmpty(),
-                albums.value.orEmpty(), id, known, ranks, onRecord, today)
+                albums.value.orEmpty(), id, known, ranks, onRecord, today, thisYear = thisYear)
         }
         // The tracks of the newest releases show which of them are new music and which are old songs put out again.
         val check = (arranged.albums.filterNot { Repackages.named(it.title) }.take(RELEASES_CHECKED).map { it.id } +
@@ -1408,7 +1416,7 @@ internal class OnlineMusic(
         if (inside != null) {
             val byRecord = inside.groupBy { it.albumId }
             arranged = ArtistShelves.arrange(searched + popular.value + extra, recent.value.orEmpty(), albums.value.orEmpty(),
-                id, known, ranks, onRecord, today, check.associateWith { byRecord[it].orEmpty() })
+                id, known, ranks, onRecord, today, check.associateWith { byRecord[it].orEmpty() }, thisYear)
         }
         val page = ArtistPage(arranged.latest, arranged.hits, arranged.more, arranged.albums,
             match?.first.orEmpty(), ArtistGenres.pick(own, ""), arranged.features, known, arranged.collabs, arranged.newest)
@@ -1418,6 +1426,9 @@ internal class OnlineMusic(
     /** Today as yyyy-MM-dd, with a day in hand so that a release dated today is not "still to come" in a time zone behind Apple's. */
     private fun today(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() + 86_400_000L))
+
+    /** This calendar year (yyyy): the newest release and the latest songs are shown only for music that came out in it. */
+    private fun year(): String = SimpleDateFormat("yyyy", Locale.US).format(Date(System.currentTimeMillis()))
 
     fun albumSongs(country: String, albumId: Long): Loaded<List<OnlineSong>> =
         list(country, "lookup?id=$albumId&entity=song&limit=100", ARTIST_MS, false, ItunesParser::songs)
