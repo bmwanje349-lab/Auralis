@@ -784,6 +784,56 @@ internal object StoreMerge {
     }
 }
 
+/**
+ * Songs from Deezer's search, for what Apple's catalogue does not hold: a lot of East African music (a Ugandan song such
+ * as "Sikiwa") is on Deezer and nowhere in Apple's. Deezer's search is loose, so only a song that has every word the
+ * listener typed (as a whole word of its title, artist or record) is taken, and never one Apple already has.
+ * These songs have no Apple artist id or store page; the artist is found by name and the preview is Deezer's.
+ */
+internal object DeezerSongs {
+    private val skip = setOf("by", "feat", "ft", "featuring", "x", "and")
+
+    /** The words that were typed, without the ones that only join a title and an artist ("sikiwa by fik"). */
+    fun words(term: String): List<String> = ArtistNames.words(term).filter { it !in skip }
+
+    /** True when every one of [wanted] is a whole word of the song's title, artist or record. */
+    fun matches(song: OnlineSong, wanted: List<String>): Boolean {
+        if (wanted.isEmpty()) return false
+        val have = ArtistNames.words(song.title + " " + song.artist + " " + song.album).toSet()
+        return wanted.all { it in have }
+    }
+
+    /** The songs of a Deezer search answer. Their ids are negative, so that none is taken for an Apple song. */
+    fun songs(body: String): List<OnlineSong> = runCatching {
+        objects(JSONObject(body).optJSONArray("data")).mapNotNull { o ->
+            if (o.optString("type", "track") != "track") return@mapNotNull null
+            val id = o.optLong("id")
+            val title = o.optString("title", "")
+            val artist = o.optJSONObject("artist")?.optString("name", "").orEmpty()
+            if (id <= 0L || title.isEmpty() || artist.isEmpty()) return@mapNotNull null
+            val record = o.optJSONObject("album")
+            OnlineSong(-id, title, artist, 0L, record?.optString("title", "").orEmpty(),
+                https(record?.optString("cover_medium", "").orEmpty()), https(o.optString("preview", "")), "", "", "")
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * [apple] with the [deezer] songs that answer one of the typed [terms] and that Apple lacks put in after the Apple
+     * songs that answer it, so that the song looked for is not buried under 200 loose matches. Unchanged when there are none.
+     */
+    fun place(apple: List<OnlineSong>, deezer: List<OnlineSong>, terms: List<String>): List<OnlineSong> {
+        val wanted = terms.map { words(it) }.filter { it.isNotEmpty() }
+        if (wanted.isEmpty()) return apple
+        fun answers(song: OnlineSong) = wanted.any { matches(song, it) }
+        val known = apple.map { SongNames.key(it.title, it.artist) }.toSet()
+        val extra = deezer.filter { answers(it) && SongNames.key(it.title, it.artist) !in known }
+            .distinctBy { SongNames.key(it.title, it.artist) }
+        if (extra.isEmpty()) return apple
+        val (close, rest) = apple.partition { answers(it) }
+        return close + extra + rest
+    }
+}
+
 internal object ArtistShelves {
     private val otherVersion = Regex("\\b(instrumental|a ?cappella|sped[- ]?up|slowed|karaoke)\\b", RegexOption.IGNORE_CASE)
     private val single = Regex("\\s+-\\s+(single|ep)$", RegexOption.IGNORE_CASE)
@@ -1143,6 +1193,15 @@ internal class OnlineMusic(
         return guess.text.takeIf { guess.changed }
     }
 
+    /** Songs matching [term] on Deezer, which holds music Apple does not. Best effort: a failure only means there are none. */
+    private fun deezerSongs(term: String, force: Boolean): List<OnlineSong> {
+        val wanted = DeezerSongs.words(term)
+        if (wanted.isEmpty()) return emptyList()
+        val answer = page("$photos/search?" + Urls.query("q" to wanted.joinToString(" "), "limit" to "50"),
+            SEARCH_MS, force) { ArtistPictures.valid(it) }
+        return answer.body?.let(DeezerSongs::songs).orEmpty()
+    }
+
     fun search(country: String, term: String, force: Boolean = false): Loaded<SearchFound> {
         val artists = searchArtists(country, term, ARTIST_CANDIDATES, force)
         // With no connection there is no point in asking twice.
@@ -1155,7 +1214,9 @@ internal class OnlineMusic(
         val meantSongs = meant?.let { songSearch(country, it, force) }
         val meantArtists = meant?.let { searchArtists(country, it, ARTIST_CANDIDATES, force) }
         val effective = meant ?: term
-        val found = meantSongs?.value.orEmpty() + songs.value.orEmpty()
+        val typed = listOfNotNull(term, meant).distinct()
+        val abroad = runCatching { typed.flatMap { deezerSongs(it, force) } }.getOrDefault(emptyList())
+        val found = DeezerSongs.place(meantSongs?.value.orEmpty() + songs.value.orEmpty(), abroad, typed)
         // The same song comes back once for every record it sits on; show it once, from its real record.
         var songList = SongVersions.collapse(found)
         val onCompilations = songList.filter {

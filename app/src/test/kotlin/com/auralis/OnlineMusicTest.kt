@@ -813,4 +813,27 @@ class OnlineMusicTest {
         val home = listOf(stored(2, "Home Only"), stored(3, "Both"))
         assertEquals(home, StoreMerge.songs(home, emptyList()))
     }
+
+    @Test fun aSongOnDeezerAndNotOnAppleIsFoundByTheWordsTyped() {
+        val body = """{"data":[
+            {"id":4222858602,"title":"Sikiwa","type":"track","preview":"https://cdn.example/p.mp3","artist":{"name":"Fik Fameica"},
+             "album":{"title":"Sikiwa","cover_medium":"https://cdn.example/c.jpg"}},
+            {"id":5,"title":"Babydoll","type":"track","preview":"","artist":{"name":"Dominic Fike"},"album":{"title":"Sunburn"}}]}"""
+        val deezer = DeezerSongs.songs(body)
+        assertEquals(2, deezer.size)
+        assertEquals(-4222858602L, deezer[0].id)
+        assertEquals(0L, deezer[0].artistId)
+        assertEquals("https://cdn.example/p.mp3", deezer[0].previewUrl)
+        val apple = listOf(stored(1, "Marry Me"))
+        // Only the song with every typed word comes in, and ahead of Apple's loose matches; "by" is not a word of the song.
+        assertEquals(listOf("Sikiwa", "Marry Me"), DeezerSongs.place(apple, deezer, listOf("sikiwa by fik fameica")).map { it.title })
+        assertEquals(listOf("Sikiwa", "Marry Me"), DeezerSongs.place(apple, deezer, listOf("sikiwa")).map { it.title })
+    }
+
+    @Test fun aSongAppleAlreadyHasIsNotAddedFromDeezer() {
+        val deezer = listOf(OnlineSong(-9, "Sikiwa", "Fik Fameica", 0, "Sikiwa", "", "", "", "", ""))
+        val apple = listOf(OnlineSong(1, "Sikiwa", "Fik Fameica", 7, "Sikiwa - Single", "", "", "", "", "2026-01-01"))
+        assertEquals(apple, DeezerSongs.place(apple, deezer, listOf("sikiwa")))
+        assertEquals(apple, DeezerSongs.place(apple, emptyList(), listOf("sikiwa")))
+    }
 }
