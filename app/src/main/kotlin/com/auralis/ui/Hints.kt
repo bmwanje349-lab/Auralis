@@ -12,8 +12,14 @@ internal const val HINT_GREEN = 0xFF7DF5A8.toInt()
 
 /** When the two light-green hints blink: the sound button on the playback page, and the stereo widener on the Effects page. */
 internal object SoundHints {
-    /** The sound button blinks until it has been tapped once. */
-    fun buttonBlinks(buttonTapped: Boolean): Boolean = !buttonTapped
+    /**
+     * The sound button blinks until it has been tapped once, and it also stops once the stereo widener has been touched,
+     * however the listener came to the Effects page: the widener is what the blink points at.
+     */
+    fun buttonBlinks(buttonTapped: Boolean, widenerTouched: Boolean): Boolean = !buttonTapped && !widenerTouched
+
+    /** Once the stereo widener has been touched, the sound button no longer blinks but stays plain light green. */
+    fun buttonStaysGreen(widenerTouched: Boolean): Boolean = widenerTouched
 
     /** The stereo widener blinks until it has been touched once, however the listener came to the Effects page. */
     fun widenerBlinks(widenerTouched: Boolean): Boolean = !widenerTouched
