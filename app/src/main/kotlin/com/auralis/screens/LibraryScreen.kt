@@ -40,7 +40,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var topBar: LinearLayout
     private lateinit var fade: View
     private lateinit var scroller: FastScroller
-    private lateinit var subtitle: TextView
     private var edgeOn = false
     /** The page on show. Kept here because the scroll listener fires the moment it is attached, while the page is still being built. */
     private var shownPage: View? = null
@@ -114,12 +113,10 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private var lyricsCount: TextView? = null
 
     override fun create(): View = app.column {
-        subtitle = app.text("", 12.5f, Theme.c.muted, 600, 1)
         header = app.row {
             setPadding(dp(20), dp(8), dp(14), dp(8))
             add(app.column {
                 add(app.text("Library", 30f, Theme.c.text, 760))
-                add(subtitle, WRAP, WRAP, top = 1)
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
@@ -232,22 +229,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         edgeOn = scrolled
         fade.animate().cancel()
         fade.animate().alpha(if (scrolled) 1f else 0f).setDuration(160).start()
-    }
-
-    /** The line under the title: what is in the library. */
-    private fun updateSubtitle() {
-        val data = Library.data
-        val text = if (data.tracks.isEmpty()) "" else {
-            val parts = ArrayList<String>()
-            parts.add(songCount(data.tracks.size))
-            val albumTotal = data.albums.size
-            if (albumTotal > 0) parts.add(if (albumTotal == 1) "1 album" else "$albumTotal albums")
-            val hours = data.tracks.sumOf { it.durationMs.toLong() } / 3_600_000L
-            if (hours >= 1) parts.add("$hours h of music")
-            parts.joinToString(" \u00B7 ")
-        }
-        subtitle.text = text
-        subtitle.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** Set on coming to the page; cleared once the list is on the song that is playing. */
@@ -363,7 +344,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun refresh() {
         if (!::content.isInitialized) return
-        updateSubtitle()
         if (searching) {
             runSearch()
             return
