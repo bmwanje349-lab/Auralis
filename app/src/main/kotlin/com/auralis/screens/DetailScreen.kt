@@ -142,7 +142,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
                 val round = s is DetailSource.Group && s.kind == GroupKind.ARTIST
                 roundCorners(if (round) 100 else 24)
                 elevation = app.dpf(10f)
-                bindFirstCover(this, songs, 0)
+                if (round) Artwork.bindGroup(this, songs, title(), app.dp(200)) else bindFirstCover(this, songs, 0)
             }
         }
         headerBox.add(art, app.dp(200), app.dp(200), top = 4).let {

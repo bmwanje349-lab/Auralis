@@ -153,7 +153,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         val artists = data.artists.sortedByDescending { it.tracks.size }.take(12)
         body.add(app.sectionTitle("Your artists", "All artists") { app.openLibrary(LibraryScreen.ARTISTS) })
         body.add(app.strip(20, 14, artists.map { g ->
-            app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true) { app.openGroup(g, GroupKind.ARTIST) }
+            app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true, songs = g.tracks) { app.openGroup(g, GroupKind.ARTIST) }
         }))
     }
 

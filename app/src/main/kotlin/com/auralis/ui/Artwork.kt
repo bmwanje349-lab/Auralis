@@ -205,6 +205,10 @@ internal object Artwork {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024 + 1
     }
     private val missing = HashSet<String>()
+    /** Pictures an artist's songs were tried for without asking online, so asking for the artist's picture never blocks a song's own online lookup. */
+    private val groupMissing = HashSet<String>()
+    /** How many of an artist's own songs are tried, one after another, when looking for a picture. */
+    private const val GROUP_TRIES = 24
     /**
      * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
      * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
@@ -230,7 +234,13 @@ internal object Artwork {
     private fun bucket(px: Int) = when { px <= 200 -> 160; px <= 460 -> 384; px <= 720 -> 640; else -> 1080 }
 
     /** Shows the cover of [uri] in [view]; [seed] picks the placeholder colours. */
-    fun bind(view: ImageView, uri: Uri?, seed: String, px: Int, onLoaded: ((Bitmap?) -> Unit)? = null) {
+    fun bind(view: ImageView, uri: Uri?, seed: String, px: Int, onLoaded: ((Bitmap?) -> Unit)? = null) =
+        bindInternal(view, uri, seed, px, true, onLoaded)
+
+    private fun isMissing(key: String, lookOnline: Boolean): Boolean =
+        synchronized(missing) { key in missing || (!lookOnline && key in groupMissing) }
+
+    private fun bindInternal(view: ImageView, uri: Uri?, seed: String, px: Int, lookOnline: Boolean, onLoaded: ((Bitmap?) -> Unit)?) {
         val size = bucket(px)
         val key = "$uri@$size"
         view.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -247,7 +257,7 @@ internal object Artwork {
             waiting.removeAll { it.get() == null }
             if (waiting.none { it.get() === view }) waiting.add(java.lang.ref.WeakReference(view))
         }
-        if (uri == null || synchronized(missing) { key in missing }) {
+        if (uri == null || isMissing(key, lookOnline)) {
             onLoaded?.invoke(null)
             return
         }
@@ -259,9 +269,9 @@ internal object Artwork {
             if (bitmap != null) {
                 cache.put(key, bitmap)
             } else {
-                synchronized(missing) { missing.add(key) }
+                synchronized(missing) { if (lookOnline) missing.add(key) else groupMissing.add(key) }
                 // Nothing of its own: ask the online catalogues once. The cover arrives through arrived().
-                MetaEngine.requestArt(context, uri)
+                if (lookOnline) MetaEngine.requestArt(context, uri)
             }
             main.post {
                 if (keyOf(view) == key) {
@@ -269,6 +279,47 @@ internal object Artwork {
                     onLoaded?.invoke(bitmap)
                 }
             }
+        }
+    }
+
+    /**
+     * Shows a picture for an artist: the first of the artist's own [songs] that has a picture of its own (inside
+     * the file, found online for it, or its real album's). Only these songs are looked at, never a song of another
+     * artist. The first song of each album is tried first, then the rest. When none has a picture yet, the first
+     * song is shown (and looked up online), as before.
+     */
+    fun bindGroup(view: ImageView, songs: List<MusicTrack>, seed: String, px: Int) {
+        val first = songs.firstOrNull()
+        if (first == null) {
+            bind(view, null, seed, px)
+            return
+        }
+        val size = bucket(px)
+        val tries = candidates(songs)
+        val known = tries.firstOrNull { cache.get("${it.uri}@$size") != null }
+        if (known != null) {
+            bind(view, known.uri, seed, px)
+            return
+        }
+        // Songs already known to have no picture are not tried again.
+        tryNext(view, tries.filterNot { isMissing("${it.uri}@$size", false) }, 0, first, seed, px)
+    }
+
+    private fun candidates(songs: List<MusicTrack>): List<MusicTrack> {
+        val firstOfAlbum = songs.distinctBy { "${it.albumId}|${it.album}" }
+        val taken = firstOfAlbum.map { it.id }.toHashSet()
+        return (firstOfAlbum + songs.filter { it.id !in taken }).take(GROUP_TRIES)
+    }
+
+    private fun tryNext(view: ImageView, tries: List<MusicTrack>, i: Int, first: MusicTrack, seed: String, px: Int) {
+        if (i >= tries.size) {
+            // None has a picture yet: the first song asks the online catalogues and its cover arrives through arrived().
+            view.tag = null
+            bind(view, first.uri, seed, px)
+            return
+        }
+        bindInternal(view, tries[i].uri, seed, px, false) { bitmap ->
+            if (bitmap == null) tryNext(view, tries, i + 1, first, seed, px)
         }
     }
 
@@ -286,7 +337,10 @@ internal object Artwork {
     /** A cover was found online for [uri]: forget that it had none and show it wherever it is waiting. Main thread. */
     fun arrived(uri: Uri) {
         val prefix = "$uri@"
-        synchronized(missing) { missing.removeAll { it.startsWith(prefix) } }
+        synchronized(missing) {
+            missing.removeAll { it.startsWith(prefix) }
+            groupMissing.removeAll { it.startsWith(prefix) }
+        }
         for (k in cache.snapshot().keys) if (k.startsWith(prefix)) cache.remove(k)
         val views = waiting.mapNotNull { it.get() }
         waiting.removeAll { it.get() == null }
@@ -299,7 +353,7 @@ internal object Artwork {
     }
 
     fun forget() {
-        synchronized(missing) { missing.clear() }
+        synchronized(missing) { missing.clear(); groupMissing.clear() }
         cache.evictAll()
     }
 }
@@ -307,6 +361,12 @@ internal object Artwork {
 internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
     Artwork.bind(this, track?.uri, track?.album ?: "Auralis", dp(sizeDp))
+}
+
+/** An artist's picture, taken only from the artist's own songs. */
+internal fun Context.groupCover(songs: List<MusicTrack>, seed: String, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
+    roundCorners(radiusDp)
+    Artwork.bindGroup(this, songs, seed, dp(sizeDp))
 }
 
 /** Rounded rectangle path helper shared by custom views. */

@@ -94,7 +94,8 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
 
 internal fun MainActivity.groupMenu(group: TrackGroup, kind: GroupKind) {
     val songs = group.tracks
-    sheets.menu(group.name, group.subtitle, cover(group.cover, 52, if (kind == GroupKind.ARTIST) 26 else 12), listOf(
+    sheets.menu(group.name, group.subtitle,
+        if (kind == GroupKind.ARTIST) groupCover(group.tracks, group.name, 52, 26) else cover(group.cover, 52, 12), listOf(
         MenuItem(R.drawable.ic_play, "Play") { play(songs, 0, false) },
         MenuItem(R.drawable.ic_shuffle, "Shuffle") { shuffle(songs) },
         MenuItem(R.drawable.ic_play_next, "Play next") { queueTracks(songs, true) },

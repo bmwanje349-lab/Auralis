@@ -725,7 +725,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             val g = items[position]
             val row = (convertView as? GroupRow)?.takeIf { it.kind == kind } ?: GroupRow(kind)
             when (kind) {
-                GroupKind.ARTIST, GroupKind.ALBUM ->
+                GroupKind.ARTIST -> Artwork.bindGroup(row.cover, g.tracks, g.name, app.dp(56))
+                GroupKind.ALBUM ->
                     Artwork.bind(row.cover, g.cover?.uri, g.cover?.album ?: "Auralis", app.dp(56))
                 GroupKind.FOLDER -> Unit
             }
