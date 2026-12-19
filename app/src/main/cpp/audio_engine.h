@@ -13,7 +13,10 @@ namespace poweramp { class Engine; }
 
 namespace auralis {
 
-constexpr int kMaxEqBands = 64;
+// Ten equalizer bands, then bass and treble, then the listener's own Fine tuning bands.
+constexpr int kReservedEqBands = 12;
+constexpr int kMaxCustomEqBands = 64;
+constexpr int kMaxEqBands = kReservedEqBands + kMaxCustomEqBands;
 constexpr int kChunkFrames = 1024;
 constexpr int kQueueSlots = 8;
 
@@ -214,7 +217,7 @@ private:
     };
     bool publish(const ControlCommand& command) noexcept;
     void applyPendingControls() noexcept;
-    std::array<ControlCommand, 128> controls_{};
+    std::array<ControlCommand, 1024> controls_{};
     alignas(64) std::atomic<std::uint32_t> controlHead_{0};
     alignas(64) std::atomic<std::uint32_t> controlTail_{0};
     AudioRing input_;

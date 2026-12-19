@@ -102,7 +102,7 @@ internal class SoundState {
         })
 
     companion object {
-        const val MAX_CUSTOM_BANDS = 16
+        const val MAX_CUSTOM_BANDS = 64
 
         fun fromJson(o: JSONObject) = SoundState().apply {
             eqOn = o.optBoolean("eqOn", false)

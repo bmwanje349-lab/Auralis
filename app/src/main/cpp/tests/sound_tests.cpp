@@ -196,5 +196,22 @@ int main() {
         pipeline.dequeueOutput(x, 1);
         check(std::fabs(x[0] - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", x[0]);
     }
+    {
+        // Fine tuning: 64 bands of the listener's own, after the ten equalizer bands, bass and treble.
+        AuralisDsp dsp(kRate);
+        bool allTaken = true;
+        for (int i = 0; i < kMaxCustomEqBands; ++i)
+            allTaken = dsp.setEqBand(kReservedEqBands + i, true, 3, 200 + 100 * i, 1.0, 3.0, 0) && allTaken;
+        check(allTaken, "Fine tuning takes 64 bands of its own");
+        check(!dsp.setEqBand(kMaxEqBands, true, 3, 1000, 1.0, 3.0, 0), "no band past the last one is accepted");
+    }
+    {
+        // Everything the equalizer holds can be sent in one go without a command being dropped.
+        AudioPipeline pipeline(kRate);
+        bool allQueued = true;
+        for (int i = 0; i < kMaxEqBands; ++i)
+            allQueued = pipeline.setEqBand(i, true, 3, 200 + 50 * i, 1.0, 3.0, 0) && allQueued;
+        check(allQueued, "a full equalizer with 64 fine-tuning bands can be sent at once");
+    }
     return failures == 0 ? 0 : 1;
 }
