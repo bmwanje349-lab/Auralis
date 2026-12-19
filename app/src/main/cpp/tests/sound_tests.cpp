@@ -1,7 +1,7 @@
 // Listener-facing guarantees: the equalizer never turns music down, bass boost and stereo widening
 // are unaffected by it, and the room effect is safe.
 #include "audio_engine.h"
-#include "bass_boost.h"
+#include "virtual_bass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -111,7 +111,7 @@ int main() {
         // PROTECTED: Bass Boost must hear exactly what it heard before the redesign, i.e. the
         // signal AFTER the equalizer (original chain: preamp -> EQ -> Bass Boost -> ...). Its
         // voicing is non-linear, so running it before the EQ would change how it sounds.
-        // Reference = the equalizer stage alone, then a standalone BassBoost on its output.
+        // Reference = the equalizer stage alone, then a standalone VirtualBass on its output.
         const float mixed[10] = {5, 4, 2, 0, -3, -2, 1, 3, 4, 5};
         const float cuts[10] = {-6, -6, -4, -2, 0, 0, -2, -4, -6, -6};
         for (int scenario = 0; scenario < 2; ++scenario) {
@@ -124,7 +124,7 @@ int main() {
             live.setEqVolumeMatch(match);
             auto expected = music(0.35), actual = expected;
             run(eqOnly, expected);
-            BassBoost bass;
+            VirtualBass bass;
             bass.prepare(kRate);
             bass.configure(true, 0.65);
             for (std::size_t at = 0; at < expected.size() / 2; at += 1024)

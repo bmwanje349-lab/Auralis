@@ -236,9 +236,9 @@ AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engi
     setLimiter(false);
     engine_->plugins().add({0, 0, &AuralisDsp::insertStage, this});
 
-    bassBoost_.prepare(sampleRate_);
+    virtualBass_.prepare(sampleRate_);
 }
-void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_.configure(enabled, amount); }
+void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { virtualBass_.configure(enabled, amount); }
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
 void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
 void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
@@ -320,10 +320,11 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
             if (band.channel != 1) x[2 * i + 1] = static_cast<float>(band.right.process(x[2 * i + 1], band.coefficients));
         }
     }
-    // Bass Boost stays exactly where it always was: after the equalizer, hearing the equalized
-    // signal. Its voicing is non-linear, so moving it would change how it sounds.
+    // Virtual Bass (the Bass boost control) stays where Bass Boost always was: after the equalizer, hearing the
+    // equalized signal. Its nonlinear device reacts to the level it hears, so moving it would change how it
+    // sounds. While it is on it delays the music by its latencyFrames() so the harmonics line up.
     // (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
-    bassBoost_.process(x, frames);
+    virtualBass_.process(x, frames);
     // Nothing here turns the music down to make room for a boost: peaks above full scale stay intact
     // in this chain. AudioPipeline limits them once, after everything else.
     if (eqMatchDirty_) updateEqMatch();
