@@ -114,7 +114,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             return
         }
         if (!Library.scanned) {
-            body.add(app.emptyState(R.drawable.ic_note, "Looking for your music", "This only takes a moment."))
+            body.add(app.loadingCircle(), MATCH, WRAP, top = 160)
             return
         }
         if (data.tracks.isEmpty()) {

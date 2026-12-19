@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Gravity
@@ -38,7 +39,16 @@ class MainActivity : Activity() {
         private const val STATE_TAB = "tab"
         private const val STATE_PLAYLIST = "playlist"
         private const val STATE_SETTINGS = "settings"
-        private const val STATE_WELCOME = "welcome"
+        /** The first run looks at the icon this long before the permission is asked. */
+        private const val SPLASH_FIRST_MS = 1_300L
+        /** On later runs the turning circle appears this long after the icon. */
+        private const val SPLASH_SPIN_AFTER_MS = 300L
+        /** The icon and motto stay at least this long, so they do not flash by. */
+        private const val SPLASH_MIN_MS = 1_000L
+        /** Once the circle is on show it turns at least this long. */
+        private const val SPLASH_SPIN_MIN_MS = 700L
+        /** Whatever happens to the scan, the cover goes after this long. */
+        private const val SPLASH_LIMIT_MS = 8_000L
         private const val EXTRA_DEMO = "auralis.demo"
     }
 
@@ -68,7 +78,11 @@ class MainActivity : Activity() {
     }
     private lateinit var nowPlaying: NowPlaying
     private lateinit var snack: TextView
-    private var welcome: View? = null
+    /** The icon, the motto and the turning circle that cover the app while it opens; null once they are gone. */
+    private var splash: SplashViews? = null
+    private var splashStart = 0L
+    private var splashSpinAt = 0L
+    private var splashEnding = false
     private var themeInUse = 0
 
     private var tab = TAB_HOME
@@ -181,7 +195,7 @@ class MainActivity : Activity() {
         if (savedInstanceState?.getBoolean(STATE_SETTINGS) == true) openSettings()
         if (savedInstanceState == null) handleIntent(intent)
         val firstVisit = !prefs.welcomed && !hasAudioPermission()
-        if (firstVisit || savedInstanceState?.getBoolean(STATE_WELCOME) == true) showWelcome()
+        if (savedInstanceState == null) showSplash(firstVisit)
         if (hasAudioPermission()) rescan(false)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
     }
@@ -520,16 +534,53 @@ class MainActivity : Activity() {
         recreate()
     }
 
-    private fun showWelcome() {
-        if (welcome != null) return
-        val page = welcomePage(topInset.coerceAtLeast(dp(28)), bottomInset) {
-            prefs.welcomed = true
-            welcome?.let { root.removeView(it) }
-            welcome = null
-            requestAudioPermission()
+    /**
+     * The cover shown while the app opens: the icon with the motto under it. The very first run is short: the
+     * icon, then the permission is asked. Later runs add a turning circle just before the songs show up.
+     */
+    private fun showSplash(firstVisit: Boolean) {
+        if (splash != null) return
+        val views = splashViews()
+        splash = views
+        splashEnding = false
+        splashStart = SystemClock.uptimeMillis()
+        splashSpinAt = 0L
+        root.addView(views.root, FrameLayout.LayoutParams(MATCH, MATCH))
+        when {
+            firstVisit -> main.postDelayed({
+                if (splash != null) {
+                    prefs.welcomed = true
+                    requestAudioPermission()
+                }
+            }, SPLASH_FIRST_MS)
+            hasAudioPermission() -> main.postDelayed({ splashSpin() }, SPLASH_SPIN_AFTER_MS)
+            else -> finishSplash()
         }
-        welcome = page
-        root.addView(page, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    /** Shows the turning circle on the cover: the songs are being read. */
+    private fun splashSpin() {
+        val views = splash ?: return
+        if (splashSpinAt != 0L) return
+        splashSpinAt = SystemClock.uptimeMillis()
+        views.circle.animate().alpha(1f).setDuration(200L).start()
+        main.postDelayed({ finishSplash(true) }, SPLASH_LIMIT_MS)
+    }
+
+    /** Takes the cover away once it has been on show long enough (at once when [force] is set). */
+    private fun finishSplash(force: Boolean = false) {
+        val views = splash ?: return
+        if (splashEnding) return
+        splashEnding = true
+        val now = SystemClock.uptimeMillis()
+        val earliest = if (force) now else maxOf(splashStart + SPLASH_MIN_MS,
+            if (splashSpinAt == 0L) 0L else splashSpinAt + SPLASH_SPIN_MIN_MS)
+        main.postDelayed({
+            views.root.animate().alpha(0f).setDuration(220L).withEndAction {
+                root.removeView(views.root)
+                if (splash === views) splash = null
+            }.start()
+        }, (earliest - now).coerceAtLeast(0L))
     }
 
     // Playback ----------------------------------------------------------------
@@ -621,6 +672,7 @@ class MainActivity : Activity() {
         val first = !Library.scanned
         Library.refresh(this) { changed ->
             if (isDestroyed) return@refresh
+            finishSplash()
             if (changed || first) {
                 if (byListener) Artwork.forget()
                 listsChanged()
@@ -673,9 +725,10 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQUEST_AUDIO_PERMISSION -> {
                 if (granted) {
+                    splashSpin()
                     rescan(false)
                     askNotificationPermission()
-                }
+                } else finishSplash()
                 listsChanged()
             }
             REQUEST_DELETE_PERMISSION -> if (granted) removeFiles(pendingDelete) else toast("Delete was not allowed")
@@ -804,7 +857,6 @@ class MainActivity : Activity() {
         outState.putInt(STATE_TAB, tab)
         outState.putString(STATE_PLAYLIST, (if (tab == TAB_LIBRARY) openedPlaylist() else keptPlaylist)?.let { playlistKey(it) })
         outState.putBoolean(STATE_SETTINGS, stack.lastOrNull() is SettingsScreen)
-        outState.putBoolean(STATE_WELCOME, welcome != null)
     }
 
     override fun onDestroy() {
@@ -837,7 +889,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             sheets.closeTop() -> Unit
-            welcome != null -> moveTaskToBack(true)
+            splash != null -> moveTaskToBack(true)
             nowPlaying.back() -> Unit
             current()?.back() == true -> Unit
             stack.isNotEmpty() -> pop()

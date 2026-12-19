@@ -393,13 +393,18 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     private fun emptyText() = when {
         !app.hasAudioPermission() -> "Allow access on the Home page to list your music"
-        !Library.scanned -> "Scanning…"
+        !Library.scanned -> ""
         else -> "No songs found"
     }
 
     private fun updateEmpty() {
         emptyView?.let { content.removeView(it) }
         emptyView = null
+        if (app.hasAudioPermission() && !Library.scanned) {
+            // The songs are still being read: a turning circle, not a word.
+            emptyView = app.loadingCircle().also { content.addView(it) }
+            return
+        }
         val data = Library.data
         val message = when (tab) {
             ALBUMS -> if (data.albums.isEmpty()) "No albums yet" else null

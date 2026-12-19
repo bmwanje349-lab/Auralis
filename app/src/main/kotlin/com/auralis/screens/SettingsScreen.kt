@@ -6,7 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
-/** Theme and colour choices, shared by Settings and the welcome page. */
+/** Theme and colour choices for Settings. */
 internal fun MainActivity.themeChips(): View {
     val chosen = prefs.theme
     return strip(0, 8, Theme.themeNames.mapIndexed { i, name ->
@@ -215,44 +215,5 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
             setPadding(dp(22), 0, dp(22), dp(14))
             add(app.text(text, 12f, Theme.c.muted))
         }
-    }
-}
-
-/** The first thing a new listener sees. */
-internal fun MainActivity.welcomePage(top: Int, bottom: Int, done: () -> Unit): View {
-    val content = column {
-        setPadding(dp(28), top + dp(28), dp(28), bottom + dp(20))
-        gravity = Gravity.CENTER_HORIZONTAL
-        add(android.widget.ImageView(context).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            elevation = dpf(12f)
-        }, dp(96), dp(96), top = 12)
-        add(text("Auralis", 36f, Theme.c.text, 780).apply { gravity = Gravity.CENTER }, top = 22)
-        add(text("Your music, sounding its best.", 15f, Theme.c.muted, 600).apply { gravity = Gravity.CENTER }, top = 8)
-        fun feature(icon: Int, from: Int, to: Int, title: String, detail: String) {
-            add(row {
-                add(iconTile(icon, from, to, 16, 13), dp(50), dp(50), right = 16)
-                add(column {
-                    add(text(title, 15.5f, Theme.c.text, 780))
-                    add(text(detail, 13f, Theme.c.muted), top = 4)
-                }, 0, WRAP, 1f)
-            }, top = 22)
-        }
-        feature(R.drawable.ic_equalizer, 0xFFFF5A8A.toInt(), 0xFFC026A8.toInt(), "Sound you can shape",
-            "Equalizer, bass boost and stereo widener")
-        feature(R.drawable.ic_library, 0xFF8B6CFF.toInt(), 0xFF4B35C9.toInt(), "Everything in its place",
-            "Albums, artists, playlists, folders and search")
-        feature(R.drawable.ic_headphones, 0xFF22B8E8.toInt(), 0xFF2563D9.toInt(), "Made for listening",
-            "Crossfade, lyrics, sleep timer and a home-screen player")
-        add(text("Pick your look", 13f, Theme.c.muted, 700), top = 30)
-        add(accentSwatches(), MATCH, WRAP, top = 12)
-        add(themeChips(), WRAP, WRAP, top = 14)
-        add(pillButton("Get started", null, true, done), MATCH, dp(54), top = 28)
-        add(text("Auralis asks for permission to read your audio files. Your music never leaves your phone. To find lyrics and covers, a song's title, artist, album and length are sent online.", 12f, Theme.c.muted)
-            .apply { gravity = Gravity.CENTER }, top = 14)
-    }
-    return scroller(content).apply {
-        setBackgroundColor(Theme.c.bg)
-        isClickable = true
     }
 }
