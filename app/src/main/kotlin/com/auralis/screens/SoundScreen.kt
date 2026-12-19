@@ -463,8 +463,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                     service.soundChanged(SoundPart.OUTPUT)
                     rebuild()
                 }
-            }), top = 14)
-            add(app.text(LEVELLING_INFO[s.levelling.coerceIn(0, LEVELLING_INFO.lastIndex)], 12.5f, Theme.c.muted), top = 12)
+            }), top = 12)
         }, top = 12)
     }
 
@@ -536,12 +535,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     private companion object {
         val BAND_TYPES = arrayOf("Low-pass", "High-pass", "Band-pass", "Peaking", "Low shelf", "High shelf")
         val CHANNELS = arrayOf("Both", "Left", "Right")
-        const val LEVELLING_ABOUT = "Some songs carry a volume tag (ReplayGain) that says how loud they were recorded. " +
-            "Levelling reads that tag and brings loud and quiet songs to a similar volume, so you do not keep reaching for the volume button."
-        val LEVELLING_INFO = arrayOf(
-            "Every song plays at its own loudness, so the volume can jump from one song to the next.",
-            "Adjusts each song by its own volume tag so they sound about equally loud. Songs without a tag play as they are.",
-            "Adjusts by the volume tag so albums match each other, while the songs inside an album keep the balance they were made with. Needs volume tags in your files."
-        )
+        const val LEVELLING_ABOUT = "Levels songs that have volume tags."
     }
 }
