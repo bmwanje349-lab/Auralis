@@ -15,6 +15,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     private lateinit var tabs: LinearLayout
     private lateinit var body: LinearLayout
     private var built = ""
+    // Whether the Fine tuning card is open; it stays as the listener left it while the page rebuilds.
+    private var fineOpen = false
 
     override fun create(): View = app.column {
         add(app.row {
@@ -97,10 +99,21 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             presetBox.removeAllViews()
             val chips = ArrayList<View>()
             var selected: View? = null
-            if (s.preset == SoundPresets.CUSTOM) app.chip("Custom", s.eqOn) {}.also { chips.add(it); selected = it }
+            // "Custom" always leads; the listener's own presets come straight after it, then the built-in ones.
+            val custom = app.chip("Custom", s.eqOn && s.preset == SoundPresets.CUSTOM) {
+                s.preset = SoundPresets.CUSTOM
+                s.eqOn = true
+                service.soundChanged(SoundPart.EQ)
+                toggle.set(true)
+                eq.active = true
+                fillPresets()
+            }
+            chips.add(custom)
+            if (s.preset == SoundPresets.CUSTOM) selected = custom
             for (p in presets) {
                 val isOn = s.eqOn && s.preset == p.name
                 val chip = app.chip(p.name, isOn) {
+                    // A preset sets the ten bands only; bass and treble stay as they are.
                     s.preset = p.name
                     s.gains = p.gains.copyOf()
                     s.eqOn = true
@@ -154,46 +167,67 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         eq.setGains(s.gains)
         eq.active = s.eqOn
         fillPresets()
-        // Wider than the other cards so the ten bands have room.
+
+        // Puts the ten bands back to zero. Bass and treble have their own reset.
+        fun resetBands() {
+            s.gains = FloatArray(SoundPresets.BAND_COUNT)
+            s.preset = SoundPresets.CUSTOM
+            service.soundChanged(SoundPart.EQ)
+            eq.setGains(s.gains)
+            fillPresets()
+        }
+        // Wider than the other cards so the ten bands have room. The reset sits above the bands, in the corner.
         body.add(card {
-            setPadding(dp(4), dp(10), dp(4), dp(4))
+            setPadding(dp(4), dp(6), dp(4), dp(4))
+            add(app.row {
+                space()
+                add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
+                    dp(34), dp(34), right = 10)
+            }, MATCH, dp(34))
             add(eq)
         }, left = -12, right = -12, top = 14)
+
+        // Presets are for the equalizer bands only, so saving sits right under them.
+        body.add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, MATCH, app.dp(48), top = 14)
 
         fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
             { v -> if (v > 0) "+$v dB" else "$v dB" },
             { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
+        val bassKnob = tone("Bass", s.bassTone) { s.bassTone = it }
+        val trebleKnob = tone("Treble", s.trebleTone) { s.trebleTone = it }
+        fun resetTone() {
+            s.bassTone = 0f
+            s.trebleTone = 0f
+            bassKnob.value = 0
+            trebleKnob.value = 0
+            service.soundChanged(SoundPart.EQ)
+        }
         body.add(card {
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+            add(app.row {
+                space()
+                add(app.iconButton(R.drawable.ic_reset, "Reset bass and treble", Theme.c.muted, 34, 18) { resetTone() },
+                    dp(34), dp(34))
+            }, MATCH, dp(34))
             add(app.row {
                 gravity = Gravity.CENTER
                 space()
-                add(tone("Bass", s.bassTone) { s.bassTone = it }, dp(122), WRAP)
+                add(bassKnob, dp(122), WRAP)
                 space()
-                add(tone("Treble", s.trebleTone) { s.trebleTone = it }, dp(122), WRAP)
+                add(trebleKnob, dp(122), WRAP)
                 space()
             })
-        }, top = 14)
-
-        body.add(app.row {
-            add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, 0, dp(48), 1f, right = 5)
-            add(app.pillButton("Make flat", R.drawable.ic_reset, false) {
-                s.preset = SoundPresets.FLAT
-                s.gains = FloatArray(SoundPresets.BAND_COUNT)
-                s.bassTone = 0f
-                s.trebleTone = 0f
-                service.soundChanged(SoundPart.EQ)
-                rebuild()
-            }, 0, dp(48), 1f, left = 5)
         }, top = 14)
     }
 
     private fun savePreset(service: PlaybackService) {
-        app.sheets.prompt("Save preset", "Preset name", "", "Save") { name ->
+        app.sheets.prompt("Save equalizer preset", "Preset name", "", "Save") { name ->
             val clean = name.take(28)
             when {
                 clean.isEmpty() -> false
-                SoundPresets.builtIn.any { it.name.equals(clean, true) } || clean.equals(SoundPresets.CUSTOM, true) -> {
+                SoundPresets.builtIn.any { it.name.equals(clean, true) } || clean.equals(SoundPresets.CUSTOM, true) ||
+                    clean.equals(SoundPresets.FLAT, true) -> {
                     app.toast("That name is already used")
                     false
                 }
@@ -367,42 +401,73 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                     rebuild()
                 }
             }), top = 12)
+            add(app.text(LEVELLING_INFO[s.levelling.coerceIn(0, LEVELLING_INFO.lastIndex)], 12.5f, Theme.c.muted), top = 12)
         }, top = 12)
 
-        // Parametric bands
+        // Parametric bands: a card that folds away, since there can be many.
         body.add(card {
-            add(app.text("Fine tuning", 16f, Theme.c.text, 700))
-            s.bands.forEachIndexed { i, band ->
-                add(app.row {
-                    add(app.column {
-                        add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
-                        add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
-                            12f, Theme.c.muted, 400, 1), top = 4)
-                    }, 0, WRAP, 1f)
-                    add(ToggleView(app, band.enabled) { on ->
-                        s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
-                        service.soundChanged(SoundPart.EQ)
-                        rebuild()
-                    }, WRAP, WRAP)
-                    add(app.iconButton(R.drawable.ic_delete, "Remove band", Theme.c.muted, 40, 20) {
-                        s.bands = s.bands.toMutableList().also { it.removeAt(i) }
-                        service.soundChanged(SoundPart.EQ)
-                        rebuild()
-                    }, dp(40), dp(40))
-                }, top = 12)
+            val list = app.column {
+                if (s.bands.isNotEmpty()) add(app.text("Tap a band to change it.", 12.5f, Theme.c.muted))
+                s.bands.forEachIndexed { i, band ->
+                    add(app.row {
+                        add(app.column {
+                            setPadding(0, dp(6), 0, dp(6))
+                            add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
+                            add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
+                                12f, Theme.c.muted, 400, 1), top = 4)
+                            pressable(null, 12) { bandSheet(service, i) }
+                        }, 0, WRAP, 1f)
+                        add(ToggleView(app, band.enabled) { on ->
+                            s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
+                            service.soundChanged(SoundPart.EQ)
+                            rebuild()
+                        }, WRAP, WRAP)
+                        add(app.iconButton(R.drawable.ic_delete, "Remove band", Theme.c.muted, 40, 20) {
+                            s.bands = s.bands.toMutableList().also { it.removeAt(i) }
+                            service.soundChanged(SoundPart.EQ)
+                            rebuild()
+                        }, dp(40), dp(40))
+                    }, top = if (i == 0) 6 else 12)
+                }
+                if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
+                    add(app.pillButton("Add band", R.drawable.ic_add, false) { bandSheet(service, null) }, MATCH, dp(46), top = 14)
+                }
             }
-            if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
-                add(app.pillButton("Add band", R.drawable.ic_add, false) { addBand(service) }, MATCH, dp(46), top = 14)
+            val arrow = app.icon(R.drawable.ic_down, Theme.c.muted).apply { rotation = if (fineOpen) 180f else 0f }
+            val count = when (s.bands.size) {
+                0 -> "No bands added"
+                1 -> "1 band"
+                else -> "${s.bands.size} bands"
             }
+            add(app.row {
+                setPadding(0, dp(2), 0, dp(2))
+                add(app.column {
+                    add(app.text("Fine tuning", 16f, Theme.c.text, 700))
+                    add(app.text(count, 12.5f, Theme.c.muted), top = 4)
+                }, 0, WRAP, 1f)
+                add(arrow, dp(24), dp(24))
+                contentDescription = "Fine tuning, $count"
+                pressable(null, 12) {
+                    fineOpen = !fineOpen
+                    list.visibility = if (fineOpen) View.VISIBLE else View.GONE
+                    arrow.rotation = if (fineOpen) 180f else 0f
+                }
+            })
+            list.visibility = if (fineOpen) View.VISIBLE else View.GONE
+            add(list)
         }, top = 12)
     }
 
-    private fun addBand(service: PlaybackService) {
-        var type = 3
-        var channel = 0
+    /** The sheet for one parametric band: a new one when [index] is null, otherwise the band at [index] to change. */
+    private fun bandSheet(service: PlaybackService, index: Int?) {
+        val existing = index?.let { service.sound.bands.getOrNull(it) }
+        if (index != null && existing == null) return
+        var type = existing?.type ?: 3
+        var channel = existing?.channel ?: 0
+        fun plain(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
         app.sheets.show { close ->
             setPadding(dp(22), 0, dp(22), dp(14))
-            add(app.text("New band", 19f, Theme.c.text, 760))
+            add(app.text(if (existing == null) "New band" else "Edit band", 19f, Theme.c.text, 760))
             fun chooser(names: Array<String>, selected: () -> Int, set: (Int) -> Unit): LinearLayout {
                 val box = app.column()
                 fun fill() {
@@ -415,9 +480,9 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             add(chooser(BAND_TYPES, { type }, { type = it }), top = 14)
             add(chooser(CHANNELS, { channel }, { channel = it }), top = 10)
             val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            val frequency = app.inputField("Frequency in Hz", "1000", InputType.TYPE_CLASS_NUMBER)
-            val gain = app.inputField("Gain in dB (-15 to 15)", "3", number or InputType.TYPE_NUMBER_FLAG_SIGNED)
-            val q = app.inputField("Width (Q, 0.1 to 12)", "1.0", number)
+            val frequency = app.inputField("Frequency in Hz", existing?.frequency?.toString() ?: "1000", InputType.TYPE_CLASS_NUMBER)
+            val gain = app.inputField("Gain in dB (-15 to 15)", existing?.let { plain(it.gainDb) } ?: "3", number or InputType.TYPE_NUMBER_FLAG_SIGNED)
+            val q = app.inputField("Width (Q, 0.1 to 12)", existing?.let { plain(it.q) } ?: "1.0", number)
             fun field(label: String, view: View) {
                 add(app.text(label, 12.5f, Theme.c.muted, 600), top = 12)
                 add(view, top = 6)
@@ -425,7 +490,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             field("Frequency (Hz)", frequency)
             field("Gain (dB)", gain)
             field("Width (Q)", q)
-            add(app.pillButton("Add band", null, true) {
+            add(app.pillButton(if (existing == null) "Add band" else "Save band", null, true) {
                 val f = frequency.text.toString().toIntOrNull()
                 val g = gain.text.toString().toDoubleOrNull()
                 val w = q.text.toString().toDoubleOrNull()
@@ -434,8 +499,13 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 else if (w == null || w < 0.1 || w > 12.0) app.toast("Q must be 0.1 to 12")
                 else {
                     val s = service.sound
-                    s.bands = s.bands + ParametricBand(type, f, w, g, channel, true)
-                    s.eqOn = true
+                    if (existing == null || index == null) {
+                        s.bands = s.bands + ParametricBand(type, f, w, g, channel, true)
+                        s.eqOn = true
+                    } else if (index in s.bands.indices) {
+                        // Changing a band keeps it switched on or off as it was.
+                        s.bands = s.bands.toMutableList().also { it[index] = ParametricBand(type, f, w, g, channel, existing.enabled) }
+                    }
                     service.soundChanged(SoundPart.EQ)
                     close()
                     rebuild()
@@ -455,5 +525,10 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     private companion object {
         val BAND_TYPES = arrayOf("Low-pass", "High-pass", "Band-pass", "Peaking", "Low shelf", "High shelf")
         val CHANNELS = arrayOf("Both", "Left", "Right")
+        val LEVELLING_INFO = arrayOf(
+            "Every song plays at its own loudness.",
+            "Evens out the loudness from song to song, using the ReplayGain details stored in your files. Songs without them play as they are.",
+            "Evens out the loudness between albums, but keeps the songs inside an album balanced the way they were made. Needs ReplayGain details in your files."
+        )
     }
 }

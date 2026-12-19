@@ -12,6 +12,7 @@ internal object SoundPresets {
     const val MAX_GAIN_DB = 12f
     const val MAX_TONE_DB = 9f
     const val MAX_BOOST_DB = 9f
+    /** The old built-in flat curve. It is no longer a preset: saved settings that used it now read as Custom. */
     const val FLAT = "Flat"
     const val CUSTOM = "Custom"
 
@@ -30,7 +31,6 @@ internal object SoundPresets {
     private fun preset(name: String, vararg g: Int) = EqPreset(name, FloatArray(BAND_COUNT) { g[it].toFloat() })
 
     val builtIn: List<EqPreset> = listOf(
-        preset(FLAT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         preset("Bass lover", 6, 5, 4, 2, 0, 0, 0, 0, 0, 0),
         preset("Bright", 0, 0, 0, 0, 0, 1, 2, 4, 5, 6),
         preset("Vocal", -2, -2, -1, 1, 3, 4, 3, 1, 0, -1),
@@ -69,7 +69,7 @@ internal data class ParametricBand(
 /** Every sound setting. Owned by the playback service so it applies even with no screen open. */
 internal class SoundState {
     var eqOn = false
-    var preset = SoundPresets.FLAT
+    var preset = SoundPresets.CUSTOM
     var gains = FloatArray(SoundPresets.BAND_COUNT)
     var bassTone = 0f
     var trebleTone = 0f
@@ -106,7 +106,7 @@ internal class SoundState {
 
         fun fromJson(o: JSONObject) = SoundState().apply {
             eqOn = o.optBoolean("eqOn", false)
-            preset = o.optString("eqPreset", SoundPresets.FLAT)
+            preset = o.optString("eqPreset", SoundPresets.CUSTOM).let { if (it == SoundPresets.FLAT) SoundPresets.CUSTOM else it }
             val g = o.optJSONArray("eqGains")
             gains = FloatArray(SoundPresets.BAND_COUNT) {
                 (g?.optDouble(it, 0.0) ?: 0.0).toFloat().coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
@@ -148,18 +148,21 @@ internal class SoundStore(context: Context) {
 
     fun userPresets(): List<EqPreset> = runCatching {
         val o = JSONObject(prefs.getString(KEY_PRESETS, "{}") ?: "{}")
-        o.keys().asSequence().toList().sortedWith(String.CASE_INSENSITIVE_ORDER).map { name ->
+        // Newest first, so a preset that was just saved sits right next to "Custom".
+        o.keys().asSequence().toList().reversed().map { name ->
             val a = o.getJSONArray(name)
             EqPreset(name, FloatArray(SoundPresets.BAND_COUNT) { a.optDouble(it, 0.0).toFloat() }, true)
         }
     }.getOrDefault(emptyList())
 
-    fun allPresets(): List<EqPreset> = SoundPresets.builtIn + userPresets()
+    /** The listener's own presets first, then the built-in ones. Presets hold the ten equalizer bands only. */
+    fun allPresets(): List<EqPreset> = userPresets() + SoundPresets.builtIn
 
     fun saveUserPreset(name: String, gains: FloatArray?) {
         val o = runCatching { JSONObject(prefs.getString(KEY_PRESETS, "{}") ?: "{}") }.getOrDefault(JSONObject())
-        if (gains == null) o.remove(name)
-        else o.put(name, JSONArray().also { a -> gains.forEach { a.put(it.toDouble()) } })
+        // Taking the name out first means saving over an old preset moves it to the front too.
+        o.remove(name)
+        if (gains != null) o.put(name, JSONArray().also { a -> gains.forEach { a.put(it.toDouble()) } })
         prefs.edit().putString(KEY_PRESETS, o.toString()).apply()
     }
 

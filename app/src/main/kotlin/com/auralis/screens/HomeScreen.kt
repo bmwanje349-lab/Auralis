@@ -109,7 +109,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             body.add(app.emptyState(R.drawable.ic_library, "Let's find your music",
                 "Auralis needs permission to see the audio files on this phone. Nothing leaves your device.",
                 "Allow access") { app.requestAudioPermission() })
-            body.add(app.pillButton("Open a single file", R.drawable.ic_folder, false) { app.openFile() }, WRAP, app.dp(48),
+            body.add(app.pillButton("Open a single file", R.drawable.ic_folder, false) { app.openFile() }, WRAP, WRAP,
                 left = 20).let { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
             return
         }
@@ -126,7 +126,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
         search = searchBox().also { body.add(it, MATCH, app.dp(52), left = 20, right = 20, top = 12) }
 
-        body.add(hero(data), MATCH, app.dp(148), left = 20, right = 20, top = 16)
+        body.add(hero(data), MATCH, WRAP, left = 20, right = 20, top = 16)
 
         val favourites = app.playlists.favourites().count { it in data.byId }
         body.add(app.row {
@@ -160,6 +160,8 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     /** The big "just play something" card. */
     private fun hero(data: LibraryData): View = FrameLayout(app).apply {
         roundCorners(28)
+        // At least the designed height, but taller when a bigger font or a wider system font needs the room.
+        minimumHeight = app.dp(148)
         val covers = data.tracks.distinctBy { it.albumId }.let { list ->
             if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
         }
@@ -182,11 +184,12 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             add(app.text(songCount(data.tracks.size), 13f, Color.argb(215, 255, 255, 255), 600, 1), top = 6)
             space()
             add(app.row {
-                setPadding(dp(14), 0, dp(18), 0)
+                setPadding(dp(14), dp(6), dp(18), dp(6))
+                minimumHeight = dp(42)
                 background = context.box(Color.WHITE, 21)
                 add(app.icon(R.drawable.ic_play, Theme.c.accent), dp(18), dp(18), right = 7)
                 add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
-            }, WRAP, dp(42))
+            }, WRAP, WRAP)
         }, FrameLayout.LayoutParams(MATCH, MATCH))
         contentDescription = "Shuffle all songs"
         foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), null, app.box(Color.WHITE, 28))
