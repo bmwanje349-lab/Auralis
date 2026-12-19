@@ -97,10 +97,21 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             presetBox.removeAllViews()
             val chips = ArrayList<View>()
             var selected: View? = null
-            if (s.preset == SoundPresets.CUSTOM) app.chip("Custom", s.eqOn) {}.also { chips.add(it); selected = it }
+            // "Custom" always leads; the listener's own presets come straight after it, then the built-in ones.
+            val custom = app.chip("Custom", s.eqOn && s.preset == SoundPresets.CUSTOM) {
+                s.preset = SoundPresets.CUSTOM
+                s.eqOn = true
+                service.soundChanged(SoundPart.EQ)
+                toggle.set(true)
+                eq.active = true
+                fillPresets()
+            }
+            chips.add(custom)
+            if (s.preset == SoundPresets.CUSTOM) selected = custom
             for (p in presets) {
                 val isOn = s.eqOn && s.preset == p.name
                 val chip = app.chip(p.name, isOn) {
+                    // A preset sets the ten bands only; bass and treble stay as they are.
                     s.preset = p.name
                     s.gains = p.gains.copyOf()
                     s.eqOn = true
@@ -154,46 +165,67 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         eq.setGains(s.gains)
         eq.active = s.eqOn
         fillPresets()
-        // Wider than the other cards so the ten bands have room.
+
+        // Puts the ten bands back to zero. Bass and treble have their own reset.
+        fun resetBands() {
+            s.gains = FloatArray(SoundPresets.BAND_COUNT)
+            s.preset = SoundPresets.CUSTOM
+            service.soundChanged(SoundPart.EQ)
+            eq.setGains(s.gains)
+            fillPresets()
+        }
+        // Wider than the other cards so the ten bands have room. The reset sits above the bands, in the corner.
         body.add(card {
-            setPadding(dp(4), dp(10), dp(4), dp(4))
+            setPadding(dp(4), dp(6), dp(4), dp(4))
+            add(app.row {
+                space()
+                add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
+                    dp(34), dp(34), right = 10)
+            }, MATCH, dp(34))
             add(eq)
         }, left = -12, right = -12, top = 14)
+
+        // Presets are for the equalizer bands only, so saving sits right under them.
+        body.add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, MATCH, app.dp(48), top = 14)
 
         fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
             { v -> if (v > 0) "+$v dB" else "$v dB" },
             { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
+        val bassKnob = tone("Bass", s.bassTone) { s.bassTone = it }
+        val trebleKnob = tone("Treble", s.trebleTone) { s.trebleTone = it }
+        fun resetTone() {
+            s.bassTone = 0f
+            s.trebleTone = 0f
+            bassKnob.value = 0
+            trebleKnob.value = 0
+            service.soundChanged(SoundPart.EQ)
+        }
         body.add(card {
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+            add(app.row {
+                space()
+                add(app.iconButton(R.drawable.ic_reset, "Reset bass and treble", Theme.c.muted, 34, 18) { resetTone() },
+                    dp(34), dp(34))
+            }, MATCH, dp(34))
             add(app.row {
                 gravity = Gravity.CENTER
                 space()
-                add(tone("Bass", s.bassTone) { s.bassTone = it }, dp(122), WRAP)
+                add(bassKnob, dp(122), WRAP)
                 space()
-                add(tone("Treble", s.trebleTone) { s.trebleTone = it }, dp(122), WRAP)
+                add(trebleKnob, dp(122), WRAP)
                 space()
             })
-        }, top = 14)
-
-        body.add(app.row {
-            add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, 0, dp(48), 1f, right = 5)
-            add(app.pillButton("Make flat", R.drawable.ic_reset, false) {
-                s.preset = SoundPresets.FLAT
-                s.gains = FloatArray(SoundPresets.BAND_COUNT)
-                s.bassTone = 0f
-                s.trebleTone = 0f
-                service.soundChanged(SoundPart.EQ)
-                rebuild()
-            }, 0, dp(48), 1f, left = 5)
         }, top = 14)
     }
 
     private fun savePreset(service: PlaybackService) {
-        app.sheets.prompt("Save preset", "Preset name", "", "Save") { name ->
+        app.sheets.prompt("Save equalizer preset", "Preset name", "", "Save") { name ->
             val clean = name.take(28)
             when {
                 clean.isEmpty() -> false
-                SoundPresets.builtIn.any { it.name.equals(clean, true) } || clean.equals(SoundPresets.CUSTOM, true) -> {
+                SoundPresets.builtIn.any { it.name.equals(clean, true) } || clean.equals(SoundPresets.CUSTOM, true) ||
+                    clean.equals(SoundPresets.FLAT, true) -> {
                     app.toast("That name is already used")
                     false
                 }
