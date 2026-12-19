@@ -455,8 +455,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             add(app.row {
                 add(app.pillButton("Play all", R.drawable.ic_play, false) {
                     if (songs.tracks.isNotEmpty()) app.play(songs.tracks, 0, false)
-                }, 0, dp(48), 1f, right = 5)
-                add(app.pillButton("Shuffle", R.drawable.ic_shuffle, true) { app.shuffle(songs.tracks) }, 0, dp(48), 1f, left = 5)
+                }, 0, WRAP, 1f, right = 5)
+                add(app.pillButton("Shuffle", R.drawable.ic_shuffle, true) { app.shuffle(songs.tracks) }, 0, WRAP, 1f, left = 5)
             }, left = 20, right = 20, top = 4)
             add(app.row {
                 add(songCountLabel, 0, WRAP, 1f)
