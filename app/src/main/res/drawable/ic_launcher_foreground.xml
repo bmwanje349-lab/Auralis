@@ -1,10 +1,18 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="8.2"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M33,76L50.6,34.6C51.9,31.6 56.1,31.6 57.4,34.6L75,76" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5.4"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M42.5,63.5C45.6,57.5 49.2,57.5 54,62C58.8,66.5 62.4,66.5 65.5,60.5" />
+    <!-- A music note (two beamed notes): the plain sign for a music player. White on the Auralis gradient. -->
+    <group android:translateX="2">
+        <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="2"
+            android:strokeLineJoin="round"
+            android:pathData="M43.5,37L73.5,30.5L73.5,66L69.5,66L69.5,39.4L47.5,44.1L47.5,72L43.5,72Z" />
+        <group android:pivotX="39" android:pivotY="72" android:rotation="-20">
+            <path android:fillColor="#FFFFFFFF"
+                android:pathData="M30,72a9,6.8 0,1 0,18,0a9,6.8 0,1 0,-18,0z" />
+        </group>
+        <group android:pivotX="65" android:pivotY="66" android:rotation="-20">
+            <path android:fillColor="#FFFFFFFF"
+                android:pathData="M56,66a9,6.8 0,1 0,18,0a9,6.8 0,1 0,-18,0z" />
+        </group>
+    </group>
 </vector>
