@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 
 /** The cover shown while the app opens, and the slim loader on it. */
@@ -46,10 +45,7 @@ internal class SplashMark(context: Context) : View(context) {
         intArrayOf(0x00FFFFFF, 0x4DFFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
     private val sheenMatrix = Matrix()
     private var sheen = -1f
-
-    init {
-        alpha = 0f
-    }
+    private var glowAmount = 0f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val side = dpf(120f)
@@ -74,7 +70,10 @@ internal class SplashMark(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        glow?.let { canvas.drawBitmap(it, 0f, 0f, glowPaint) }
+        glow?.let {
+            glowPaint.alpha = (glowAmount * 255f).toInt()
+            canvas.drawBitmap(it, 0f, 0f, glowPaint)
+        }
         artwork?.draw(canvas)
         if (sheen in 0f..1f) {
             val band = tile.width() * 0.9f
@@ -92,17 +91,17 @@ internal class SplashMark(context: Context) : View(context) {
         }
     }
 
-    /** The pop-in, then the sweep of light. Both finish within the first second. */
+    /**
+     * The tile is on screen from the first frame, exactly where the system's start-up picture had it, so there is never
+     * an empty page. Only the warm glow comes up and the light sweeps across; both finish within the first second.
+     */
     fun enter() {
-        val pop = OvershootInterpolator(1.4f)
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 560L
+            duration = 600L
+            interpolator = DecelerateInterpolator()
             addUpdateListener {
-                val t = it.animatedFraction
-                alpha = (t * 2.4f).coerceAtMost(1f)
-                val s = 0.84f + 0.16f * pop.getInterpolation(t)
-                scaleX = s
-                scaleY = s
+                glowAmount = it.animatedValue as Float
+                invalidate()
             }
             start()
         }
@@ -185,14 +184,14 @@ private fun View.rise(delay: Long) {
 }
 
 /**
- * The cover shown while the app opens: the mark on its tile, the name and the motto under it, and a slim loader that
+ * The cover shown while the app opens: the mark on its tile (already there from the first frame), the name and the motto under it, and a slim loader that
  * appears once the songs are being read. The mark sits at the exact centre of the screen, where the system's own
  * start-up picture puts it.
  */
 internal fun MainActivity.splashViews(): SplashViews {
-    val mark = SplashMark(this).apply { contentDescription = "Auralis Music" }
+    val mark = SplashMark(this).apply { contentDescription = "MBS Player" }
     val loader = SplashBar(this).apply { alpha = 0f }
-    val title = text("Auralis", 30f, SPLASH_TEXT, 780).apply {
+    val title = text("MBS Player", 30f, SPLASH_TEXT, 780).apply {
         letterSpacing = 0.01f
         alpha = 0f
     }

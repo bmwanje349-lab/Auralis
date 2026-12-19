@@ -172,7 +172,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         }
 
         section("About") {
-            label("Auralis ${app.versionName()}", "Your music stays on your phone. No account and no tracking. Lyrics and covers are looked up online automatically. The Music page goes online only when you open it; your country is worked out on the phone to pick the charts.")
+            label("MBS Player ${app.versionName()}", "Your music stays on your phone. No account and no tracking. Lyrics and covers are looked up online automatically. The Music page goes online only when you open it; your country is worked out on the phone to pick the charts.")
             link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { fontLicence() }
         }
     }

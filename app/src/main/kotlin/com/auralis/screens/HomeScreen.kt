@@ -100,14 +100,14 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
                 add(app.text(greeting(), 13f, Theme.c.muted, 600))
-                add(app.text("Auralis", 30f, Theme.c.text, 760), top = 4)
+                add(app.text("MBS Player", 30f, Theme.c.text, 760), top = 4)
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
         })
 
         if (!app.hasAudioPermission()) {
             body.add(app.emptyState(R.drawable.ic_library, "Let's find your music",
-                "Auralis needs permission to see the audio files on this phone. Nothing leaves your device.",
+                "MBS Player needs permission to see the audio files on this phone. Nothing leaves your device.",
                 "Allow access") { app.requestAudioPermission() })
             body.add(app.pillButton("Open a single file", R.drawable.ic_folder, false) { app.openFile() }, WRAP, WRAP,
                 left = 20).let { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
