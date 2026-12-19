@@ -2180,7 +2180,7 @@ class PlaybackService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat)
             .setLargeIcon(art)
-            .setContentTitle(entry?.title ?: "Auralis")
+            .setContentTitle(entry?.title ?: "MBS Player")
             .setContentText(entry?.artist ?: "")
             .setContentIntent(launch)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

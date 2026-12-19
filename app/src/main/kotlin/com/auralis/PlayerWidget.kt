@@ -34,7 +34,7 @@ class PlayerWidget : AppWidgetProvider() {
 
         private fun views(context: Context, title: String?, artist: String?, art: Bitmap?, playing: Boolean): RemoteViews {
             val v = RemoteViews(context.packageName, R.layout.widget)
-            v.setTextViewText(R.id.widget_title, title ?: "Auralis")
+            v.setTextViewText(R.id.widget_title, title ?: "MBS Player")
             v.setTextViewText(R.id.widget_artist, artist ?: "Tap play to listen")
             if (art != null) {
                 val side = 180

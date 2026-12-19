@@ -542,6 +542,8 @@ class MainActivity : Activity() {
         if (splash != null) return
         val views = splashViews()
         splash = views
+        // The cover is dark whatever the theme, so the status and navigation icons are light while it shows.
+        styleSystemBars(true)
         splashEnding = false
         splashStart = SystemClock.uptimeMillis()
         splashSpinAt = 0L
@@ -563,7 +565,7 @@ class MainActivity : Activity() {
         val views = splash ?: return
         if (splashSpinAt != 0L) return
         splashSpinAt = SystemClock.uptimeMillis()
-        views.circle.animate().alpha(1f).setDuration(200L).start()
+        views.loader.animate().alpha(1f).setDuration(200L).start()
         main.postDelayed({ finishSplash(true) }, SPLASH_LIMIT_MS)
     }
 
@@ -576,10 +578,13 @@ class MainActivity : Activity() {
         val earliest = if (force) now else maxOf(splashStart + SPLASH_MIN_MS,
             if (splashSpinAt == 0L) 0L else splashSpinAt + SPLASH_SPIN_MIN_MS)
         main.postDelayed({
-            views.root.animate().alpha(0f).setDuration(220L).withEndAction {
-                root.removeView(views.root)
-                if (splash === views) splash = null
-            }.start()
+            styleSystemBars(immersive)
+            // The cover lifts away: it fades while growing a little, as if the mark moves toward the listener.
+            views.root.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(300L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction {
+                    root.removeView(views.root)
+                    if (splash === views) splash = null
+                }.start()
         }, (earliest - now).coerceAtLeast(0L))
     }
 

@@ -374,7 +374,7 @@ internal fun MainActivity.share(tracks: List<MusicTrack>) {
 
 internal fun MainActivity.setRingtone(track: MusicTrack) {
     if (!Settings.System.canWrite(this)) {
-        sheets.confirm("Allow ringtone changes", "Android asks you to let Auralis change system settings. Turn it on, " +
+        sheets.confirm("Allow ringtone changes", "Android asks you to let MBS Player change system settings. Turn it on, " +
             "come back and choose “Set as ringtone” again.", "Open settings") {
             runCatching {
                 startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))

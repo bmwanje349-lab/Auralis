@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The very first thing on screen, before the app has drawn anything: the dark ink with the icon tile in the middle. -->
+    <item android:drawable="@color/splash_ink" />
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@drawable/ic_splash_mark"
+        android:gravity="center" />
+</layer-list>
