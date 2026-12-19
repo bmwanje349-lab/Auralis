@@ -399,17 +399,21 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                     rebuild()
                 }
             }), top = 12)
+            add(app.text(LEVELLING_INFO[s.levelling.coerceIn(0, LEVELLING_INFO.lastIndex)], 12.5f, Theme.c.muted), top = 12)
         }, top = 12)
 
         // Parametric bands
         body.add(card {
             add(app.text("Fine tuning", 16f, Theme.c.text, 700))
+            if (s.bands.isNotEmpty()) add(app.text("Tap a band to change it.", 12.5f, Theme.c.muted), top = 6)
             s.bands.forEachIndexed { i, band ->
                 add(app.row {
                     add(app.column {
+                        setPadding(0, dp(6), 0, dp(6))
                         add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
                         add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
                             12f, Theme.c.muted, 400, 1), top = 4)
+                        pressable(null, 12) { bandSheet(service, i) }
                     }, 0, WRAP, 1f)
                     add(ToggleView(app, band.enabled) { on ->
                         s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
@@ -424,17 +428,21 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 }, top = 12)
             }
             if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
-                add(app.pillButton("Add band", R.drawable.ic_add, false) { addBand(service) }, MATCH, dp(46), top = 14)
+                add(app.pillButton("Add band", R.drawable.ic_add, false) { bandSheet(service, null) }, MATCH, dp(46), top = 14)
             }
         }, top = 12)
     }
 
-    private fun addBand(service: PlaybackService) {
-        var type = 3
-        var channel = 0
+    /** The sheet for one parametric band: a new one when [index] is null, otherwise the band at [index] to change. */
+    private fun bandSheet(service: PlaybackService, index: Int?) {
+        val existing = index?.let { service.sound.bands.getOrNull(it) }
+        if (index != null && existing == null) return
+        var type = existing?.type ?: 3
+        var channel = existing?.channel ?: 0
+        fun plain(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
         app.sheets.show { close ->
             setPadding(dp(22), 0, dp(22), dp(14))
-            add(app.text("New band", 19f, Theme.c.text, 760))
+            add(app.text(if (existing == null) "New band" else "Edit band", 19f, Theme.c.text, 760))
             fun chooser(names: Array<String>, selected: () -> Int, set: (Int) -> Unit): LinearLayout {
                 val box = app.column()
                 fun fill() {
@@ -447,9 +455,9 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             add(chooser(BAND_TYPES, { type }, { type = it }), top = 14)
             add(chooser(CHANNELS, { channel }, { channel = it }), top = 10)
             val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            val frequency = app.inputField("Frequency in Hz", "1000", InputType.TYPE_CLASS_NUMBER)
-            val gain = app.inputField("Gain in dB (-15 to 15)", "3", number or InputType.TYPE_NUMBER_FLAG_SIGNED)
-            val q = app.inputField("Width (Q, 0.1 to 12)", "1.0", number)
+            val frequency = app.inputField("Frequency in Hz", existing?.frequency?.toString() ?: "1000", InputType.TYPE_CLASS_NUMBER)
+            val gain = app.inputField("Gain in dB (-15 to 15)", existing?.let { plain(it.gainDb) } ?: "3", number or InputType.TYPE_NUMBER_FLAG_SIGNED)
+            val q = app.inputField("Width (Q, 0.1 to 12)", existing?.let { plain(it.q) } ?: "1.0", number)
             fun field(label: String, view: View) {
                 add(app.text(label, 12.5f, Theme.c.muted, 600), top = 12)
                 add(view, top = 6)
@@ -457,7 +465,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             field("Frequency (Hz)", frequency)
             field("Gain (dB)", gain)
             field("Width (Q)", q)
-            add(app.pillButton("Add band", null, true) {
+            add(app.pillButton(if (existing == null) "Add band" else "Save band", null, true) {
                 val f = frequency.text.toString().toIntOrNull()
                 val g = gain.text.toString().toDoubleOrNull()
                 val w = q.text.toString().toDoubleOrNull()
@@ -466,8 +474,13 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 else if (w == null || w < 0.1 || w > 12.0) app.toast("Q must be 0.1 to 12")
                 else {
                     val s = service.sound
-                    s.bands = s.bands + ParametricBand(type, f, w, g, channel, true)
-                    s.eqOn = true
+                    if (existing == null || index == null) {
+                        s.bands = s.bands + ParametricBand(type, f, w, g, channel, true)
+                        s.eqOn = true
+                    } else if (index in s.bands.indices) {
+                        // Changing a band keeps it switched on or off as it was.
+                        s.bands = s.bands.toMutableList().also { it[index] = ParametricBand(type, f, w, g, channel, existing.enabled) }
+                    }
                     service.soundChanged(SoundPart.EQ)
                     close()
                     rebuild()
@@ -487,5 +500,10 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     private companion object {
         val BAND_TYPES = arrayOf("Low-pass", "High-pass", "Band-pass", "Peaking", "Low shelf", "High shelf")
         val CHANNELS = arrayOf("Both", "Left", "Right")
+        val LEVELLING_INFO = arrayOf(
+            "Every song plays at its own loudness.",
+            "Evens out the loudness from song to song, using the ReplayGain details stored in your files. Songs without them play as they are.",
+            "Evens out the loudness between albums, but keeps the songs inside an album balanced the way they were made. Needs ReplayGain details in your files."
+        )
     }
 }
