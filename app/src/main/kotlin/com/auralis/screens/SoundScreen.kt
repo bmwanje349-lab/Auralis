@@ -15,6 +15,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     private lateinit var tabs: LinearLayout
     private lateinit var body: LinearLayout
     private var built = ""
+    // Whether the Fine tuning card is open; it stays as the listener left it while the page rebuilds.
+    private var fineOpen = false
 
     override fun create(): View = app.column {
         add(app.row {
@@ -402,34 +404,57 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             add(app.text(LEVELLING_INFO[s.levelling.coerceIn(0, LEVELLING_INFO.lastIndex)], 12.5f, Theme.c.muted), top = 12)
         }, top = 12)
 
-        // Parametric bands
+        // Parametric bands: a card that folds away, since there can be many.
         body.add(card {
-            add(app.text("Fine tuning", 16f, Theme.c.text, 700))
-            if (s.bands.isNotEmpty()) add(app.text("Tap a band to change it.", 12.5f, Theme.c.muted), top = 6)
-            s.bands.forEachIndexed { i, band ->
-                add(app.row {
-                    add(app.column {
-                        setPadding(0, dp(6), 0, dp(6))
-                        add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
-                        add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
-                            12f, Theme.c.muted, 400, 1), top = 4)
-                        pressable(null, 12) { bandSheet(service, i) }
-                    }, 0, WRAP, 1f)
-                    add(ToggleView(app, band.enabled) { on ->
-                        s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
-                        service.soundChanged(SoundPart.EQ)
-                        rebuild()
-                    }, WRAP, WRAP)
-                    add(app.iconButton(R.drawable.ic_delete, "Remove band", Theme.c.muted, 40, 20) {
-                        s.bands = s.bands.toMutableList().also { it.removeAt(i) }
-                        service.soundChanged(SoundPart.EQ)
-                        rebuild()
-                    }, dp(40), dp(40))
-                }, top = 12)
+            val list = app.column {
+                if (s.bands.isNotEmpty()) add(app.text("Tap a band to change it.", 12.5f, Theme.c.muted))
+                s.bands.forEachIndexed { i, band ->
+                    add(app.row {
+                        add(app.column {
+                            setPadding(0, dp(6), 0, dp(6))
+                            add(app.text("${BAND_TYPES[band.type]} · ${band.frequency} Hz", 14f, Theme.c.text, 600, 1))
+                            add(app.text("%+.1f dB · Q %.2f · %s".format(band.gainDb, band.q, CHANNELS[band.channel]),
+                                12f, Theme.c.muted, 400, 1), top = 4)
+                            pressable(null, 12) { bandSheet(service, i) }
+                        }, 0, WRAP, 1f)
+                        add(ToggleView(app, band.enabled) { on ->
+                            s.bands = s.bands.toMutableList().also { it[i] = band.copy(enabled = on) }
+                            service.soundChanged(SoundPart.EQ)
+                            rebuild()
+                        }, WRAP, WRAP)
+                        add(app.iconButton(R.drawable.ic_delete, "Remove band", Theme.c.muted, 40, 20) {
+                            s.bands = s.bands.toMutableList().also { it.removeAt(i) }
+                            service.soundChanged(SoundPart.EQ)
+                            rebuild()
+                        }, dp(40), dp(40))
+                    }, top = if (i == 0) 6 else 12)
+                }
+                if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
+                    add(app.pillButton("Add band", R.drawable.ic_add, false) { bandSheet(service, null) }, MATCH, dp(46), top = 14)
+                }
             }
-            if (s.bands.size < SoundState.MAX_CUSTOM_BANDS) {
-                add(app.pillButton("Add band", R.drawable.ic_add, false) { bandSheet(service, null) }, MATCH, dp(46), top = 14)
+            val arrow = app.icon(R.drawable.ic_down, Theme.c.muted).apply { rotation = if (fineOpen) 180f else 0f }
+            val count = when (s.bands.size) {
+                0 -> "No bands added"
+                1 -> "1 band"
+                else -> "${s.bands.size} bands"
             }
+            add(app.row {
+                setPadding(0, dp(2), 0, dp(2))
+                add(app.column {
+                    add(app.text("Fine tuning", 16f, Theme.c.text, 700))
+                    add(app.text(count, 12.5f, Theme.c.muted), top = 4)
+                }, 0, WRAP, 1f)
+                add(arrow, dp(24), dp(24))
+                contentDescription = "Fine tuning, $count"
+                pressable(null, 12) {
+                    fineOpen = !fineOpen
+                    list.visibility = if (fineOpen) View.VISIBLE else View.GONE
+                    arrow.rotation = if (fineOpen) 180f else 0f
+                }
+            })
+            list.visibility = if (fineOpen) View.VISIBLE else View.GONE
+            add(list)
         }, top = 12)
     }
 
