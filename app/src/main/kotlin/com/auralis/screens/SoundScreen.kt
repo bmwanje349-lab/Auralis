@@ -411,7 +411,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
 
         // Room effect
         body.add(card {
-            add(app.text("Room", 16f, Theme.c.text, 700))
+            add(app.text("Mode", 16f, Theme.c.text, 700))
             add(app.strip(0, 8, RoomPresets.names.mapIndexed { i, name ->
                 app.chip(name, s.room == i) {
                     s.room = i
