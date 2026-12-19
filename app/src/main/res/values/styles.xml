@@ -21,4 +21,10 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- What the system shows before the first screen: the same dark ink as the opening cover. -->
+    <style name="AppTheme.Launch" parent="AppTheme">
+        <item name="android:windowBackground">@color/splash_ink</item>
+        <item name="android:colorBackground">@color/splash_ink</item>
+    </style>
 </resources>

@@ -1,0 +1,9 @@
+<resources>
+    <!-- Android 12 and later: the system's own start-up picture is the icon tile on the same dark ink, so it meets the opening cover without a jump. -->
+    <style name="AppTheme.Launch" parent="AppTheme">
+        <item name="android:windowBackground">@color/splash_ink</item>
+        <item name="android:colorBackground">@color/splash_ink</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+    </style>
+</resources>
