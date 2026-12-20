@@ -21,8 +21,21 @@ internal object VolumeScale {
     /** The boost gain reached at [HALFWAY_PERCENT]; the rest of [SoundPresets.MAX_BOOST_DB] comes after it. */
     const val HALFWAY_BOOST_DB = 9f
 
-    /** Colour of the slider and the volume label above 100 percent. */
+    /** Colour of the slider and the volume figure from 0 to 100 percent: the phone's own volume. */
+    val SAFE_COLOR: Int = 0xFF30D158.toInt()
+
+    /** Colour from 100 to 150 percent: the boost, up to the 9 dB that is heard straight away. */
     val BOOST_COLOR: Int = 0xFFFF9F0A.toInt()
+
+    /** Colour past 150 percent, up to 200: the loudest stretch. The colour is the only warning; no message is shown. */
+    val LOUD_COLOR: Int = 0xFFFF453A.toInt()
+
+    /** The colour of [percent] on the scale: green up to 100, orange up to 150 and red past 150. */
+    fun colorAt(percent: Int): Int = when {
+        percent > HALFWAY_PERCENT -> LOUD_COLOR
+        percent > FULL_PERCENT -> BOOST_COLOR
+        else -> SAFE_COLOR
+    }
 
     private const val FIRST_STRETCH_PERCENT = (HALFWAY_PERCENT - FULL_PERCENT).toFloat()
     private const val SECOND_STRETCH_PERCENT = (MAX_PERCENT - HALFWAY_PERCENT).toFloat()
@@ -114,7 +127,7 @@ internal fun MainActivity.volumeKey(up: Boolean): Boolean {
         // At 200% another press changes nothing and shows the same message again.
         current.sound.boostDb = VolumeScale.steppedBoostDb(boost, up, max)
         if (current.sound.boostDb != boost) current.soundChanged(SoundPart.OUTPUT)
-        toast("Volume ${volumePercent()}%" + if (current.sound.boostDb > 0f) " · boosted" else "")
+        toast("Volume ${volumePercent()}%")
         return true
     }
     return false

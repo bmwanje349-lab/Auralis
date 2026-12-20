@@ -324,22 +324,20 @@ internal fun MainActivity.volumeSheet() {
     sheets.show(onClose = { volumeListener = null; volumeChanged() }) { _ ->
         setPadding(dp(22), 0, dp(22), dp(18))
         val percent = text("", 30f, Theme.c.text, 800, 1)
-        val note = text("", 13f, Theme.c.muted, 500, 2)
+        // The colour is the only sign of how loud it is: green to 100, orange to 150, red past it. No warning text.
         fun showValue(value: Int) {
-            val boosted = value > VolumeScale.FULL_PERCENT
             percent.text = "$value%"
-            percent.setTextColor(if (boosted) VolumeScale.BOOST_COLOR else Theme.c.text)
-            note.text = if (boosted) "Louder than the phone's full volume" else "Slide past 100% to go louder than the phone"
+            percent.setTextColor(VolumeScale.colorAt(value))
         }
         add(text("Volume", 18f, Theme.c.text, 760, 1))
         add(percent, top = 10)
-        add(note, top = 2)
         val slider = SliderView(this@volumeSheet, 0, VolumeScale.MAX_PERCENT, volumePercent(), { v ->
             setVolumePercent(v)
             showValue(v)
         }, onDone = { volumeChanged() })  // when the finger lifts, show where the phone volume really settled
-        slider.splitAt = VolumeScale.FULL_PERCENT
-        add(slider, top = 8)
+        slider.zoneEdges = intArrayOf(VolumeScale.FULL_PERCENT, VolumeScale.HALFWAY_PERCENT)
+        slider.zoneColor = { VolumeScale.colorAt(it) }
+        add(slider, top = 14)
         showValue(volumePercent())
         // The phone's buttons, its volume panel and other apps change the volume too: the slider follows them.
         // A finger on the slider wins while it is there.

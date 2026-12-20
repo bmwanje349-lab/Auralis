@@ -374,12 +374,12 @@ internal class NowPlaying(private val app: MainActivity) {
         updateVolume()
     }
 
-    /** Shows the volume on the 0 to 200 percent scale; orange once it is past the phone's full volume. */
+    /** Shows the volume on the 0 to 200 percent scale: green up to 100, orange up to 150, red past 150. */
     fun updateVolume() {
         if (!built) return
         val percent = app.volumePercent()
         volumeButton.text = "$percent%"
-        volumeButton.setTextColor(if (percent > VolumeScale.FULL_PERCENT) VolumeScale.BOOST_COLOR else Theme.c.muted)
+        volumeButton.setTextColor(VolumeScale.colorAt(percent))
     }
 
     private fun artGestures() {

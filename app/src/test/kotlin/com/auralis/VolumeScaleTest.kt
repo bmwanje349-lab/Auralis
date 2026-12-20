@@ -83,4 +83,16 @@ class VolumeScaleTest {
         assertEquals(0f, boost, 0f)
         assertEquals(0f, VolumeScale.steppedBoostDb(boost, false, 15), 0f)
     }
+
+    @Test fun theVolumeIsGreenUpToOneHundredOrangeUpToOneFiftyAndRedPastIt() {
+        for (p in 0..100) assertEquals(VolumeScale.SAFE_COLOR, VolumeScale.colorAt(p))
+        for (p in 101..150) assertEquals(VolumeScale.BOOST_COLOR, VolumeScale.colorAt(p))
+        for (p in 151..200) assertEquals(VolumeScale.LOUD_COLOR, VolumeScale.colorAt(p))
+    }
+
+    @Test fun theThreeColoursAreDifferent() {
+        assertTrue(VolumeScale.SAFE_COLOR != VolumeScale.BOOST_COLOR)
+        assertTrue(VolumeScale.BOOST_COLOR != VolumeScale.LOUD_COLOR)
+        assertTrue(VolumeScale.SAFE_COLOR != VolumeScale.LOUD_COLOR)
+    }
 }

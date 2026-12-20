@@ -78,8 +78,15 @@ internal class SliderView(
     var value = initial.coerceIn(min, max)
         set(v) { field = v.coerceIn(min, max); invalidate() }
 
-    /** A value that gets a tick on the track; above it the slider turns to the boost colour. Unused by default. */
-    var splitAt = Int.MIN_VALUE
+    /** Values that get a tick on the track and start a new stretch of it. Only used together with [zoneColor]. */
+    var zoneEdges: IntArray = IntArray(0)
+        set(v) { field = v; invalidate() }
+
+    /**
+     * The colour of the stretch that ends at a value. When set, the filled part of the track is drawn stretch by
+     * stretch, each in its own colour, and the knob takes the colour of where it is. Only for ranges from zero up.
+     */
+    var zoneColor: ((Int) -> Int)? = null
         set(v) { field = v; invalidate() }
 
     init { isFocusable = true }
@@ -99,18 +106,28 @@ internal class SliderView(
         paint.color = if (isEnabled) Theme.c.accent else Theme.c.muted
         val origin = if (min < 0 && max > 0) xOf(0) else xOf(min)
         val x = xOf(value)
-        canvas.drawRoundRect(minOf(origin, x) - track / 2, y - track / 2, maxOf(origin, x) + track / 2, y + track / 2, track, track, paint)
-        val split = splitAt > min && splitAt < max
-        val hot = split && value > splitAt && isEnabled
-        if (split) {
-            if (hot) {
-                paint.color = VolumeScale.BOOST_COLOR
-                canvas.drawRect(xOf(splitAt), y - track / 2, x, y + track / 2, paint)
-                canvas.drawCircle(x, y, track / 2, paint)
+        val zones = zoneColor
+        if (zones != null) {
+            fun colorOf(v: Int) = if (isEnabled) zones(v) else Theme.c.muted
+            if (value > min) {
+                // Each stretch is coloured by where it ends, so 100 to 150 is orange and 150 and up is red.
+                val stops = zoneEdges.filter { it > min && it < value }.sorted() + value
+                var from = min
+                paint.color = colorOf(stops[0])
+                canvas.drawCircle(xOf(min), y, track / 2, paint)
+                for (to in stops) {
+                    paint.color = colorOf(to)
+                    canvas.drawRect(xOf(from), y - track / 2, xOf(to), y + track / 2, paint)
+                    from = to
+                }
             }
             paint.color = Theme.c.muted
-            canvas.drawRect(xOf(splitAt) - dpf(1f), y - dpf(8f), xOf(splitAt) + dpf(1f), y + dpf(8f), paint)
-            paint.color = if (hot) VolumeScale.BOOST_COLOR else if (isEnabled) Theme.c.accent else Theme.c.muted
+            for (edge in zoneEdges) if (edge > min && edge < max) {
+                canvas.drawRect(xOf(edge) - dpf(1f), y - dpf(8f), xOf(edge) + dpf(1f), y + dpf(8f), paint)
+            }
+            paint.color = colorOf(value)
+        } else {
+            canvas.drawRoundRect(minOf(origin, x) - track / 2, y - track / 2, maxOf(origin, x) + track / 2, y + track / 2, track, track, paint)
         }
         if (min < 0 && max > 0) {
             paint.color = Theme.c.muted
