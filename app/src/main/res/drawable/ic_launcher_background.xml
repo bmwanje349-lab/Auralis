@@ -27,4 +27,14 @@
             </gradient>
         </aapt:attr>
     </path>
+    <!-- A faint mist gathers at the base, so the notes seem to fade into it. -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="108">
+                <item android:offset="0" android:color="#00FFFFFF" />
+                <item android:offset="0.5" android:color="#00FFFFFF" />
+                <item android:offset="1" android:color="#2EFFE9F2" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
