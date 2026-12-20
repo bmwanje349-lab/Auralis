@@ -136,29 +136,49 @@ class PlaybackService : Service() {
     }
 
     // With the app off the screen the phone's volume buttons stop at its full volume. While the music plays, the media
-    // session takes the buttons (and the slider of the phone's volume panel) over instead, on the same 0 to 200 percent
-    // scale as the app (see VolumeScale), so the volume can go on into the boost with the app closed, on the lock
-    // screen or with the screen off. With the app open the buttons are handled by the app itself (see volumeKey).
-    private val volumeProvider = object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, VolumeScale.MAX_PERCENT, 0) {
-        override fun onAdjustVolume(direction: Int) {
-            when (direction) {
-                AudioManager.ADJUST_RAISE -> main.post { stepVolume(true) }
-                AudioManager.ADJUST_LOWER -> main.post { stepVolume(false) }
-                else -> main.post { publishVolume() }
+    // session takes the buttons (and the slider of the phone's volume panel) over instead, so the volume can go on into
+    // the boost (see VolumeScale) with the app closed, on the lock screen or with the screen off. With the app open the
+    // buttons are handled by the app itself (see volumeKey).
+    //
+    // The panel works on a scale with one unit for every press of a button (see VolumeScale.unitsOf). The phone guesses
+    // that a press moves the scale by one unit and shows that guess for a second before it shows the real volume, so
+    // the scale must be that one: with a 0 to 200 scale the panel crept by 1 per press while the sound moved a whole
+    // step, then jumped to the real value.
+    private var volumeProvider: VolumeProvider? = null
+    private var volumeProviderSteps = 0
+
+    private fun newVolumeProvider(steps: Int, current: Int): VolumeProvider =
+        object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, steps, current) {
+            override fun onAdjustVolume(direction: Int) {
+                when (direction) {
+                    AudioManager.ADJUST_RAISE -> main.post { stepVolume(true) }
+                    AudioManager.ADJUST_LOWER -> main.post { stepVolume(false) }
+                    else -> main.post { publishVolume() }
+                }
+            }
+
+            override fun onSetVolumeTo(volume: Int) {
+                main.post { applyVolumeUnits(volume) }
             }
         }
 
-        override fun onSetVolumeTo(volume: Int) {
-            main.post { applyVolume(volume) }
-        }
-    }
-
-    /** Tells the phone where the volume stands now on the 0 to 200 percent scale. */
+    /** Tells the phone where the volume stands now on the panel's scale: the phone volume and the boost together. */
+    @Synchronized
     internal fun publishVolume() {
         val manager = audioManager ?: return
-        val percent = VolumeScale.percentOf(
-            manager.getStreamVolume(AudioManager.STREAM_MUSIC), manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), sound.boostDb)
-        if (volumeProvider.currentVolume != percent) volumeProvider.currentVolume = percent
+        val attached = mediaSession ?: return
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return
+        val units = VolumeScale.unitsOf(manager.getStreamVolume(AudioManager.STREAM_MUSIC), max, sound.boostDb)
+        var provider = volumeProvider
+        // The phone can have a different number of volume steps on another output, which needs a scale of its own.
+        if (provider == null || volumeProviderSteps != 2 * max) {
+            provider = newVolumeProvider(2 * max, units)
+            volumeProvider = provider
+            volumeProviderSteps = 2 * max
+            attached.setPlaybackToRemote(provider)
+        }
+        if (provider.currentVolume != units) provider.currentVolume = units
     }
 
     // Pause when headphones are unplugged or the Bluetooth route drops, instead of
@@ -2092,9 +2112,9 @@ class PlaybackService : Service() {
                 }
             })
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
-            setPlaybackToRemote(volumeProvider)
             isActive = true
         }
+        volumeProvider = null  // a new session gets a new volume scale
         publishVolume()
     }
 

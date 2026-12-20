@@ -95,4 +95,34 @@ class VolumeScaleTest {
         assertTrue(VolumeScale.BOOST_COLOR != VolumeScale.LOUD_COLOR)
         assertTrue(VolumeScale.SAFE_COLOR != VolumeScale.LOUD_COLOR)
     }
+
+    @Test fun thePanelScaleComesBackAsItself() {
+        for (max in intArrayOf(15, 25, 100)) for (units in 0..2 * max) {
+            val boost = VolumeScale.boostDbAtUnits(units, max)
+            assertEquals(units, VolumeScale.unitsOf(VolumeScale.indexAtUnits(units, max), max, boost))
+        }
+    }
+
+    @Test fun everyPressOfAVolumeButtonMovesThePanelByExactlyOneUnit() {
+        for (max in intArrayOf(15, 25, 100)) {
+            var boost = 0f
+            for (press in 1..max) {
+                boost = VolumeScale.steppedBoostDb(boost, true, max)
+                assertEquals(max + press, VolumeScale.unitsOf(max, max, boost))
+            }
+            assertEquals(SoundPresets.MAX_BOOST_DB, boost, 0f)
+            for (press in 1..max) {
+                boost = VolumeScale.steppedBoostDb(boost, false, max)
+                assertEquals(2 * max - press, VolumeScale.unitsOf(max, max, boost))
+            }
+            assertEquals(0f, boost, 0f)
+        }
+    }
+
+    @Test fun belowFullPhoneVolumeThePanelFollowsThePhoneStepByStep() {
+        assertEquals(0, VolumeScale.unitsOf(0, 15, 9f))
+        assertEquals(7, VolumeScale.unitsOf(7, 15, 9f))
+        assertEquals(15, VolumeScale.unitsOf(15, 15, 0f))
+        assertEquals(30, VolumeScale.unitsOf(15, 15, SoundPresets.MAX_BOOST_DB))
+    }
 }

@@ -71,6 +71,28 @@ internal object VolumeScale {
     /** One press of a volume button past full volume is as big as one step of the phone volume, on the percent scale. */
     fun keyStepPercent(systemMax: Int): Float = if (systemMax <= 0) 0f else (MAX_PERCENT - FULL_PERCENT) / systemMax.toFloat()
 
+    /**
+     * The scale the phone's own volume panel works on while the app is closed: one unit for every press of a volume
+     * button, [systemMax] units for the phone volume (0 to 100 percent) and [systemMax] more for the boost (100 to 200).
+     * The phone guesses that one press moves such a scale by one unit and shows that guess for a second before it shows
+     * the real volume, so the scale has to be this one or the panel moves by one thing while the sound moves by another.
+     */
+    fun unitsOf(systemIndex: Int, systemMax: Int, boostDb: Float): Int {
+        if (systemMax <= 0) return 0
+        if (systemIndex < systemMax) return systemIndex.coerceIn(0, systemMax)
+        val boosted = ((percentAtBoost(boostDb) - FULL_PERCENT) * systemMax / FULL_PERCENT).roundToInt()
+        return (systemMax + boosted).coerceIn(systemMax, 2 * systemMax)
+    }
+
+    /** The phone volume step at [units] on the panel's scale (see [unitsOf]). */
+    fun indexAtUnits(units: Int, systemMax: Int): Int = units.coerceIn(0, maxOf(systemMax, 0))
+
+    /** The boost gain at [units] on the panel's scale: none up to full phone volume. */
+    fun boostDbAtUnits(units: Int, systemMax: Int): Float {
+        if (systemMax <= 0 || units <= systemMax) return 0f
+        return boostDbAtPercent(FULL_PERCENT + (units - systemMax).coerceAtMost(systemMax) * FULL_PERCENT.toFloat() / systemMax)
+    }
+
     fun steppedBoostDb(current: Float, up: Boolean, systemMax: Int): Float {
         val max = SoundPresets.MAX_BOOST_DB
         val step = keyStepPercent(systemMax)
@@ -98,12 +120,23 @@ internal fun MainActivity.setVolumePercent(percent: Int) {
     service?.applyVolume(percent)
 }
 
-/** The same, from the service: the volume sheet uses it, and so does the phone's volume panel while the app is closed. */
+/** The same, from the service: the volume sheet uses it. */
 internal fun PlaybackService.applyVolume(percent: Int) {
     val audio = getSystemService(AudioManager::class.java) ?: return
     val p = percent.coerceIn(0, VolumeScale.MAX_PERCENT)
-    val boost = VolumeScale.boostDbAt(p)
-    val index = VolumeScale.systemIndexAt(p, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+    setVolumeState(VolumeScale.systemIndexAt(p, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), VolumeScale.boostDbAt(p))
+}
+
+/** The same, for a place on the phone's volume panel while the app is closed (see [VolumeScale.unitsOf]). */
+internal fun PlaybackService.applyVolumeUnits(units: Int) {
+    val audio = getSystemService(AudioManager::class.java) ?: return
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    if (max <= 0) return
+    setVolumeState(VolumeScale.indexAtUnits(units, max), VolumeScale.boostDbAtUnits(units, max))
+}
+
+private fun PlaybackService.setVolumeState(index: Int, boost: Float) {
+    val audio = getSystemService(AudioManager::class.java) ?: return
     // Going down, the boost is taken off before the phone volume drops; going up, the phone gets to full first.
     if (boost == 0f && sound.boostDb != 0f) {
         sound.boostDb = 0f
