@@ -11,7 +11,8 @@ internal object SoundPresets {
     const val BAND_COUNT = 10
     const val MAX_GAIN_DB = 12f
     const val MAX_TONE_DB = 9f
-    const val MAX_BOOST_DB = 9f
+    /** The whole Volume boost at 200 percent: 9 dB by 150 percent, then 6 dB more (see VolumeScale). */
+    const val MAX_BOOST_DB = 15f
     /** The old built-in flat curve. It is no longer a preset: saved settings that used it now read as Custom. */
     const val FLAT = "Flat"
     const val CUSTOM = "Custom"

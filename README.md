@@ -9,7 +9,7 @@ An offline-first Android music player with its own C++ sound engine. No account,
 - Favourites, your own playlists (with reordering), Recently played, Most played and Just added
 - Queue with drag-to-reorder, play next, shuffle and repeat
 - Ten-band equalizer with presets you can save, bass and treble dials, parametric bands
-- The equalizer keeps the volume steady: it moves after the bass boost, adds back any loudness it takes away and relies on the true-peak safety limiter instead of turning everything down
+- The equalizer keeps the volume steady: it moves after the bass boost, adds back any loudness it takes away instead of turning everything down
 - Bass boost (a strong, level-aware low boost that eases back as the bass gets louder, plus virtual-bass harmonics and a bass-forward voicing so it is heard on small speakers too), stereo widener, room effect, balance, mono and ReplayGain levelling
 - Crossfade, soft pause and seek, playback speed, sleep timer
 - Song-shape seek bar and visualizer

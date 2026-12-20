@@ -279,7 +279,7 @@ double AuralisDsp::balanceRightGain() const noexcept { return engine_->balance()
 AuralisDsp::~AuralisDsp() = default;
 void AuralisDsp::setEqVolumeMatch(bool enabled) noexcept { eqVolumeMatch_ = enabled; eqMatchDirty_ = true; }
 void AuralisDsp::setVolumeBoostDb(double db) noexcept {
-    volumeBoostDb_ = std::isfinite(db) ? clampd(db, 0.0, 12.0) : 0.0;
+    volumeBoostDb_ = std::isfinite(db) ? clampd(db, 0.0, 15.0) : 0.0;
 }
 double AuralisDsp::eqMatchGainDb() const noexcept { return eqMatchDb_; }
 
@@ -325,7 +325,8 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
     // It adds no delay. (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
     bassBoost_.process(x, frames);
     // Nothing here turns the music down to make room for a boost: peaks above full scale stay intact
-    // in this chain. AudioPipeline limits them once, after everything else.
+    // in this chain, and nothing after it limits them either. The Volume boost reaches 15 dB, so loud music
+    // is expected to clip a little at the top: that is the price of a boost that is heard.
     if (eqMatchDirty_) updateEqMatch();
     const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_);
     if (!processedOnce_) postGain_ = postTarget;
@@ -377,10 +378,9 @@ bool AudioRing::full() const noexcept {
     return head - tail >= kQueueSlots;
 }
 
-AudioPipeline::AudioPipeline(int sampleRate, bool limitPeaks)
-    : dsp_(sampleRate), limitPeaks_(limitPeaks), limiter_(sampleRate) {
-    // The Poweramp-style limiter inside the engine reacts after a peak has passed and clips what
-    // slips through, which made Volume Boost sound harsh. The look-ahead limiter replaces it.
+AudioPipeline::AudioPipeline(int sampleRate) : dsp_(sampleRate) {
+    // No limiter anywhere in the chain: what the Volume boost adds beyond what the No-DVC headroom controls goes
+    // on to the output unchanged. The headroom itself is left exactly as it was.
     dsp_.setLimiter(false);
 }
 bool AudioPipeline::publish(const ControlCommand& c) noexcept {
@@ -483,20 +483,10 @@ int AudioPipeline::processOne() noexcept {
     const std::size_t frames = input_.pop(scratch_.data(), kChunkFrames);
     if (frames == 0) return 0;
     dsp_.process(scratch_.data(), frames);
-    std::size_t ready = frames;
-    // Last stage: peaks are turned down smoothly before they arrive, never cut off after.
-    if (limitPeaks_) ready = limiter_.process(scratch_.data(), scratch_.data(), frames);
-    if (ready == 0) return static_cast<int>(frames);  // all of it went into the limiter's look-ahead
-    const bool queued = output_.push(scratch_.data(), ready);
+    const bool queued = output_.push(scratch_.data(), frames);
     return queued ? static_cast<int>(frames) : -1;
 }
-int AudioPipeline::flushTail() noexcept {
-    if (!limitPeaks_) return 0;
-    if (output_.full()) return -1;
-    const std::size_t tail = limiter_.flush(scratch_.data(), kChunkFrames);
-    if (tail == 0) return 0;
-    return output_.push(scratch_.data(), tail) ? static_cast<int>(tail) : -1;
-}
+int AudioPipeline::flushTail() noexcept { return 0; }  // nothing is held back, so there is no tail
 std::size_t AudioPipeline::dequeueOutput(float* x, std::size_t capacityFrames) noexcept {
     return output_.pop(x, capacityFrames);
 }

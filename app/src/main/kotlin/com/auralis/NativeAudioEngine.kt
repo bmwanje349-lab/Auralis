@@ -25,9 +25,8 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
 
     fun enqueueInput(buffer: ByteBuffer, frames: Int): Boolean = nativeEnqueueInput(handle, buffer, frames)
     fun processOne(): Int = nativeProcessOne(handle)
-    // The output limiter looks a few milliseconds ahead. After the last input has been processed this hands
-    // over what it still holds: frames handed on (0 when nothing was held) or -1 when the output queue is
-    // full and the call should be repeated.
+    // Nothing looks ahead or holds audio back any more, so after the last input has been processed this returns 0.
+    // It stays so that the end of a song is still handled in one place.
     fun flushTail(): Int = nativeFlushTail(handle)
     // Synchronized with close(): the output thread also reads the preloaded song's engine, which
     // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
@@ -48,7 +47,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     @Synchronized fun setMasterGainDb(db: Double) = nativeSetMasterGainDb(handle, db.coerceIn(-30.0, 30.0))
     @Synchronized fun setNoDvcMb(millibels: Int) = nativeSetNoDvcMb(handle, millibels.coerceIn(-1000, 0))
     @Synchronized fun setEqVolumeMatch(enabled: Boolean) = nativeSetEqVolumeMatch(handle, enabled)
-    @Synchronized fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 12.0))
+    @Synchronized fun setVolumeBoostDb(db: Double) = nativeSetVolumeBoostDb(handle, db.coerceIn(0.0, 15.0))
     @Synchronized fun setReplayGainMetadata(tags: ReplayGainTags) = nativeSetReplayGainMetadata(
         handle, tags.albumAvailable, tags.albumGainDb ?: 0.0, tags.albumPeakLinear ?: 0.0,
         tags.trackAvailable, tags.trackGainDb ?: 0.0, tags.trackPeakLinear ?: 0.0

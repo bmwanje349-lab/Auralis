@@ -1,6 +1,7 @@
 package com.auralis
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VolumeScaleTest {
@@ -10,13 +11,25 @@ class VolumeScaleTest {
         assertEquals(0f, VolumeScale.boostDbAt(100), 0f)
     }
 
-    @Test fun twoHundredPercentIsTheWholeBoostAndNothingGoesPastIt() {
-        assertEquals(SoundPresets.MAX_BOOST_DB, VolumeScale.boostDbAt(200), 0.0001f)
-        assertEquals(SoundPresets.MAX_BOOST_DB, VolumeScale.boostDbAt(350), 0.0001f)
+    @Test fun twoHundredPercentIsFifteenDecibelsAndNothingGoesPastIt() {
+        assertEquals(15f, SoundPresets.MAX_BOOST_DB, 0f)
+        assertEquals(15f, VolumeScale.boostDbAt(200), 0.0001f)
+        assertEquals(15f, VolumeScale.boostDbAt(350), 0.0001f)
     }
 
-    @Test fun oneHundredFiftyPercentIsHalfTheBoost() {
-        assertEquals(SoundPresets.MAX_BOOST_DB / 2, VolumeScale.boostDbAt(150), 0.0001f)
+    @Test fun oneHundredFiftyPercentIsNineDecibels() {
+        assertEquals(9f, VolumeScale.boostDbAt(150), 0.0001f)
+    }
+
+    @Test fun theFirstHalfAddsNineDecibelsAndTheSecondHalfSixMore() {
+        assertEquals(4.5f, VolumeScale.boostDbAt(125), 0.0001f)
+        assertEquals(12f, VolumeScale.boostDbAt(175), 0.0001f)
+        assertEquals(9f, VolumeScale.boostDbAt(150) - VolumeScale.boostDbAt(100), 0.0001f)
+        assertEquals(6f, VolumeScale.boostDbAt(200) - VolumeScale.boostDbAt(150), 0.0001f)
+    }
+
+    @Test fun theBoostAlwaysRisesAsThePercentRises() {
+        for (p in 100 until 200) assertTrue(VolumeScale.boostDbAt(p + 1) > VolumeScale.boostDbAt(p))
     }
 
     @Test fun thePhoneVolumeStepMatchesThePercent() {
@@ -35,7 +48,7 @@ class VolumeScaleTest {
 
     @Test fun atFullPhoneVolumeTheBoostFillsOneHundredToTwoHundred() {
         assertEquals(100, VolumeScale.percentOf(15, 15, 0f))
-        assertEquals(150, VolumeScale.percentOf(15, 15, SoundPresets.MAX_BOOST_DB / 2))
+        assertEquals(150, VolumeScale.percentOf(15, 15, 9f))
         assertEquals(200, VolumeScale.percentOf(15, 15, SoundPresets.MAX_BOOST_DB))
     }
 
@@ -45,7 +58,7 @@ class VolumeScaleTest {
 
     @Test fun aSystemWithNoVolumeStepsReadsZero() {
         assertEquals(0, VolumeScale.percentOf(0, 0, 5f))
-        assertEquals(0f, VolumeScale.keyStepDb(0), 0f)
+        assertEquals(0f, VolumeScale.keyStepPercent(0), 0f)
     }
 
     @Test fun volumeUpPressesFillTheBoostInTheSameNumberOfStepsAsThePhone() {
@@ -53,6 +66,15 @@ class VolumeScaleTest {
         repeat(15) { boost = VolumeScale.steppedBoostDb(boost, true, 15) }
         assertEquals(SoundPresets.MAX_BOOST_DB, boost, 0.0001f)
         assertEquals(SoundPresets.MAX_BOOST_DB, VolumeScale.steppedBoostDb(boost, true, 15), 0.0001f)
+    }
+
+    @Test fun volumeUpPressesFollowTheSameTwoStretchesAsTheSlider() {
+        var boost = 0f
+        repeat(15) { press ->
+            boost = VolumeScale.steppedBoostDb(boost, true, 15)
+            val percent = 100f + (press + 1) * 100f / 15f
+            assertEquals(VolumeScale.boostDbAt(Math.round(percent)), boost, 0.1f)
+        }
     }
 
     @Test fun volumeDownPressesTakeTheBoostBackToZeroAndStopThere() {

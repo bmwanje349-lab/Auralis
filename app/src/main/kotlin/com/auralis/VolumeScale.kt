@@ -7,20 +7,42 @@ import kotlin.math.roundToInt
  * One volume scale from 0 to 200 percent, like the volume on the phone but with room to go louder.
  *
  * 0 to 100 percent is the phone's music volume and nothing else. From 100 to 200 percent the phone stays at full
- * volume and the Volume boost gain rises from 0 dB to [SoundPresets.MAX_BOOST_DB]: the same boost that used to have
- * its own slider in the effects page. So 150 percent is half of the boost. The boost only exists while the phone is
- * at full volume.
+ * volume and the Volume boost gain rises in two stretches: 100 to 150 percent adds the first [HALFWAY_BOOST_DB]
+ * (9 dB, a jump that is heard straight away) and 150 to 200 percent adds the rest, up to [SoundPresets.MAX_BOOST_DB]
+ * (6 dB more, 15 dB in all). Nothing turns the boosted music back down: what goes past what the No-DVC headroom
+ * controls is passed on as it is, so some clipping and harshness is expected near the top. The boost only exists
+ * while the phone is at full volume.
  */
 internal object VolumeScale {
     const val FULL_PERCENT = 100
+    const val HALFWAY_PERCENT = 150
     const val MAX_PERCENT = 200
+
+    /** The boost gain reached at [HALFWAY_PERCENT]; the rest of [SoundPresets.MAX_BOOST_DB] comes after it. */
+    const val HALFWAY_BOOST_DB = 9f
 
     /** Colour of the slider and the volume label above 100 percent. */
     val BOOST_COLOR: Int = 0xFFFF9F0A.toInt()
 
+    private const val FIRST_STRETCH_PERCENT = (HALFWAY_PERCENT - FULL_PERCENT).toFloat()
+    private const val SECOND_STRETCH_PERCENT = (MAX_PERCENT - HALFWAY_PERCENT).toFloat()
+    private const val SECOND_STRETCH_DB = SoundPresets.MAX_BOOST_DB - HALFWAY_BOOST_DB
+
     /** The boost gain at [percent] of the scale: none up to 100 percent. */
-    fun boostDbAt(percent: Int): Float =
-        (percent.coerceIn(FULL_PERCENT, MAX_PERCENT) - FULL_PERCENT) / 100f * SoundPresets.MAX_BOOST_DB
+    fun boostDbAt(percent: Int): Float = boostDbAtPercent(percent.toFloat())
+
+    private fun boostDbAtPercent(percent: Float): Float {
+        val p = percent.coerceIn(FULL_PERCENT.toFloat(), MAX_PERCENT.toFloat())
+        return if (p <= HALFWAY_PERCENT) (p - FULL_PERCENT) / FIRST_STRETCH_PERCENT * HALFWAY_BOOST_DB
+        else HALFWAY_BOOST_DB + (p - HALFWAY_PERCENT) / SECOND_STRETCH_PERCENT * SECOND_STRETCH_DB
+    }
+
+    /** Where a boost gain sits on the 100 to 200 percent stretch: the other way round from [boostDbAt]. */
+    private fun percentAtBoost(boostDb: Float): Float {
+        val db = boostDb.coerceIn(0f, SoundPresets.MAX_BOOST_DB)
+        return if (db <= HALFWAY_BOOST_DB) FULL_PERCENT + db / HALFWAY_BOOST_DB * FIRST_STRETCH_PERCENT
+        else HALFWAY_PERCENT + (db - HALFWAY_BOOST_DB) / SECOND_STRETCH_DB * SECOND_STRETCH_PERCENT
+    }
 
     /** The phone volume step that stands for [percent] (0 to 100) when the phone has [systemMax] steps. */
     fun systemIndexAt(percent: Int, systemMax: Int): Int =
@@ -30,16 +52,16 @@ internal object VolumeScale {
     fun percentOf(systemIndex: Int, systemMax: Int, boostDb: Float): Int {
         if (systemMax <= 0) return 0
         if (systemIndex < systemMax) return (systemIndex * 100f / systemMax).roundToInt().coerceIn(0, FULL_PERCENT - 1)
-        val over = (boostDb / SoundPresets.MAX_BOOST_DB * 100f).roundToInt().coerceIn(0, 100)
-        return FULL_PERCENT + over
+        return percentAtBoost(boostDb).roundToInt().coerceIn(FULL_PERCENT, MAX_PERCENT)
     }
 
-    /** One press of a volume button past full volume is as big as one step of the phone volume. */
-    fun keyStepDb(systemMax: Int): Float = if (systemMax <= 0) 0f else SoundPresets.MAX_BOOST_DB / systemMax
+    /** One press of a volume button past full volume is as big as one step of the phone volume, on the percent scale. */
+    fun keyStepPercent(systemMax: Int): Float = if (systemMax <= 0) 0f else (MAX_PERCENT - FULL_PERCENT) / systemMax.toFloat()
 
     fun steppedBoostDb(current: Float, up: Boolean, systemMax: Int): Float {
         val max = SoundPresets.MAX_BOOST_DB
-        val next = current + if (up) keyStepDb(systemMax) else -keyStepDb(systemMax)
+        val step = keyStepPercent(systemMax)
+        val next = boostDbAtPercent(percentAtBoost(current) + if (up) step else -step)
         return when {
             next > max - 0.05f -> max
             next < 0.05f -> 0f

@@ -170,31 +170,49 @@ int main() {
         check(std::fabs(drain.back()) == 0.0f, "room effect fades fully out when switched off");
     }
     {
-        // Output limiter: nothing above the -0.5 dBFS ceiling, and no more turning down than that needs.
-        AudioPipeline pipeline(kRate);
-        pipeline.setVolumeBoostDb(12.0);
-        pipeline.setBassBoost(true, 1.0);
-        pipeline.setStereoWide(true, 100.0);
-        auto loud = music(0.97, 1.0);
-        std::vector<float> out(2048);
-        double top = 0.0;
-        std::size_t total = 0;
-        const auto take = [&]() {
-            for (std::size_t got; (got = pipeline.dequeueOutput(out.data(), 1024)) > 0;) {
-                total += got;
-                for (std::size_t i = 0; i < got * 2; ++i) top = std::max(top, static_cast<double>(std::fabs(out[i])));
+        // No output limiter: a boost comes out exactly as big as its gain says, peaks past full scale included, and
+        // nothing is held back, so the stream keeps its length without a tail.
+        const double boosts[] = {9.0, 15.0};
+        for (double boost : boosts) {
+            AudioPipeline pipeline(kRate);
+            pipeline.setVolumeBoostDb(boost);
+            const std::size_t total = kRate / 2;
+            std::vector<float> in(2 * 1024), got(2 * 1024);
+            std::vector<float> all;
+            const auto take = [&]() { for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n); };
+            for (std::size_t at = 0; at < total; at += 1024) {
+                const std::size_t n = std::min<std::size_t>(1024, total - at);
+                for (std::size_t i = 0; i < n; ++i) { in[2 * i] = 0.5f; in[2 * i + 1] = -0.5f; }
+                pipeline.enqueueInput(in.data(), n);
+                pipeline.processOne();
+                take();
             }
-        };
-        for (std::size_t at = 0; at < loud.size() / 2; at += 576) {
-            const std::size_t n = std::min<std::size_t>(576, loud.size() / 2 - at);
-            pipeline.enqueueInput(&loud[at * 2], n);
+            check(pipeline.flushTail() == 0, "nothing is held back at the end of a stream");
+            take();
+            const double expected = 0.5 * std::pow(10.0, boost / 20.0);
+            const double settled = all[2 * (total - 2000)];
+            check(all.size() / 2 == total, "the boosted stream keeps its length", static_cast<double>(all.size() / 2));
+            check(std::fabs(settled - expected) < 0.002, boost == 9.0 ? "a 9 dB boost is exactly 9 dB" : "a 15 dB boost is exactly 15 dB", settled);
+            if (boost == 15.0) check(settled > 1.0, "peaks past full scale are passed on, not limited", settled);
+        }
+    }
+    {
+        // The most boost there is: asking for more than 15 dB gives 15 dB.
+        AudioPipeline pipeline(kRate);
+        pipeline.setVolumeBoostDb(40.0);
+        const std::size_t total = kRate / 2;
+        std::vector<float> in(2 * 1024), got(2 * 1024);
+        std::vector<float> all;
+        const auto take = [&]() { for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n); };
+        for (std::size_t at = 0; at < total; at += 1024) {
+            const std::size_t n = std::min<std::size_t>(1024, total - at);
+            for (std::size_t i = 0; i < n; ++i) { in[2 * i] = 0.1f; in[2 * i + 1] = -0.1f; }
+            pipeline.enqueueInput(in.data(), n);
             pipeline.processOne();
             take();
         }
-        pipeline.flushTail();
-        take();
-        check(total == loud.size() / 2, "the limiter's look-ahead is handed back: the stream keeps its length", static_cast<double>(total));
-        check(top <= 0.9441 && top > 0.8, "heavy boosts stay under the -0.5 dBFS ceiling without being turned down more than needed", top);
+        const double settled = all[2 * (total - 2000)];
+        check(std::fabs(settled - 0.1 * std::pow(10.0, 15.0 / 20.0)) < 0.001, "the Volume boost stops at 15 dB", settled);
     }
     {
         AudioPipeline pipeline(kRate);
