@@ -167,13 +167,21 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
                 s is DetailSource.Smart && s.list == SmartList.WITH_LYRICS -> "Songs appear here as their lyrics are found."
                 else -> "Songs will appear here as you listen."
             }
-            headerBox.add(app.emptyState(R.drawable.ic_note, "Nothing here yet", hint))
+            if (s is DetailSource.Playlist) {
+                headerBox.add(app.emptyState(R.drawable.ic_note, "No songs yet",
+                    "Add songs from your library. You can also use the ⋮ menu on any song and choose “Add to playlist”.",
+                    "Add songs") { app.addSongsTo(s.name) })
+            } else headerBox.add(app.emptyState(R.drawable.ic_note, "Nothing here yet", hint))
             return
         }
         headerBox.add(app.row {
             add(app.pillButton("Play", R.drawable.ic_play, true) { app.play(tracks(), 0, false) }, 0, dp(48), 1f, right = 5)
             add(app.pillButton("Shuffle", R.drawable.ic_shuffle, false) { app.shuffle(tracks()) }, 0, dp(48), 1f, left = 5)
         }, left = 20, right = 20, top = 18, bottom = 10)
+        if (s is DetailSource.Playlist) {
+            headerBox.add(app.pillButton("Add songs", R.drawable.ic_add, false) { app.addSongsTo(s.name) },
+                MATCH, app.dp(46), left = 20, right = 20, bottom = 8)
+        }
         if (s is DetailSource.Group && s.kind == GroupKind.ARTIST) {
             headerBox.add(app.pillButton("Latest songs and hits online", R.drawable.ic_chart, false) {
                 app.openOnlineArtist(0L, title())
@@ -200,6 +208,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
         }
         val s = source
         if (s is DetailSource.Playlist) {
+            items.add(MenuItem(R.drawable.ic_add, "Add songs") { app.addSongsTo(s.name) })
             if (songs.size > 1) items.add(MenuItem(R.drawable.ic_drag, "Change the order") { app.reorderPlaylist(s.name) })
             items.add(MenuItem(R.drawable.ic_edit, "Rename playlist") {
                 app.renamePlaylist(s.name) { s.name = it; headerSignature = ""; refresh() }

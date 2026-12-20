@@ -140,9 +140,16 @@ internal fun MainActivity.addToPlaylist(tracks: List<MusicTrack>) {
     sheets.menu("Add to playlist", songCount(tracks.size), null, items)
 }
 
+/** Opens the page for choosing songs from the library to put into this playlist. */
+internal fun MainActivity.addSongsTo(playlist: String) {
+    sheets.closeAll()
+    push(AddSongsScreen(this, playlist))
+}
+
 internal fun MainActivity.playlistMenu(name: String) {
     val songs = playlists.trackIds(name).mapNotNull { Library.data.byId[it] }
     sheets.menu(name, songCount(songs.size), null, listOf(
+        MenuItem(R.drawable.ic_add, "Add songs") { addSongsTo(name) },
         MenuItem(R.drawable.ic_play, "Play") { play(songs, 0, false) },
         MenuItem(R.drawable.ic_shuffle, "Shuffle") { shuffle(songs) },
         MenuItem(R.drawable.ic_queue, "Add to queue") { queueTracks(songs, false) },
