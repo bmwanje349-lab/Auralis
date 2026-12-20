@@ -222,15 +222,16 @@ internal fun Context.sectionTitle(title: String, action: String? = null, onActio
     }, WRAP, WRAP)
 }
 
-internal fun Context.emptyState(iconRes: Int, title: String, detail: String, action: String? = null,
+/** [iconRes] may be null for a plain empty state: just the words, with no symbol above them. */
+internal fun Context.emptyState(iconRes: Int?, title: String, detail: String, action: String? = null,
                                 onAction: () -> Unit = {}): LinearLayout = column {
     gravity = Gravity.CENTER_HORIZONTAL
-    setPadding(dp(36), dp(56), dp(36), dp(40))
-    add(icon(iconRes, Theme.c.accent).apply {
+    setPadding(dp(36), dp(if (iconRes != null) 56 else 32), dp(36), dp(40))
+    if (iconRes != null) add(icon(iconRes, Theme.c.accent).apply {
         background = box(alpha(Theme.c.accent, 30), 36)
         setPadding(dp(20), dp(20), dp(20), dp(20))
     }, dp(72), dp(72))
-    add(text(title, 18f, Theme.c.text, 760).apply { gravity = Gravity.CENTER }, top = 20)
+    add(text(title, 18f, Theme.c.text, 760).apply { gravity = Gravity.CENTER }, top = if (iconRes != null) 20 else 0)
     if (detail.isNotEmpty()) add(text(detail, 14f, Theme.c.muted).apply { gravity = Gravity.CENTER }, top = 8)
     if (action != null) add(pillButton(action, null, true, onAction), WRAP, WRAP, top = 22)
 }

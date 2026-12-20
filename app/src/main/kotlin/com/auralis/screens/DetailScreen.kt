@@ -172,7 +172,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
                 else -> "Songs will appear here as you listen."
             }
             if (s is DetailSource.Playlist) {
-                headerBox.add(app.emptyState(R.drawable.ic_note, "No songs yet", "",
+                headerBox.add(app.emptyState(null, "No songs yet", "",
                     "Add songs") { app.addSongsTo(s.name) })
             } else headerBox.add(app.emptyState(R.drawable.ic_note, "Nothing here yet", hint))
             return
