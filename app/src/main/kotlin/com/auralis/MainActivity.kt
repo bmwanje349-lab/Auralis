@@ -135,6 +135,7 @@ class MainActivity : Activity() {
             mini.tick()
             previewBar.tick()
             nowPlaying.tick()
+            syncVolume()
             main.postDelayed(this, 200L)
         }
     }
@@ -710,9 +711,27 @@ class MainActivity : Activity() {
     internal fun versionName(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
         .getOrNull() ?: ""
 
+    /** Set while the volume sheet is open, so that it follows the volume wherever it is changed. */
+    internal var volumeListener: ((Int) -> Unit)? = null
+    private var volumeShown = -1
+
     /** Shows the new volume wherever it is on screen. */
     internal fun volumeChanged() {
+        val now = volumePercent()
+        volumeShown = now
         if (::nowPlaying.isInitialized) nowPlaying.updateVolume()
+        volumeListener?.invoke(now)
+    }
+
+    /**
+     * The volume can change from anywhere: the phone's buttons or its volume panel, another app, the boost. Every tick
+     * looks at the real volume, so the volume button on the playback page and the volume sheet always show what is
+     * playing. The boost is also taken off here when the phone volume is below full, in case that change was not
+     * announced.
+     */
+    private fun syncVolume() {
+        service?.dropBoostBelowFullVolume()
+        if (volumePercent() != volumeShown) volumeChanged()
     }
 
     private var volumeKeyUsed = false
@@ -864,6 +883,7 @@ class MainActivity : Activity() {
             recreate()
             return
         }
+        volumeShown = -1  // the first tick shows the volume as it is now, whatever changed while the app was away
         main.removeCallbacks(ticker)
         main.post(ticker)
         // The media observer only lives as long as this activity. Songs added while it was gone (the music kept

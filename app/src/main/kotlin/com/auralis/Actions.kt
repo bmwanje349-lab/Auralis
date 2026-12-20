@@ -321,7 +321,7 @@ internal fun MainActivity.speedSheet() {
 /** The volume on a scale of 0 to 200 percent: the phone's volume up to 100, then the Volume boost. */
 internal fun MainActivity.volumeSheet() {
     if (service == null) return
-    sheets.show(onClose = { volumeChanged() }) { _ ->
+    sheets.show(onClose = { volumeListener = null; volumeChanged() }) { _ ->
         setPadding(dp(22), 0, dp(22), dp(18))
         val percent = text("", 30f, Theme.c.text, 800, 1)
         val note = text("", 13f, Theme.c.muted, 500, 2)
@@ -337,10 +337,18 @@ internal fun MainActivity.volumeSheet() {
         val slider = SliderView(this@volumeSheet, 0, VolumeScale.MAX_PERCENT, volumePercent(), { v ->
             setVolumePercent(v)
             showValue(v)
-        })
+        }, onDone = { volumeChanged() })  // when the finger lifts, show where the phone volume really settled
         slider.splitAt = VolumeScale.FULL_PERCENT
         add(slider, top = 8)
         showValue(volumePercent())
+        // The phone's buttons, its volume panel and other apps change the volume too: the slider follows them.
+        // A finger on the slider wins while it is there.
+        volumeListener = { now ->
+            if (!slider.touching) {
+                slider.value = now
+                showValue(now)
+            }
+        }
     }
 }
 

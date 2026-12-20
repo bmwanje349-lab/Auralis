@@ -71,6 +71,10 @@ internal class SliderView(
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var dragging = false
+
+    /** True while a finger is on the slider, so that something else moving the value does not fight it. */
+    var touching = false
+        private set
     var value = initial.coerceIn(min, max)
         set(v) { field = v.coerceIn(min, max); invalidate() }
 
@@ -130,7 +134,7 @@ internal class SliderView(
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!isEnabled) return false
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; dragging = false }
+            MotionEvent.ACTION_DOWN -> { downX = e.x; dragging = false; touching = true }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging && abs(e.x - downX) > slop / 2) {
                     dragging = true
@@ -138,8 +142,8 @@ internal class SliderView(
                 }
                 if (dragging) move(e.x)
             }
-            MotionEvent.ACTION_UP -> { move(e.x); dragging = false; invalidate(); onDone() }
-            MotionEvent.ACTION_CANCEL -> { if (dragging) onDone(); dragging = false; invalidate() }
+            MotionEvent.ACTION_UP -> { move(e.x); dragging = false; touching = false; invalidate(); onDone() }
+            MotionEvent.ACTION_CANCEL -> { val was = dragging; dragging = false; touching = false; invalidate(); if (was) onDone() }
         }
         return true
     }
