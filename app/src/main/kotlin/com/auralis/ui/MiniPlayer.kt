@@ -20,8 +20,10 @@ internal class MiniPlayer(private val app: MainActivity) {
     private val play = app.iconButton(R.drawable.ic_play, "Play", Theme.c.text, 46, 24) { app.togglePlayback() }
     private val next = app.iconButton(R.drawable.ic_next, "Next", Theme.c.text, 46, 22) { app.service?.skipToNext() }
     // The small x in the upper right corner: closes the player (music stops, the mini player goes away).
-    private val close = app.iconButton(R.drawable.ic_close, "Close the player", Theme.c.muted, 26, 12,
-        background = alpha(Theme.c.text, 16)) { app.service?.dismissPlayer() }
+    // The cross only fills about half of its drawing box, so a 20 dp box shows a cross of about 10 dp.
+    private val close = app.iconButton(R.drawable.ic_close, "Close the player", Theme.c.muted, 26, 20) {
+        app.service?.dismissPlayer()
+    }
     private var shownUri: Uri? = null
     private var tint = Theme.c.accent
     private var progress = 0f
@@ -39,7 +41,7 @@ internal class MiniPlayer(private val app: MainActivity) {
         view.visibility = View.GONE
         view.elevation = app.dpf(8f)
         val row = app.row {
-            setPadding(dp(10), dp(9), dp(14), dp(9))
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             add(art, dp(48), dp(48), right = 12)
             add(app.column {
                 add(title)
@@ -50,8 +52,8 @@ internal class MiniPlayer(private val app: MainActivity) {
         }
         view.addView(row, FrameLayout.LayoutParams(MATCH, WRAP))
         view.addView(close, FrameLayout.LayoutParams(app.dp(26), app.dp(26), Gravity.TOP or Gravity.END).apply {
-            topMargin = app.dp(3)
-            rightMargin = app.dp(4)
+            topMargin = app.dp(1)
+            rightMargin = app.dp(1)
         })
         view.addView(line, FrameLayout.LayoutParams(MATCH, app.dp(3), Gravity.BOTTOM).apply {
             leftMargin = app.dp(16)
