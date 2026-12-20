@@ -80,6 +80,9 @@ class PlaybackService : Service() {
     private val listeners = ArrayList<() -> Unit>()
     private var orderSeed = 0.0
     @Volatile private var speed = 1.0f
+    // When the song first left normal speed: sound handed to the output before then may hold samples above full scale.
+    @Volatile private var speedClipFrom = 0L
+    private var speedApplyPending: Runnable? = null
     private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
     /** How far the request may be corrected: a bigger "correction" is a bad reading, not a bad phone. */
     private val speedTrimRange = 0.88f..1.14f
@@ -375,10 +378,30 @@ class PlaybackService : Service() {
     fun playbackSpeed(): Float = speed
 
     fun setPlaybackSpeed(value: Float) {
+        val before = speed
         speed = value.coerceIn(0.5f, 2.0f)
         Prefs(this).speed = speed
         resetSpeedMeter()
-        outputTrack?.let { applySpeed(it) }
+        speedApplyPending?.let { main.removeCallbacks(it) }
+        speedApplyPending = null
+        // From now on every block is cut at full scale before it is written (see writeBlock). The stretcher is switched
+        // on only once the sound written earlier, which was not cut, has played out of the output's buffer.
+        if (before == 1.0f && speed != 1.0f) speedClipFrom = SystemClock.elapsedRealtime()
+        val track = outputTrack
+        if (track != null) {
+            val wait = if (speed == 1.0f || !isPlaying()) 0L else
+                speedClipFrom + OutputRules.queuedAudioMs(track.bufferSizeInFrames, track.sampleRate) - SystemClock.elapsedRealtime()
+            if (wait > 0L) {
+                val later = Runnable {
+                    speedApplyPending = null
+                    outputTrack?.let { applySpeed(it) }
+                }
+                speedApplyPending = later
+                main.postDelayed(later, wait)
+            } else {
+                applySpeed(track)
+            }
+        }
         refreshControls()
     }
 
@@ -1457,6 +1480,9 @@ class PlaybackService : Service() {
             }
             block.position(0)
             block.limit(frames * 8)
+            // Any speed but normal goes through Android's time stretcher, which turns a sample above full scale into a
+            // crack. Normal speed is left exactly as it was.
+            if (speed != 1.0f) OutputRules.clipToFullScale(block, frames * 2)
             spectrum.push(block, frames, outputBytesWritten / 8L)
             var bytesRemaining = frames * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
