@@ -19,6 +19,10 @@ constexpr int kMaxCustomEqBands = 64;
 constexpr int kMaxEqBands = kReservedEqBands + kMaxCustomEqBands;
 constexpr int kChunkFrames = 1024;
 constexpr int kQueueSlots = 8;
+// The queue in front of the DSP holds decoded audio that has not been processed yet, so it can be deep without
+// delaying any change of sound setting (the equalizer is applied after it). Over a second of decoded music waits
+// here, so a stall in decoding (the phone busy with another app or the network) is covered without a gap.
+constexpr int kInputQueueSlots = 48;
 
 enum class EqFilterType : int { LowPass = 0, HighPass = 1, BandPass = 2, Peaking = 3, LowShelf = 4, HighShelf = 5 };
 
@@ -170,7 +174,7 @@ private:
 // Lock-free single-producer/single-consumer queue. Storage is allocated once during engine setup.
 class AudioRing {
 public:
-    AudioRing();
+    explicit AudioRing(std::uint32_t slots = static_cast<std::uint32_t>(kQueueSlots));
     bool push(const float* interleaved, std::size_t frames) noexcept;
     std::size_t pop(float* interleaved, std::size_t capacityFrames) noexcept;
     bool empty() const noexcept;
@@ -181,7 +185,8 @@ private:
         std::uint32_t frames = 0;
         std::uint32_t readOffsetFrames = 0;
     };
-    std::array<Slot, kQueueSlots> slots_{};
+    std::uint32_t capacity_;
+    std::vector<Slot> slots_;
     alignas(64) std::atomic<std::uint32_t> head_{0};
     alignas(64) std::atomic<std::uint32_t> tail_{0};
 };

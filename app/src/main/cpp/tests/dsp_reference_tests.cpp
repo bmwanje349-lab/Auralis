@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 using namespace auralis;
 
@@ -220,6 +221,19 @@ int main() {
     check(ring.pop(rest,2)==2 && near(rest[0],0.3,1e-6) && near(rest[1],-0.2,1e-6) &&
           near(rest[2],0.4,1e-6) && near(rest[3],-0.3,1e-6),"Audio ring preserves and returns unread tail");
     check(ring.empty(),"Audio ring empties only after the whole block is consumed");
+
+    {
+        // The queue in front of the DSP is deep (a stall in decoding must not reach the speaker), the one behind it is not
+        // (a change of sound setting must be heard soon).
+        AudioPipeline deepInput(48000);
+        std::vector<float> chunk(2 * kChunkFrames, 0.0f);
+        int accepted = 0;
+        while (accepted < 200 && deepInput.enqueueInput(chunk.data(), kChunkFrames)) ++accepted;
+        check(accepted == kInputQueueSlots, "The queue in front of the DSP holds over a second of decoded audio");
+        int processed = 0;
+        while (deepInput.processOne() > 0) ++processed;
+        check(processed == kQueueSlots, "The queue behind the DSP stays short, so sound settings are heard soon");
+    }
 
     AudioPipeline pipeline(48000);
     pipeline.setStereoWide(true,100.0);

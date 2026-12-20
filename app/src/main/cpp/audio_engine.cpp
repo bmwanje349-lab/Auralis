@@ -343,13 +343,13 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
     reverb_.process(x, frames);
 }
 
-AudioRing::AudioRing() = default;
+AudioRing::AudioRing(std::uint32_t slots) : capacity_(slots > 0 ? slots : 1), slots_(capacity_) {}
 bool AudioRing::push(const float* x, std::size_t frames) noexcept {
     if (x == nullptr || frames == 0 || frames > kChunkFrames) return false;
     const std::uint32_t head = head_.load(std::memory_order_relaxed);
     const std::uint32_t tail = tail_.load(std::memory_order_acquire);
-    if (head - tail >= kQueueSlots) return false;
-    Slot& slot = slots_[head % kQueueSlots];
+    if (head - tail >= capacity_) return false;
+    Slot& slot = slots_[head % capacity_];
     std::copy_n(x, frames * 2, slot.samples.data());
     slot.frames = static_cast<std::uint32_t>(frames);
     slot.readOffsetFrames = 0;
@@ -361,7 +361,7 @@ std::size_t AudioRing::pop(float* x, std::size_t capacityFrames) noexcept {
     const std::uint32_t tail = tail_.load(std::memory_order_relaxed);
     const std::uint32_t head = head_.load(std::memory_order_acquire);
     if (tail == head) return 0;
-    Slot& slot = slots_[tail % kQueueSlots];
+    Slot& slot = slots_[tail % capacity_];
     const std::size_t remaining = static_cast<std::size_t>(slot.frames - slot.readOffsetFrames);
     const std::size_t frames = std::min(remaining, capacityFrames);
     std::copy_n(slot.samples.data() + static_cast<std::size_t>(slot.readOffsetFrames) * 2, frames * 2, x);
@@ -375,10 +375,11 @@ bool AudioRing::empty() const noexcept {
 bool AudioRing::full() const noexcept {
     const std::uint32_t head = head_.load(std::memory_order_acquire);
     const std::uint32_t tail = tail_.load(std::memory_order_acquire);
-    return head - tail >= kQueueSlots;
+    return head - tail >= capacity_;
 }
 
-AudioPipeline::AudioPipeline(int sampleRate) : dsp_(sampleRate) {
+AudioPipeline::AudioPipeline(int sampleRate)
+    : input_(static_cast<std::uint32_t>(kInputQueueSlots)), dsp_(sampleRate) {
     // No limiter anywhere in the chain: what the Volume boost adds beyond what the No-DVC headroom controls goes
     // on to the output unchanged. The headroom itself is left exactly as it was.
     dsp_.setLimiter(false);

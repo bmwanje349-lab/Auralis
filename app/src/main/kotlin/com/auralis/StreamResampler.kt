@@ -42,7 +42,12 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
         }
     }
 
-    fun push(l: Float, r: Float, sink: (Float, Float) -> Unit) {
+    /** Where resampled frames go. A plain interface, so no number is boxed for every frame. */
+    interface Sink {
+        fun put(l: Float, r: Float)
+    }
+
+    fun push(l: Float, r: Float, sink: Sink) {
         if (count == bufL.size) {
             val drop = pos.toInt() - HALF + 1
             if (drop > 0) {
@@ -74,7 +79,7 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
                 accL += c * bufL[base + k]
                 accR += c * bufR[base + k]
             }
-            sink(accL, accR)
+            sink.put(accL, accR)
             pos += step
         }
     }

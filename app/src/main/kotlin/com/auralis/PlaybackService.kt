@@ -1203,8 +1203,7 @@ class PlaybackService : Service() {
             reader.inUse.release()
             return
         }
-        val staging = ByteBuffer.allocateDirect(1024 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
-        var stagedFrames = 0
+        val stager = FrameStager(s)
         var inputEos = start.inputEos
         var outputEos = false
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -1218,14 +1217,12 @@ class PlaybackService : Service() {
         var resampler: StreamResampler? =
             if (decoderRate != s.sampleRate) StreamResampler(decoderRate, s.sampleRate) else null
 
-        fun publishStaging() {
-            if (stagedFrames == 0) return
-            staging.position(0)
-            staging.limit(stagedFrames * 2 * 4)
-            val engine = s.engine ?: return
-            while (s.running.get() && !engine.enqueueInput(staging, stagedFrames)) Thread.sleep(4)
-            staging.clear()
-            stagedFrames = 0
+        // The format only changes when the decoder says so (INFO_OUTPUT_FORMAT_CHANGED below), so it is read once here
+        // instead of building a new MediaFormat for every buffer.
+        runCatching {
+            val first = decoder.outputFormat
+            pcmEncoding = first.integerOr(MediaFormat.KEY_PCM_ENCODING, pcmEncoding)
+            actualChannels = first.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
         }
 
         try {
@@ -1238,9 +1235,6 @@ class PlaybackService : Service() {
                     outputIndex >= 0 -> {
                         val output = decoder.getOutputBuffer(outputIndex)
                         if (output != null && info.size > 0) {
-                            val outputFormat = decoder.outputFormat
-                            pcmEncoding = outputFormat.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                            actualChannels = outputFormat.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
                             if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
                             var offset = info.offset
                             var size = info.size
@@ -1259,7 +1253,7 @@ class PlaybackService : Service() {
                                 output.position(offset)
                                 output.limit(offset + size)
                                 convertPcmToStereo(output.slice().order(ByteOrder.LITTLE_ENDIAN), pcmEncoding, actualChannels,
-                                    staging, { stagedFrames = it }, { publishStaging() }, s, resampler)
+                                    stager, s, resampler)
                             }
                         }
                         if (info.size > 0) decodedUpToMs = info.presentationTimeUs / 1000L
@@ -1279,7 +1273,7 @@ class PlaybackService : Service() {
                     }
                 }
             }
-            publishStaging()
+            stager.flush()
         } catch (t: Throwable) {
             // Stop requests and codec shutdown can interrupt dequeue operations.
             // Damage in the last seconds of a file (common in downloads) just ends the song normally.
@@ -1315,36 +1309,45 @@ class PlaybackService : Service() {
         }
     }
 
+    /**
+     * Collects decoded frames into blocks of up to 1024 and hands each block to the DSP. Nothing is allocated per
+     * sample: this runs 44,100 times a second or more on the audio side, and garbage made here shows up as pauses there.
+     */
+    private inner class FrameStager(private val s: PlaybackSession) : StreamResampler.Sink {
+        private val staging = ByteBuffer.allocateDirect(1024 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
+        var frames = 0
+            private set
+
+        override fun put(l: Float, r: Float) {
+            staging.putFloat(l)
+            staging.putFloat(r)
+            if (++frames == 1024) flush()
+        }
+
+        fun flush() {
+            if (frames == 0) return
+            val engine = s.engine
+            if (engine != null) {
+                staging.position(0)
+                staging.limit(frames * 2 * 4)
+                while (s.running.get() && !engine.enqueueInput(staging, frames)) Thread.sleep(4)
+            }
+            staging.clear()
+            frames = 0
+        }
+    }
+
     private fun convertPcmToStereo(
         pcm: ByteBuffer,
         encoding: Int,
         channels: Int,
-        staging: ByteBuffer,
-        setFrameCount: (Int) -> Unit,
-        flush: () -> Unit,
+        stager: FrameStager,
         s: PlaybackSession,
         resampler: StreamResampler?
     ) {
-        val bytesPerSample = when (encoding) {
-            AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
-            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
-            AudioFormat.ENCODING_PCM_8BIT -> 1
-            else -> 2
-        }
-        val bytesPerFrame = bytesPerSample * channels
+        val bytesPerFrame = pcmBytesPerSample(encoding) * channels
         val frameCount = pcm.remaining() / bytesPerFrame
-        var framesInChunk = 0
-        val put: (Float, Float) -> Unit = { l, r ->
-            staging.putFloat(l)
-            staging.putFloat(r)
-            framesInChunk++
-            if (framesInChunk == 1024) {
-                setFrameCount(1024)
-                flush()
-                framesInChunk = 0
-            }
-        }
-        repeat(frameCount) {
+        for (frame in 0 until frameCount) {
             val left = readPcmSample(pcm, encoding)
             var l = left
             var r = if (channels >= 2) readPcmSample(pcm, encoding) else left
@@ -1359,13 +1362,10 @@ class PlaybackService : Service() {
                 l = (l + centre) * 0.586f
                 r = (r + centre) * 0.586f
             }
-            if (resampler == null) put(l, r) else resampler.push(l, r, put)
+            if (resampler == null) stager.put(l, r) else resampler.push(l, r, stager)
         }
-        setFrameCount(framesInChunk)
-        if (framesInChunk > 0 && s.running.get()) {
-            // The converter is called once per output buffer. Flush the partial block now.
-            flush()
-        }
+        // The converter is called once per output buffer. Flush the partial block now.
+        if (stager.frames > 0 && s.running.get()) stager.flush()
     }
 
     private fun pcmBytesPerSample(encoding: Int): Int = when (encoding) {
