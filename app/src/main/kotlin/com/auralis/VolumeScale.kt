@@ -88,17 +88,12 @@ internal fun MainActivity.volumeKey(up: Boolean): Boolean {
     if (max <= 0) return false
     val atFull = audio.getStreamVolume(AudioManager.STREAM_MUSIC) >= max
     val boost = current.sound.boostDb
-    when {
-        up && atFull && boost >= SoundPresets.MAX_BOOST_DB - 0.001f -> {
-            toast("Volume 200% is the loudest")
-            return true
-        }
-        up && atFull || !up && boost > 0f -> {
-            current.sound.boostDb = VolumeScale.steppedBoostDb(boost, up, max)
-            current.soundChanged(SoundPart.OUTPUT)
-            toast("Volume ${volumePercent()}%" + if (current.sound.boostDb > 0f) " · boosted" else "")
-            return true
-        }
+    if (up && atFull || !up && boost > 0f) {
+        // At 200% another press changes nothing and shows the same message again.
+        current.sound.boostDb = VolumeScale.steppedBoostDb(boost, up, max)
+        if (current.sound.boostDb != boost) current.soundChanged(SoundPart.OUTPUT)
+        toast("Volume ${volumePercent()}%" + if (current.sound.boostDb > 0f) " · boosted" else "")
+        return true
     }
     return false
 }
