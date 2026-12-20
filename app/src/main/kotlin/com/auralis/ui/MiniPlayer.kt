@@ -21,7 +21,8 @@ internal class MiniPlayer(private val app: MainActivity) {
     private val next = app.iconButton(R.drawable.ic_next, "Next", Theme.c.text, 46, 22) { app.service?.skipToNext() }
     // The small x in the upper right corner: closes the player (music stops, the mini player goes away).
     // The cross only fills about half of its drawing box, so a 20 dp box shows a cross of about 10 dp.
-    private val close = app.iconButton(R.drawable.ic_close, "Close the player", Theme.c.muted, 26, 20) {
+    // Red, the same soft red the menus use for Delete.
+    private val close = app.iconButton(R.drawable.ic_close, "Close the player", 0xFFFF6B6B.toInt(), 26, 20) {
         app.service?.dismissPlayer()
     }
     private var shownUri: Uri? = null
