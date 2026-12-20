@@ -95,21 +95,50 @@ internal fun MainActivity.volumePercent(): Int {
 
 /** Sets the volume on the 0 to 200 percent scale: the phone volume up to 100, the boost above it. */
 internal fun MainActivity.setVolumePercent(percent: Int) {
-    val audio = musicAudio() ?: return
-    val current = service ?: return
+    service?.applyVolume(percent)
+}
+
+/** The same, from the service: the volume sheet uses it, and so does the phone's volume panel while the app is closed. */
+internal fun PlaybackService.applyVolume(percent: Int) {
+    val audio = getSystemService(AudioManager::class.java) ?: return
     val p = percent.coerceIn(0, VolumeScale.MAX_PERCENT)
     val boost = VolumeScale.boostDbAt(p)
     val index = VolumeScale.systemIndexAt(p, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
     // Going down, the boost is taken off before the phone volume drops; going up, the phone gets to full first.
-    if (boost == 0f && current.sound.boostDb != 0f) {
-        current.sound.boostDb = 0f
-        current.soundChanged(SoundPart.OUTPUT)
+    if (boost == 0f && sound.boostDb != 0f) {
+        sound.boostDb = 0f
+        soundChanged(SoundPart.OUTPUT)
     }
     if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != index) audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
-    if (boost > 0f && current.sound.boostDb != boost) {
-        current.sound.boostDb = boost
-        current.soundChanged(SoundPart.OUTPUT)
+    if (boost > 0f && sound.boostDb != boost) {
+        sound.boostDb = boost
+        soundChanged(SoundPart.OUTPUT)
     }
+    publishVolume()
+}
+
+/**
+ * One press of a volume button while the app is closed: the phone volume moves a step, and past full volume the boost
+ * does, exactly as the volume buttons do inside the app.
+ */
+internal fun PlaybackService.stepVolume(up: Boolean) {
+    val audio = getSystemService(AudioManager::class.java) ?: return
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    if (max <= 0) return
+    val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val boost = sound.boostDb
+    if (up && index < max) {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index + 1, 0)
+    } else if (up || boost > 0f) {
+        val next = VolumeScale.steppedBoostDb(boost, up, max)
+        if (next != boost) {
+            sound.boostDb = next
+            soundChanged(SoundPart.OUTPUT)
+        }
+    } else {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, (index - 1).coerceAtLeast(0), 0)
+    }
+    publishVolume()
 }
 
 /**

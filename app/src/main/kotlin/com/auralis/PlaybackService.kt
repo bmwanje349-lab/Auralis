@@ -19,6 +19,7 @@ import android.media.AudioTrack
 import android.media.AudioManager
 import android.media.AudioFocusRequest
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.MediaCodec
@@ -121,6 +122,7 @@ class PlaybackService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
             dropBoostBelowFullVolume()
+            publishVolume()
         }
     }
     private var volumeReceiverRegistered = false
@@ -131,6 +133,32 @@ class PlaybackService : Service() {
         if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) >= manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) return
         sound.boostDb = 0f
         soundChanged(SoundPart.OUTPUT)
+    }
+
+    // With the app off the screen the phone's volume buttons stop at its full volume. While the music plays, the media
+    // session takes the buttons (and the slider of the phone's volume panel) over instead, on the same 0 to 200 percent
+    // scale as the app (see VolumeScale), so the volume can go on into the boost with the app closed, on the lock
+    // screen or with the screen off. With the app open the buttons are handled by the app itself (see volumeKey).
+    private val volumeProvider = object : VolumeProvider(VolumeProvider.VOLUME_CONTROL_ABSOLUTE, VolumeScale.MAX_PERCENT, 0) {
+        override fun onAdjustVolume(direction: Int) {
+            when (direction) {
+                AudioManager.ADJUST_RAISE -> main.post { stepVolume(true) }
+                AudioManager.ADJUST_LOWER -> main.post { stepVolume(false) }
+                else -> main.post { publishVolume() }
+            }
+        }
+
+        override fun onSetVolumeTo(volume: Int) {
+            main.post { applyVolume(volume) }
+        }
+    }
+
+    /** Tells the phone where the volume stands now on the 0 to 200 percent scale. */
+    internal fun publishVolume() {
+        val manager = audioManager ?: return
+        val percent = VolumeScale.percentOf(
+            manager.getStreamVolume(AudioManager.STREAM_MUSIC), manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC), sound.boostDb)
+        if (volumeProvider.currentVolume != percent) volumeProvider.currentVolume = percent
     }
 
     // Pause when headphones are unplugged or the Bluetooth route drops, instead of
@@ -316,6 +344,7 @@ class PlaybackService : Service() {
             listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part) }
         }
         soundStore.save(sound)
+        publishVolume()
     }
 
     internal fun replaceSound(state: SoundState) {
@@ -2063,8 +2092,10 @@ class PlaybackService : Service() {
                 }
             })
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
+            setPlaybackToRemote(volumeProvider)
             isActive = true
         }
+        publishVolume()
     }
 
     private fun updateNowPlaying(entry: QueueEntry) {
