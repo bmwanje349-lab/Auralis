@@ -10,7 +10,7 @@ An offline-first Android music player with its own C++ sound engine. No account,
 - Queue with drag-to-reorder, play next, shuffle and repeat
 - Ten-band equalizer with presets you can save, bass and treble dials, parametric bands
 - The equalizer keeps the volume steady: it moves after the bass boost, adds back any loudness it takes away and relies on the true-peak safety limiter instead of turning everything down
-- Bass boost (smart virtual bass synthesis: it rebuilds low notes as harmonics so they are heard on small speakers too), stereo widener, room effect, balance, mono and ReplayGain levelling
+- Bass boost (a strong, level-aware low boost that eases back as the bass gets louder, plus virtual-bass harmonics and a bass-forward voicing so it is heard on small speakers too), stereo widener, room effect, balance, mono and ReplayGain levelling
 - Crossfade, soft pause and seek, playback speed, sleep timer
 - Song-shape seek bar and visualizer
 - Timed or plain lyrics: added by you, from .lrc/.txt/.lyrics files beside the song, from tags inside it (ID3, FLAC, Ogg, MP4, APE, WMA, WAV/AIFF with ID3), or online from LRCLIB with lyrics.ovh as fallback, saved for offline use

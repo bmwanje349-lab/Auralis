@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 #include "limiter.h"
-#include "virtual_bass.h"
+#include "bass_boost.h"
 #include "room_reverb.h"
 
 namespace poweramp { class Engine; }
@@ -157,7 +157,7 @@ private:
     std::unique_ptr<poweramp::Engine> engine_;
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
-    VirtualBass virtualBass_{};
+    BassBoost bassBoost_{};
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
     bool eqMatchDirty_ = false;
