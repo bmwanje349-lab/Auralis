@@ -240,8 +240,8 @@ AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engi
     bassTone_.prepare(sampleRate_);
 }
 void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_.configure(enabled, amount); }
-void AuralisDsp::setBassTone(bool enabled, double gainDb) noexcept {
-    bassTone_.configure(enabled, gainDb);
+void AuralisDsp::setBassTone(bool enabled, double amount) noexcept {
+    bassTone_.configure(enabled, amount);
     eqMatchDirty_ = true;
 }
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
@@ -308,7 +308,8 @@ void AuralisDsp::updateEqMatch() noexcept {
             if (band.channel != 2) leftDb += db;
             if (band.channel != 1) rightDb += db;
         }
-        // The Bass knob is part of the curve too: a bass cut is made up for like any other cut, a boost is not.
+        // The Bass knob is part of the curve too. It only boosts, so it never asks for make-up gain on its own,
+        // but it counts when the bands cut the same region.
         const double toneDb = bassTone_.responseDb(f);
         leftDb += toneDb;
         rightDb += toneDb;
@@ -446,8 +447,8 @@ void AudioPipeline::setMasterGainDb(double db) noexcept {
 void AudioPipeline::setBassBoost(bool enabled, double amount) noexcept {
     ControlCommand c{}; c.kind = 11; c.b0 = enabled; c.d0 = amount; (void)publish(c);
 }
-void AudioPipeline::setBassTone(bool enabled, double gainDb) noexcept {
-    ControlCommand c{}; c.kind = 15; c.b0 = enabled; c.d0 = gainDb; (void)publish(c);
+void AudioPipeline::setBassTone(bool enabled, double amount) noexcept {
+    ControlCommand c{}; c.kind = 15; c.b0 = enabled; c.d0 = amount; (void)publish(c);
 }
 void AudioPipeline::setEqVolumeMatch(bool enabled) noexcept {
     ControlCommand c{}; c.kind = 12; c.b0 = enabled; (void)publish(c);

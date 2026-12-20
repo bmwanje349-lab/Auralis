@@ -11,7 +11,8 @@ internal object SoundPresets {
     const val BAND_COUNT = 10
     const val MAX_GAIN_DB = 12f
     const val MAX_TONE_DB = 9f
-    /** The full Bass knob: the boost peaks at exactly this (see BassTone in the native engine). The page shows percent, not dB. */
+    /** The full Bass knob. The setting is stored on this scale (as before, so saved settings keep their place), and the
+     *  page shows it as a percentage. The engine gets it as an amount from 0 to 1 (see BassTone). There is no cut side. */
     const val MAX_BASS_DB = 15f
     /** The whole Volume boost at 200 percent: 9 dB by 150 percent, then 6 dB more (see VolumeScale). */
     const val MAX_BOOST_DB = 15f
@@ -114,7 +115,8 @@ internal class SoundState {
             gains = FloatArray(SoundPresets.BAND_COUNT) {
                 (g?.optDouble(it, 0.0) ?: 0.0).toFloat().coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
             }
-            bassTone = o.optDouble("bassTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_BASS_DB, SoundPresets.MAX_BASS_DB)
+            // An older saved cut (below zero) reads as zero now: the Bass knob only boosts.
+            bassTone = o.optDouble("bassTone", 0.0).toFloat().coerceIn(0f, SoundPresets.MAX_BASS_DB)
             trebleTone = o.optDouble("trebleTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_TONE_DB, SoundPresets.MAX_TONE_DB)
             bassOn = o.optBoolean("bassOn", false)
             bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
@@ -210,8 +212,8 @@ internal class SoundApplier {
             engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), SoundPresets.BAND_FREQUENCIES[i],
                 SoundPresets.bandQ(i), s.gains[i].toDouble())
         }
-        // The Bass knob has its own filter stage in the engine (a thick, deep low end made of filters, no virtual bass).
-        engine.setBassTone(s.eqOn && s.bassTone != 0f, s.bassTone.toDouble())
+        // The Bass knob has its own stage in the engine: Muso's four-band bass curve, scaled by the knob (0 to 1).
+        engine.setBassTone(s.eqOn && s.bassTone > 0f, (s.bassTone / SoundPresets.MAX_BASS_DB).toDouble())
         engine.setEqBand(TONE_TREBLE, s.eqOn && s.trebleTone != 0f, 5, 7500, 0.7, s.trebleTone.toDouble())
         // Counted per engine: the playing song and the preloaded one each need removed bands switched off.
         val clear = maxOf(engine.customBandCount, s.bands.size)

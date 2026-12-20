@@ -138,8 +138,9 @@ public:
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
-    // The Bass knob of the equalizer page: -15..+15 dB, see BassTone. Counts as part of the equalizer curve.
-    void setBassTone(bool enabled, double gainDb) noexcept;
+    // The Bass knob of the equalizer page: a one-sided amount 0..1 voiced like Muso's Bass Booster, see BassTone.
+    // Counts as part of the equalizer curve.
+    void setBassTone(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
     bool setEqBand(int index, bool enabled, int type, int frequencyHz, double q,
@@ -214,7 +215,7 @@ public:
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
-    void setBassTone(bool enabled, double gainDb) noexcept;
+    void setBassTone(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
     bool setEqBand(int index, bool enabled, int type, int frequencyHz, double q, double gainDb, int channel) noexcept;

@@ -194,9 +194,9 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
             { v -> if (v > 0) "+$v dB" else "$v dB" },
             { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
-        // Bass reaches further than treble (to the full MAX_BASS_DB) and shows its place on the knob as a percentage, not dB.
-        val bassKnob = KnobView(app, -100, 100, (s.bassTone / SoundPresets.MAX_BASS_DB * 100f).roundToInt(), "Bass",
-            { v -> if (v > 0) "+$v%" else "$v%" },
+        // Bass is a one-sided boost like Muso's: 0 to 100 percent, no cut side. It shows a percentage, not dB.
+        val bassKnob = KnobView(app, 0, 100, (s.bassTone / SoundPresets.MAX_BASS_DB * 100f).roundToInt(), "Bass",
+            { v -> "$v%" },
             { v -> touched(); s.bassTone = v / 100f * SoundPresets.MAX_BASS_DB; service.soundChanged(SoundPart.EQ) },
             { fillPresets() })
         val trebleKnob = tone("Treble", s.trebleTone) { s.trebleTone = it }

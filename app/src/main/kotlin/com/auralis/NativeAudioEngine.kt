@@ -35,8 +35,8 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
     @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
     @Synchronized fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
-    /** The Bass knob of the equalizer page: a tone control from -15 to +15 dB, built from filters only. */
-    @Synchronized fun setBassTone(enabled: Boolean, gainDb: Double) = nativeSetBassTone(handle, enabled, gainDb.coerceIn(-15.0, 15.0))
+    /** The Bass knob of the equalizer page: a one-sided amount from 0.0 to 1.0, voiced like Muso's Bass Booster (four EQ bands). */
+    @Synchronized fun setBassTone(enabled: Boolean, amount: Double) = nativeSetBassTone(handle, enabled, amount.coerceIn(0.0, 1.0))
     @Synchronized fun setReverbEnabled(enabled: Boolean) = nativeSetReverbEnabled(handle, enabled)
     @Synchronized fun setReverbParameter(index: Int, value: Double) {
         require(index in 0..2)
@@ -82,7 +82,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
         @JvmStatic private external fun nativeSetStereoWide(handle: Long, enabled: Boolean, sliderPercent: Double)
         @JvmStatic private external fun nativeSetBalance(handle: Long, enabled: Boolean, normalized: Double)
         @JvmStatic private external fun nativeSetBassBoost(handle: Long, enabled: Boolean, amount: Double)
-        @JvmStatic private external fun nativeSetBassTone(handle: Long, enabled: Boolean, gainDb: Double)
+        @JvmStatic private external fun nativeSetBassTone(handle: Long, enabled: Boolean, amount: Double)
         @JvmStatic private external fun nativeSetMono(handle: Long, enabled: Boolean)
         @JvmStatic private external fun nativeSetReverbEnabled(handle: Long, enabled: Boolean)
         @JvmStatic private external fun nativeSetReverbParameter(handle: Long, index: Int, value: Double)

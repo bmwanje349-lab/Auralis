@@ -8,55 +8,21 @@ namespace auralis {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kButterworthQ = 0.70710678118654752;
-// Below this the setting counts as zero: nothing is audible and the stage can be skipped entirely.
-constexpr double kSilentDb = 0.05;
-
-struct Trig {
-    double cw, alpha;
-};
-
-Trig trig(double fs, double hz, double q) noexcept {
-    const double w0 = 2.0 * kPi * std::min(hz, fs * 0.45) / fs;
-    return {std::cos(w0), std::sin(w0) / (2.0 * q)};
-}
-
-BassToneCoefficients highPass(double fs, double hz, double q) noexcept {
-    const Trig t = trig(fs, hz, q);
-    const double a0 = 1.0 + t.alpha;
-    BassToneCoefficients c;
-    c.b0 = ((1.0 + t.cw) * 0.5) / a0;
-    c.b1 = (-(1.0 + t.cw)) / a0;
-    c.b2 = c.b0;
-    c.a1 = (-2.0 * t.cw) / a0;
-    c.a2 = (1.0 - t.alpha) / a0;
-    return c;
-}
-
-BassToneCoefficients lowShelf(double fs, double hz, double q, double gainDb) noexcept {
-    const Trig t = trig(fs, hz, q);
-    const double A = std::pow(10.0, gainDb / 40.0);
-    const double beta = 2.0 * std::sqrt(A) * t.alpha;
-    const double a0 = (A + 1.0) + (A - 1.0) * t.cw + beta;
-    BassToneCoefficients c;
-    c.b0 = (A * ((A + 1.0) - (A - 1.0) * t.cw + beta)) / a0;
-    c.b1 = (2.0 * A * ((A - 1.0) - (A + 1.0) * t.cw)) / a0;
-    c.b2 = (A * ((A + 1.0) - (A - 1.0) * t.cw - beta)) / a0;
-    c.a1 = (-2.0 * ((A - 1.0) + (A + 1.0) * t.cw)) / a0;
-    c.a2 = ((A + 1.0) + (A - 1.0) * t.cw - beta) / a0;
-    return c;
-}
+// Below this the slider counts as zero: nothing is audible and the stage can be skipped entirely.
+constexpr double kSilentAmount = 0.001;
 
 BassToneCoefficients peaking(double fs, double hz, double q, double gainDb) noexcept {
-    const Trig t = trig(fs, hz, q);
+    const double w0 = 2.0 * kPi * std::min(hz, fs * 0.45) / fs;
+    const double cw = std::cos(w0);
+    const double alpha = std::sin(w0) / (2.0 * q);
     const double A = std::pow(10.0, gainDb / 40.0);
-    const double a0 = 1.0 + t.alpha / A;
+    const double a0 = 1.0 + alpha / A;
     BassToneCoefficients c;
-    c.b0 = (1.0 + t.alpha * A) / a0;
-    c.b1 = (-2.0 * t.cw) / a0;
-    c.b2 = (1.0 - t.alpha * A) / a0;
+    c.b0 = (1.0 + alpha * A) / a0;
+    c.b1 = (-2.0 * cw) / a0;
+    c.b2 = (1.0 - alpha * A) / a0;
     c.a1 = c.b1;
-    c.a2 = (1.0 - t.alpha / A) / a0;
+    c.a2 = (1.0 - alpha / A) / a0;
     return c;
 }
 
@@ -82,38 +48,30 @@ void BassTone::prepare(int sampleRate) noexcept {
     design();
 }
 
-void BassTone::configure(bool enabled, double gainDb) noexcept {
+void BassTone::configure(bool enabled, double amount) noexcept {
     enabled_ = enabled;
-    requestedDb_ = std::isfinite(gainDb) ? std::clamp(gainDb, -kMaxDb, kMaxDb) : 0.0;
+    requestedAmount_ = std::isfinite(amount) ? std::clamp(amount, 0.0, 1.0) : 0.0;
     design();
 }
 
 void BassTone::design() noexcept {
-    double g = enabled_ ? requestedDb_ : 0.0;
-    if (std::fabs(g) < kSilentDb) g = 0.0;
-    gainDb_ = g;
+    double a = enabled_ ? requestedAmount_ : 0.0;
+    if (a < kSilentAmount) a = 0.0;
+    amount_ = a;
 
-    std::array<bool, kStageCount> want{};
-    if (g > 0.0) {
-        const double t = g / kMaxDb;
-        stages_[kSubsonic].c = highPass(sampleRate_, kSubsonicLowHz + kSubsonicSpanHz * t, kButterworthQ);
-        stages_[kBody].c = lowShelf(sampleRate_, kBodyHz, kBodyQ, kBodyShare * g);
-        stages_[kThud].c = peaking(sampleRate_, kThudHz, kThudQ, kThudShare * g);
-        stages_[kWeight].c = peaking(sampleRate_, kWeightHz, kWeightQ, kWeightShare * g);
-        want = {true, true, true, true};
-    } else if (g < 0.0) {
-        // The conventional bass control: one shelf, the same corner and slope as the body of the boost.
-        stages_[kBody].c = lowShelf(sampleRate_, kBodyHz, kBodyQ, g);
-        want[kBody] = true;
+    for (std::size_t i = 0; i < kBandCount; ++i) {
+        // The slider scales every band linearly, each towards its own maximum.
+        const double g = std::min(a * kBandMaxDb[i], kMaxBandDb);
+        bandDb_[i] = g;
+        if (a > 0.0) stages_[i].c = peaking(sampleRate_, kBandHz[i], kBandQ, g);
     }
     // A stage that stays on keeps its memory while it is re-tuned, so turning the knob never clicks.
     // A stage that comes on starts from silence, and one that goes off is forgotten.
-    anyActive_ = false;
-    for (std::size_t i = 0; i < kStageCount; ++i) {
-        Stage& s = stages_[i];
-        if (want[i] != s.active) { s.lz1 = s.lz2 = s.rz1 = s.rz2 = 0.0; }
-        s.active = want[i];
-        anyActive_ = anyActive_ || s.active;
+    const bool want = a > 0.0;
+    anyActive_ = want;
+    for (Stage& s : stages_) {
+        if (want != s.active) { s.lz1 = s.lz2 = s.rz1 = s.rz2 = 0.0; }
+        s.active = want;
     }
 }
 
@@ -123,7 +81,6 @@ void BassTone::process(float* x, std::size_t frames) noexcept {
         double l = static_cast<double>(x[2 * i]);
         double r = static_cast<double>(x[2 * i + 1]);
         for (Stage& s : stages_) {
-            if (!s.active) continue;
             const BassToneCoefficients& c = s.c;
             const double yl = c.b0 * l + s.lz1;
             s.lz1 = c.b1 * l - c.a1 * yl + s.lz2;
@@ -140,10 +97,9 @@ void BassTone::process(float* x, std::size_t frames) noexcept {
 }
 
 double BassTone::responseDb(double frequencyHz) const noexcept {
+    if (!anyActive_) return 0.0;
     double db = 0.0;
-    for (const Stage& s : stages_) {
-        if (s.active) db += magnitudeDb(s.c, frequencyHz, sampleRate_);
-    }
+    for (const Stage& s : stages_) db += magnitudeDb(s.c, frequencyHz, sampleRate_);
     return db;
 }
 
