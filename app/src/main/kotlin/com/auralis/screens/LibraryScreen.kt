@@ -686,8 +686,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (names.isNotEmpty()) playlistColumn.add(app.sectionTitle("Your playlists"))
         for (name in names) {
             val tracks = app.playlists.trackIds(name).mapNotNull { data.byId[it] }
-            val cover = app.cover(tracks.firstOrNull(), 56, 14)
-            if (tracks.isEmpty()) Artwork.bind(cover, null, name, app.dp(56))
+            val cover = app.playlistCover(app.playlists, name, tracks, 56, 14)
             playlistColumn.add(app.groupRow(cover, name, songCount(tracks.size), { app.playlistMenu(name) }) {
                 app.openPlaylist(name)
             })

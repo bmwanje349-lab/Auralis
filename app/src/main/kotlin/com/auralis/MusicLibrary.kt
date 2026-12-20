@@ -305,6 +305,9 @@ internal class PlaylistStore(context: Context) {
         o.remove(from)
         o.put(clean, array)
         savePlaylists(o)
+        // The picture belongs to the playlist, not its name.
+        cover(from)?.let { setCover(clean, it) }
+        setCover(from, null)
         return true
     }
 
@@ -334,6 +337,16 @@ internal class PlaylistStore(context: Context) {
         val o = playlistObject()
         o.remove(name)
         savePlaylists(o)
+        setCover(name, null)
+    }
+
+    /** The song (its uri) whose picture the playlist keeps as its own, once one has been found. */
+    fun cover(name: String): String? = prefs.getString(COVER_PREFIX + name, null)
+
+    fun setCover(name: String, uri: String?) {
+        val edit = prefs.edit()
+        if (uri == null) edit.remove(COVER_PREFIX + name) else edit.putString(COVER_PREFIX + name, uri)
+        edit.apply()
     }
 
     private fun playlistObject(): JSONObject = runCatching {
@@ -345,6 +358,7 @@ internal class PlaylistStore(context: Context) {
     private companion object {
         const val KEY_FAVOURITES = "favourites"
         const val KEY_PLAYLISTS = "playlists"
+        const val COVER_PREFIX = "playlist_cover:"
     }
 }
 

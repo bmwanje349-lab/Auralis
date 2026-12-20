@@ -209,6 +209,8 @@ internal object Artwork {
     private val groupMissing = HashSet<String>()
     /** How many of an artist's own songs are tried, one after another, when looking for a picture. */
     private const val GROUP_TRIES = 24
+    /** How many of a playlist's songs are tried, in order, when looking for its picture. */
+    private const val PLAYLIST_TRIES = 60
     /**
      * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
      * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
@@ -305,6 +307,51 @@ internal object Artwork {
         tryNext(view, tries.filterNot { isMissing("${it.uri}@$size", false) }, 0, first, seed, px)
     }
 
+    /**
+     * A playlist's picture: the picture of the first song, in the order they were put in, that has one of its own.
+     * Once found it is kept for the playlist, so it stays when songs are moved or taken out. While no song of the
+     * playlist has a picture, the first song is shown (and looked up online) and the search runs again next time.
+     */
+    fun bindPlaylist(view: ImageView, store: PlaylistStore, name: String, songs: List<MusicTrack>, px: Int) {
+        val kept = store.cover(name)
+        if (kept != null) {
+            bindInternal(view, Uri.parse(kept), name, px, false) { bitmap ->
+                // The kept song's picture is gone (the song was deleted from the phone): choose again.
+                if (bitmap == null) {
+                    store.setCover(name, null)
+                    pickPlaylist(view, store, name, songs, px)
+                }
+            }
+            return
+        }
+        pickPlaylist(view, store, name, songs, px)
+    }
+
+    private fun pickPlaylist(view: ImageView, store: PlaylistStore, name: String, songs: List<MusicTrack>, px: Int) {
+        val first = songs.firstOrNull()
+        if (first == null) {
+            bind(view, null, name, px)
+            return
+        }
+        val size = bucket(px)
+        // Songs already known to have no picture are not tried again.
+        val tries = songs.take(PLAYLIST_TRIES).filterNot { isMissing("${it.uri}@$size", false) }
+        tryPlaylist(view, store, name, tries, 0, first, px)
+    }
+
+    private fun tryPlaylist(view: ImageView, store: PlaylistStore, name: String, tries: List<MusicTrack>, i: Int,
+                            first: MusicTrack, px: Int) {
+        if (i >= tries.size) {
+            view.tag = null
+            bind(view, first.uri, name, px)
+            return
+        }
+        bindInternal(view, tries[i].uri, name, px, false) { bitmap ->
+            if (bitmap == null) tryPlaylist(view, store, name, tries, i + 1, first, px)
+            else store.setCover(name, tries[i].uri.toString())
+        }
+    }
+
     private fun candidates(songs: List<MusicTrack>): List<MusicTrack> {
         val firstOfAlbum = songs.distinctBy { "${it.albumId}|${it.album}" }
         val taken = firstOfAlbum.map { it.id }.toHashSet()
@@ -361,6 +408,13 @@ internal object Artwork {
 internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
     Artwork.bind(this, track?.uri, track?.album ?: "Auralis", dp(sizeDp))
+}
+
+/** A playlist's picture, kept from the first of its songs that has one. */
+internal fun Context.playlistCover(store: PlaylistStore, name: String, songs: List<MusicTrack>, sizeDp: Int,
+                                   radiusDp: Int = 10): ImageView = ImageView(this).apply {
+    roundCorners(radiusDp)
+    Artwork.bindPlaylist(this, store, name, songs, dp(sizeDp))
 }
 
 /** An artist's picture, taken only from the artist's own songs. */
