@@ -378,8 +378,11 @@ bool AudioRing::full() const noexcept {
     return head - tail >= kQueueSlots;
 }
 
-AudioPipeline::AudioPipeline(int sampleRate, bool limitPeaks) : dsp_(sampleRate), limitPeaks_(limitPeaks) {
-    dsp_.setLimiter(limitPeaks);
+AudioPipeline::AudioPipeline(int sampleRate, bool limitPeaks)
+    : dsp_(sampleRate), limitPeaks_(limitPeaks), limiter_(sampleRate) {
+    // The Poweramp-style limiter inside the engine reacts after a peak has passed and clips what
+    // slips through, which made Volume Boost sound harsh. The look-ahead limiter replaces it.
+    dsp_.setLimiter(false);
 }
 bool AudioPipeline::publish(const ControlCommand& c) noexcept {
     const std::uint32_t head = controlHead_.load(std::memory_order_relaxed);
@@ -481,13 +484,19 @@ int AudioPipeline::processOne() noexcept {
     const std::size_t frames = input_.pop(scratch_.data(), kChunkFrames);
     if (frames == 0) return 0;
     dsp_.process(scratch_.data(), frames);
-    // The limiter ramps down without lookahead, so clip what slips past while it catches up.
-    if (limitPeaks_) {
-        for (std::size_t i = 0; i < frames * 2; ++i)
-            scratch_[i] = std::isfinite(scratch_[i]) ? std::clamp(scratch_[i], -1.0f, 1.0f) : 0.0f;
-    }
-    const bool queued = output_.push(scratch_.data(), frames);
+    std::size_t ready = frames;
+    // Last stage: peaks are turned down smoothly before they arrive, never cut off after.
+    if (limitPeaks_) ready = limiter_.process(scratch_.data(), scratch_.data(), frames);
+    if (ready == 0) return static_cast<int>(frames);  // all of it went into the limiter's look-ahead
+    const bool queued = output_.push(scratch_.data(), ready);
     return queued ? static_cast<int>(frames) : -1;
+}
+int AudioPipeline::flushTail() noexcept {
+    if (!limitPeaks_) return 0;
+    if (output_.full()) return -1;
+    const std::size_t tail = limiter_.flush(scratch_.data(), kChunkFrames);
+    if (tail == 0) return 0;
+    return output_.push(scratch_.data(), tail) ? static_cast<int>(tail) : -1;
 }
 std::size_t AudioPipeline::dequeueOutput(float* x, std::size_t capacityFrames) noexcept {
     return output_.pop(x, capacityFrames);

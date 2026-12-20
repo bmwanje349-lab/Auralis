@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "limiter.h"
 #include "virtual_bass.h"
 #include "room_reverb.h"
 
@@ -188,11 +189,17 @@ private:
 
 class AudioPipeline {
 public:
-    // limitPeaks is false only where a test needs to see the unprotected signal chain.
+    // limitPeaks is false only where a test needs to see the unprotected signal chain. Otherwise the
+    // last stage is the look-ahead output limiter (see limiter.h).
     explicit AudioPipeline(int sampleRate, bool limitPeaks = true);
     bool enqueueInput(const float* interleaved, std::size_t frames) noexcept;
     // Returns frames processed; 0 means no input is available; -1 means output queue is full.
+    // With the output limiter on, it looks a few milliseconds ahead: the first calls hand on that much
+    // less audio and flushTail() hands over the rest, so a stream keeps its length.
     int processOne() noexcept;
+    // Call once after the last input has been processed. Returns frames handed on (0 when nothing was
+    // held back) or -1 when the output queue is full and the call should be repeated.
+    int flushTail() noexcept;
     std::size_t dequeueOutput(float* interleaved, std::size_t capacityFrames) noexcept;
     bool inputEmpty() const noexcept { return input_.empty(); }
     // UI/configuration thread publishes commands; the DSP thread applies them between blocks.
@@ -224,6 +231,7 @@ private:
     AudioRing output_;
     AuralisDsp dsp_;
     bool limitPeaks_;
+    OutputLimiter limiter_;
     std::array<float, kChunkFrames * 2> scratch_{};
 };
 

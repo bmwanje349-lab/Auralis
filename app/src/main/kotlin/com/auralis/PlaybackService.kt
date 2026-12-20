@@ -1325,7 +1325,14 @@ class PlaybackService : Service() {
             val inputFinished = s.decoderDone.get()
             val result = engine.processOne()
             if (result > 0) continue
-            if (result == 0 && inputFinished) break
+            if (result == 0 && inputFinished) {
+                // Everything is processed. The limiter still holds the last few milliseconds it looked
+                // ahead at: hand them over before the song is declared finished.
+                while (s.running.get() && engine.flushTail() < 0) {
+                    try { Thread.sleep(5) } catch (_: InterruptedException) { break }
+                }
+                break
+            }
             // Longer when the queue is full (always so while paused) to spare the battery.
             try { Thread.sleep(if (result < 0) 5 else 2) } catch (_: InterruptedException) { break }
         }

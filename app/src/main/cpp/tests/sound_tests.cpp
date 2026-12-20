@@ -170,7 +170,7 @@ int main() {
         check(std::fabs(drain.back()) == 0.0f, "room effect fades fully out when switched off");
     }
     {
-        // Output limiter: nothing above full scale, untouched below it, no steps.
+        // Output limiter: nothing above the -0.5 dBFS ceiling, and no more turning down than that needs.
         AudioPipeline pipeline(kRate);
         pipeline.setVolumeBoostDb(12.0);
         pipeline.setBassBoost(true, 1.0);
@@ -178,23 +178,44 @@ int main() {
         auto loud = music(0.97, 1.0);
         std::vector<float> out(2048);
         double top = 0.0;
+        std::size_t total = 0;
+        const auto take = [&]() {
+            for (std::size_t got; (got = pipeline.dequeueOutput(out.data(), 1024)) > 0;) {
+                total += got;
+                for (std::size_t i = 0; i < got * 2; ++i) top = std::max(top, static_cast<double>(std::fabs(out[i])));
+            }
+        };
         for (std::size_t at = 0; at < loud.size() / 2; at += 576) {
             const std::size_t n = std::min<std::size_t>(576, loud.size() / 2 - at);
             pipeline.enqueueInput(&loud[at * 2], n);
             pipeline.processOne();
-            const std::size_t got = pipeline.dequeueOutput(out.data(), 1024);
-            for (std::size_t i = 0; i < got * 2; ++i) top = std::max(top, static_cast<double>(std::fabs(out[i])));
+            take();
         }
-        check(top <= 1.0 && top > 0.9, "heavy boosts never leave the pipeline above full scale", top);
+        pipeline.flushTail();
+        take();
+        check(total == loud.size() / 2, "the limiter's look-ahead is handed back: the stream keeps its length", static_cast<double>(total));
+        check(top <= 0.9441 && top > 0.8, "heavy boosts stay under the -0.5 dBFS ceiling without being turned down more than needed", top);
     }
     {
         AudioPipeline pipeline(kRate);
         pipeline.setNoDvcMb(-600);
-        float x[2] = {0.5f, -0.5f};
-        pipeline.enqueueInput(x, 1);
-        pipeline.processOne();
-        pipeline.dequeueOutput(x, 1);
-        check(std::fabs(x[0] - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", x[0]);
+        // Half a second of a steady level, fed in chunks, so the look-ahead has settled.
+        const std::size_t total = kRate / 2;
+        std::vector<float> in(2 * 1024), got(2 * 1024);
+        std::vector<float> all;
+        const auto take = [&]() { for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n); };
+        for (std::size_t at = 0; at < total; at += 1024) {
+            const std::size_t n = std::min<std::size_t>(1024, total - at);
+            for (std::size_t i = 0; i < n; ++i) { in[2 * i] = 0.5f; in[2 * i + 1] = -0.5f; }
+            pipeline.enqueueInput(in.data(), n);
+            pipeline.processOne();
+            take();
+        }
+        pipeline.flushTail();
+        take();
+        const std::size_t frames = all.size() / 2;
+        const float settled = all[2 * (total - 2000)];
+        check(frames == total && std::fabs(settled - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", settled);
     }
     {
         // Fine tuning: 64 bands of the listener's own, after the ten equalizer bands, bass and treble.

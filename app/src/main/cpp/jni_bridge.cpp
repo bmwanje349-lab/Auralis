@@ -30,6 +30,11 @@ Java_com_auralis_NativeAudioEngine_nativeProcessOne(JNIEnv*, jclass, jlong handl
     return p ? p->processOne() : 0;
 }
 extern "C" JNIEXPORT jint JNICALL
+Java_com_auralis_NativeAudioEngine_nativeFlushTail(JNIEnv*, jclass, jlong handle) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    return p ? p->flushTail() : 0;
+}
+extern "C" JNIEXPORT jint JNICALL
 Java_com_auralis_NativeAudioEngine_nativeDequeueOutput(JNIEnv* env, jclass, jlong handle, jobject buffer, jint capacityFrames) {
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
     auto* data = static_cast<float*>(env->GetDirectBufferAddress(buffer));

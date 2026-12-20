@@ -25,6 +25,10 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
 
     fun enqueueInput(buffer: ByteBuffer, frames: Int): Boolean = nativeEnqueueInput(handle, buffer, frames)
     fun processOne(): Int = nativeProcessOne(handle)
+    // The output limiter looks a few milliseconds ahead. After the last input has been processed this hands
+    // over what it still holds: frames handed on (0 when nothing was held) or -1 when the output queue is
+    // full and the call should be repeated.
+    fun flushTail(): Int = nativeFlushTail(handle)
     // Synchronized with close(): the output thread also reads the preloaded song's engine, which
     // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
     @Synchronized fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
@@ -72,6 +76,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
         @JvmStatic private external fun nativeDestroy(handle: Long)
         @JvmStatic private external fun nativeEnqueueInput(handle: Long, buffer: ByteBuffer, frames: Int): Boolean
         @JvmStatic private external fun nativeProcessOne(handle: Long): Int
+        @JvmStatic private external fun nativeFlushTail(handle: Long): Int
         @JvmStatic private external fun nativeDequeueOutput(handle: Long, buffer: ByteBuffer, capacityFrames: Int): Int
         @JvmStatic private external fun nativeSetStereoWide(handle: Long, enabled: Boolean, sliderPercent: Double)
         @JvmStatic private external fun nativeSetBalance(handle: Long, enabled: Boolean, normalized: Double)
