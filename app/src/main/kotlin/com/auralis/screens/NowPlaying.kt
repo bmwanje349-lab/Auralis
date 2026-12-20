@@ -658,7 +658,8 @@ internal class NowPlaying(private val app: MainActivity) {
             lyricLines.add(text)
         }
         if (found.synced) shadeLyrics(-1)
-        lyricsColumn.add(app.pillButton("Change lyrics", R.drawable.ic_edit, false) { app.lyricsSheet() }, MATCH, app.dp(46), top = 22)
+        lyricsColumn.add(app.pillButton("Edit", R.drawable.ic_edit, false) { app.editLyrics(LyricsText.format(found)) },
+            MATCH, app.dp(46), top = 22)
     }
 
     /** Only the sung line and its neighbours show; the rest disappear until the listener scrolls. */

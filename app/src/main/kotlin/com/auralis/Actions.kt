@@ -320,28 +320,47 @@ internal fun MainActivity.speedSheet() {
 
 // Lyrics --------------------------------------------------------------------
 
+/** Edits the words of the song that is playing. */
+internal fun MainActivity.editLyrics(current: String) = lyricsEditor(current)
+
+/**
+ * A box for the words of the song that is playing: empty to type or paste them, or filled with the words it has now
+ * to change them. Saving keeps them as the listener's own lyrics for the song.
+ */
+private fun MainActivity.lyricsEditor(initial: String) {
+    val entry = service?.currentEntry() ?: return
+    val editing = initial.isNotBlank()
+    sheets.show { close ->
+        setPadding(dp(22), 0, dp(22), dp(14))
+        add(text(if (editing) "Edit lyrics" else "Lyrics for ${entry.title}", 18f, Theme.c.text, 760, 2))
+        if (editing) {
+            add(text(entry.title, 13f, Theme.c.muted, 500, 1), top = 4)
+            if (LyricsText.parse(initial)?.synced == true) {
+                add(text("Keep the time at the start of a line, like [00:12.00], so the words move with the music.",
+                    12.5f, Theme.c.muted, 500), top = 8)
+            }
+        }
+        val field = inputField("Paste the words here. Timed [00:12.00] lines will scroll with the music.", initial,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        field.gravity = android.view.Gravity.TOP
+        field.minLines = if (editing) 10 else 8
+        field.maxLines = if (editing) 14 else 12
+        if (editing) field.setSelection(0)
+        add(field, top = 14)
+        add(pillButton(if (editing) "Save changes" else "Save lyrics", R.drawable.ic_check, true) {
+            if (LyricsStore.save(this@lyricsEditor, entry.uri, entry.title, entry.artist, field.text.toString())) {
+                close()
+                lyricsChanged()
+            } else toast("There are no words to save")
+        }, MATCH, dp(48), top = 14)
+    }
+}
+
 internal fun MainActivity.lyricsSheet() {
     val entry = service?.currentEntry() ?: return
     val items = arrayListOf(
         MenuItem(R.drawable.ic_folder, "Import an .lrc or text file") { importLyrics(entry.uri, entry.title, entry.artist) },
-        MenuItem(R.drawable.ic_edit, "Type or paste lyrics") {
-            sheets.show { close ->
-                setPadding(dp(22), 0, dp(22), dp(14))
-                add(text("Lyrics for ${entry.title}", 18f, Theme.c.text, 760, 2))
-                val field = inputField("Paste the words here. Timed [00:12.00] lines will scroll with the music.", "",
-                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
-                field.gravity = android.view.Gravity.TOP
-                field.minLines = 8
-                field.maxLines = 12
-                add(field, top = 14)
-                add(pillButton("Save lyrics", R.drawable.ic_check, true) {
-                    if (LyricsStore.save(this@lyricsSheet, entry.uri, entry.title, entry.artist, field.text.toString())) {
-                        close()
-                        lyricsChanged()
-                    } else toast("There are no words to save")
-                }, MATCH, dp(48), top = 14)
-            }
-        }
+        MenuItem(R.drawable.ic_edit, "Type or paste lyrics") { lyricsEditor("") }
     )
     if (!LyricsStore.hasOwn(this, entry.title, entry.artist)) {
         items.add(0, MenuItem(R.drawable.ic_search, "Search online") { lyricsSearchOnline() })
