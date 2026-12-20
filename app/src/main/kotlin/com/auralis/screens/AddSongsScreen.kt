@@ -25,7 +25,7 @@ internal class AddSongsScreen(app: MainActivity, private val playlist: String) :
     private lateinit var subtitle: TextView
     private lateinit var countLabel: TextView
     private lateinit var selectAll: TextView
-    private lateinit var bottom: LinearLayout
+    private lateinit var bottomBar: LinearLayout
 
     /** The songs ticked so far, in the order they were ticked; that is the order they join the playlist in. */
     private val chosen = LinkedHashSet<Long>()
@@ -88,8 +88,8 @@ internal class AddSongsScreen(app: MainActivity, private val playlist: String) :
         body.addView(note, FrameLayout.LayoutParams(MATCH, MATCH))
         add(body, MATCH, 0, 1f)
 
-        bottom = app.column {}
-        add(bottom)
+        bottomBar = app.column {}
+        add(bottomBar)
 
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -146,9 +146,9 @@ internal class AddSongsScreen(app: MainActivity, private val playlist: String) :
         }
         selectAll.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
         selectAll.text = if (shown.isNotEmpty() && shown.all { it.id in chosen }) "Clear" else "Select all"
-        bottom.removeAllViews()
+        bottomBar.removeAllViews()
         val label = if (n == 0) "Tap songs to choose them" else "Add ${songCount(n)}"
-        bottom.add(app.pillButton(label, if (n == 0) null else R.drawable.ic_check, n > 0) { addChosen() },
+        bottomBar.add(app.pillButton(label, if (n == 0) null else R.drawable.ic_check, n > 0) { addChosen() },
             MATCH, app.dp(50), left = 20, right = 20, top = 8, bottom = 10)
     }
 
