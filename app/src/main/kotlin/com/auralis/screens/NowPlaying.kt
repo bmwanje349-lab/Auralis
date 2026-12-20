@@ -67,6 +67,7 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var timerLabel: TextView
     private lateinit var timerButton: ImageView
     private lateinit var speedButton: TextView
+    private lateinit var volumeButton: TextView
     private var soundBlink: Blink? = null
 
     private var topInset = 0
@@ -324,6 +325,11 @@ internal class NowPlaying(private val app: MainActivity) {
             contentDescription = "Playback speed"
             pressable(null, 24) { app.speedSheet() }
         }
+        volumeButton = app.text("100%", 12.5f, Theme.c.muted, 760, 1).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Volume"
+            pressable(null, 24) { app.volumeSheet() }
+        }
         val equalizer = app.iconButton(R.drawable.ic_equalizer, "Equalizer and effects", Theme.c.muted, 48, 23) {
             app.prefs.soundButtonTapped = true
             soundBlink?.stop()
@@ -358,11 +364,22 @@ internal class NowPlaying(private val app: MainActivity) {
             space()
             add(speedButton, dp(48), dp(48))
             space()
+            add(volumeButton, dp(48), dp(48))
+            space()
             add(soundBox, dp(48), dp(48))
             space()
             add(queue, dp(48), dp(48))
         }, left = 26, right = 26, top = 4)
         paint(Theme.c.accent)
+        updateVolume()
+    }
+
+    /** Shows the volume on the 0 to 200 percent scale; orange once it is past the phone's full volume. */
+    fun updateVolume() {
+        if (!built) return
+        val percent = app.volumePercent()
+        volumeButton.text = "$percent%"
+        volumeButton.setTextColor(if (percent > VolumeScale.FULL_PERCENT) VolumeScale.BOOST_COLOR else Theme.c.muted)
     }
 
     private fun artGestures() {
@@ -528,6 +545,7 @@ internal class NowPlaying(private val app: MainActivity) {
         val speed = service.playbackSpeed()
         speedButton.text = speedLabel(speed)
         speedButton.setTextColor(if (speed != 1.0f) Theme.c.accent else Theme.c.muted)
+        updateVolume()
         val tall = app.resources.configuration.screenHeightDp >= 660
         spectrum.visibility = if (app.prefs.visualizer && tall && !lyricsOpen) View.VISIBLE else View.GONE
         if (spectrum.visibility == View.VISIBLE) spectrum.start() else spectrum.stop()

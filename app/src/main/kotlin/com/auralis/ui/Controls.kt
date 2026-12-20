@@ -74,6 +74,10 @@ internal class SliderView(
     var value = initial.coerceIn(min, max)
         set(v) { field = v.coerceIn(min, max); invalidate() }
 
+    /** A value that gets a tick on the track; above it the slider turns to the boost colour. Unused by default. */
+    var splitAt = Int.MIN_VALUE
+        set(v) { field = v; invalidate() }
+
     init { isFocusable = true }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(40))
@@ -92,6 +96,18 @@ internal class SliderView(
         val origin = if (min < 0 && max > 0) xOf(0) else xOf(min)
         val x = xOf(value)
         canvas.drawRoundRect(minOf(origin, x) - track / 2, y - track / 2, maxOf(origin, x) + track / 2, y + track / 2, track, track, paint)
+        val split = splitAt > min && splitAt < max
+        val hot = split && value > splitAt && isEnabled
+        if (split) {
+            if (hot) {
+                paint.color = VolumeScale.BOOST_COLOR
+                canvas.drawRect(xOf(splitAt), y - track / 2, x, y + track / 2, paint)
+                canvas.drawCircle(x, y, track / 2, paint)
+            }
+            paint.color = Theme.c.muted
+            canvas.drawRect(xOf(splitAt) - dpf(1f), y - dpf(8f), xOf(splitAt) + dpf(1f), y + dpf(8f), paint)
+            paint.color = if (hot) VolumeScale.BOOST_COLOR else if (isEnabled) Theme.c.accent else Theme.c.muted
+        }
         if (min < 0 && max > 0) {
             paint.color = Theme.c.muted
             canvas.drawCircle(origin, y, dpf(2.5f), paint)

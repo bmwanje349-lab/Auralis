@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -708,6 +709,31 @@ class MainActivity : Activity() {
 
     internal fun versionName(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
         .getOrNull() ?: ""
+
+    /** Shows the new volume wherever it is on screen. */
+    internal fun volumeChanged() {
+        if (::nowPlaying.isInitialized) nowPlaying.updateVolume()
+    }
+
+    private var volumeKeyUsed = false
+
+    // The phone's volume buttons carry on past 100% into the boost (see VolumeScale).
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            volumeKeyUsed = volumeKey(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            main.postDelayed({ volumeChanged() }, 120L)
+            if (volumeKeyUsed) return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && volumeKeyUsed) {
+            volumeKeyUsed = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
 
     internal fun toast(message: String) {
         snack.text = message

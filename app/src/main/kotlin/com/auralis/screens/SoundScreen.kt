@@ -377,22 +377,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 0, WRAP, 1f, left = 6)
         })
 
-        // Volume boost
-        val boostLabel = app.text("", 14f, Theme.c.accent, 700)
-        fun boostText() { boostLabel.text = if (s.boostDb <= 0f) "Off" else "+%.1f dB".format(s.boostDb) }
-        boostText()
-        body.add(card {
-            add(app.row {
-                add(app.text("Volume boost", 16f, Theme.c.text, 700), 0, WRAP, 1f)
-                add(boostLabel, WRAP, WRAP)
-            })
-            add(SliderView(app, 0, (SoundPresets.MAX_BOOST_DB * 2).toInt(), (s.boostDb * 2).roundToInt(), { v ->
-                s.boostDb = v / 2f
-                boostText()
-                service.soundChanged(SoundPart.OUTPUT)
-            }), top = 6)
-        }, top = 12)
-
         // No-DVC headroom: 0.5 dB steps from -10 dB to 0 dB
         val headLabel = app.text("", 14f, Theme.c.accent, 700)
         fun headText() { headLabel.text = "%.1f dB".format(s.noDvcMb / 100f) }

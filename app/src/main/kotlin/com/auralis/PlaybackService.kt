@@ -114,6 +114,25 @@ class PlaybackService : Service() {
     @Volatile private var preloadBlockedUntil = 0L
     @Volatile private var fadeInOnStartMs = 0
 
+    // The Volume boost is the part of the volume from 100 to 200 percent (see VolumeScale), so it only exists while the
+    // phone is at full volume. Whenever the phone volume is lowered from anywhere (its buttons, its volume panel, another
+    // app) the boost goes with it, so lowering the volume never leaves a boost behind that jumps back later.
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            dropBoostBelowFullVolume()
+        }
+    }
+    private var volumeReceiverRegistered = false
+
+    internal fun dropBoostBelowFullVolume() {
+        val manager = audioManager ?: return
+        if (sound.boostDb <= 0f) return
+        if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) >= manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) return
+        sound.boostDb = 0f
+        soundChanged(SoundPart.OUTPUT)
+    }
+
     // Pause when headphones are unplugged or the Bluetooth route drops, instead of
     // blasting the track out of the phone speaker.
     private val noisyReceiver = object : BroadcastReceiver() {
@@ -215,6 +234,11 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(noisyReceiver, noisyFilter)
         noisyReceiverRegistered = true
+        val volumeFilter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(volumeReceiver, volumeFilter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(volumeReceiver, volumeFilter)
+        volumeReceiverRegistered = true
+        dropBoostBelowFullVolume()
         audioManager?.registerAudioDeviceCallback(deviceCallback, main)
         main.postDelayed(autosave, 10_000L)
         main.postDelayed(speedMeter, 1000L)
@@ -2222,6 +2246,10 @@ class PlaybackService : Service() {
         if (noisyReceiverRegistered) {
             runCatching { unregisterReceiver(noisyReceiver) }
             noisyReceiverRegistered = false
+        }
+        if (volumeReceiverRegistered) {
+            runCatching { unregisterReceiver(volumeReceiver) }
+            volumeReceiverRegistered = false
         }
         persistSession()
         stopCurrent()

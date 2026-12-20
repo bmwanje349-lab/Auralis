@@ -318,6 +318,32 @@ internal fun MainActivity.speedSheet() {
     sheets.menu("Playback speed", note, null, items)
 }
 
+/** The volume on a scale of 0 to 200 percent: the phone's volume up to 100, then the Volume boost. */
+internal fun MainActivity.volumeSheet() {
+    if (service == null) return
+    sheets.show(onClose = { volumeChanged() }) { _ ->
+        setPadding(dp(22), 0, dp(22), dp(18))
+        val percent = text("", 30f, Theme.c.text, 800, 1)
+        val note = text("", 13f, Theme.c.muted, 500, 2)
+        fun showValue(value: Int) {
+            val boosted = value > VolumeScale.FULL_PERCENT
+            percent.text = "$value%"
+            percent.setTextColor(if (boosted) VolumeScale.BOOST_COLOR else Theme.c.text)
+            note.text = if (boosted) "Louder than the phone's full volume" else "Slide past 100% to go louder than the phone"
+        }
+        add(text("Volume", 18f, Theme.c.text, 760, 1))
+        add(percent, top = 10)
+        add(note, top = 2)
+        val slider = SliderView(this@volumeSheet, 0, VolumeScale.MAX_PERCENT, volumePercent(), { v ->
+            setVolumePercent(v)
+            showValue(v)
+        })
+        slider.splitAt = VolumeScale.FULL_PERCENT
+        add(slider, top = 8)
+        showValue(volumePercent())
+    }
+}
+
 // Lyrics --------------------------------------------------------------------
 
 /** Edits the words of the song that is playing. */
