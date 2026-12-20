@@ -231,7 +231,7 @@ internal fun Context.emptyState(iconRes: Int, title: String, detail: String, act
         setPadding(dp(20), dp(20), dp(20), dp(20))
     }, dp(72), dp(72))
     add(text(title, 18f, Theme.c.text, 760).apply { gravity = Gravity.CENTER }, top = 20)
-    add(text(detail, 14f, Theme.c.muted).apply { gravity = Gravity.CENTER }, top = 8)
+    if (detail.isNotEmpty()) add(text(detail, 14f, Theme.c.muted).apply { gravity = Gravity.CENTER }, top = 8)
     if (action != null) add(pillButton(action, null, true, onAction), WRAP, WRAP, top = 22)
 }
 
