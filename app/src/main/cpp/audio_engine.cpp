@@ -237,8 +237,13 @@ AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engi
     engine_->plugins().add({0, 0, &AuralisDsp::insertStage, this});
 
     bassBoost_.prepare(sampleRate_);
+    bassTone_.prepare(sampleRate_);
 }
 void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_.configure(enabled, amount); }
+void AuralisDsp::setBassTone(bool enabled, double gainDb) noexcept {
+    bassTone_.configure(enabled, gainDb);
+    eqMatchDirty_ = true;
+}
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
 void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
 void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
@@ -303,6 +308,10 @@ void AuralisDsp::updateEqMatch() noexcept {
             if (band.channel != 2) leftDb += db;
             if (band.channel != 1) rightDb += db;
         }
+        // The Bass knob is part of the curve too: a bass cut is made up for like any other cut, a boost is not.
+        const double toneDb = bassTone_.responseDb(f);
+        leftDb += toneDb;
+        rightDb += toneDb;
         weighted += weight * 0.5 * (std::pow(10.0, leftDb / 10.0) + std::pow(10.0, rightDb / 10.0));
         total += weight;
     }
@@ -320,6 +329,8 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
             if (band.channel != 1) x[2 * i + 1] = static_cast<float>(band.right.process(x[2 * i + 1], band.coefficients));
         }
     }
+    // The Bass knob belongs to the equalizer: it follows the bands, ahead of Bass Boost.
+    bassTone_.process(x, frames);
     // Bass Boost stays where it always was: after the equalizer, hearing the equalized signal. Its level-aware
     // boost and non-linear virtual bass react to the level they hear, so moving it would change how it sounds.
     // It adds no delay. (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
@@ -435,6 +446,9 @@ void AudioPipeline::setMasterGainDb(double db) noexcept {
 void AudioPipeline::setBassBoost(bool enabled, double amount) noexcept {
     ControlCommand c{}; c.kind = 11; c.b0 = enabled; c.d0 = amount; (void)publish(c);
 }
+void AudioPipeline::setBassTone(bool enabled, double gainDb) noexcept {
+    ControlCommand c{}; c.kind = 15; c.b0 = enabled; c.d0 = gainDb; (void)publish(c);
+}
 void AudioPipeline::setEqVolumeMatch(bool enabled) noexcept {
     ControlCommand c{}; c.kind = 12; c.b0 = enabled; (void)publish(c);
 }
@@ -465,6 +479,8 @@ void AudioPipeline::applyPendingControls() noexcept {
             dsp_.setMasterGainDb(c.d0);
         } else if (c.kind == 11) {
             dsp_.setBassBoost(c.b0, c.d0);
+        } else if (c.kind == 15) {
+            dsp_.setBassTone(c.b0, c.d0);
         } else if (c.kind == 12) {
             dsp_.setEqVolumeMatch(c.b0);
         } else if (c.kind == 14) {

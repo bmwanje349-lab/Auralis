@@ -11,6 +11,8 @@ internal object SoundPresets {
     const val BAND_COUNT = 10
     const val MAX_GAIN_DB = 12f
     const val MAX_TONE_DB = 9f
+    /** The full Bass knob: the boost peaks at exactly this (see BassTone in the native engine). The page shows percent, not dB. */
+    const val MAX_BASS_DB = 15f
     /** The whole Volume boost at 200 percent: 9 dB by 150 percent, then 6 dB more (see VolumeScale). */
     const val MAX_BOOST_DB = 15f
     /** The old built-in flat curve. It is no longer a preset: saved settings that used it now read as Custom. */
@@ -112,7 +114,7 @@ internal class SoundState {
             gains = FloatArray(SoundPresets.BAND_COUNT) {
                 (g?.optDouble(it, 0.0) ?: 0.0).toFloat().coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
             }
-            bassTone = o.optDouble("bassTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_TONE_DB, SoundPresets.MAX_TONE_DB)
+            bassTone = o.optDouble("bassTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_BASS_DB, SoundPresets.MAX_BASS_DB)
             trebleTone = o.optDouble("trebleTone", 0.0).toFloat().coerceIn(-SoundPresets.MAX_TONE_DB, SoundPresets.MAX_TONE_DB)
             bassOn = o.optBoolean("bassOn", false)
             bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
@@ -208,7 +210,8 @@ internal class SoundApplier {
             engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), SoundPresets.BAND_FREQUENCIES[i],
                 SoundPresets.bandQ(i), s.gains[i].toDouble())
         }
-        engine.setEqBand(TONE_BASS, s.eqOn && s.bassTone != 0f, 4, 110, 0.7, s.bassTone.toDouble())
+        // The Bass knob has its own filter stage in the engine (a thick, deep low end made of filters, no virtual bass).
+        engine.setBassTone(s.eqOn && s.bassTone != 0f, s.bassTone.toDouble())
         engine.setEqBand(TONE_TREBLE, s.eqOn && s.trebleTone != 0f, 5, 7500, 0.7, s.trebleTone.toDouble())
         // Counted per engine: the playing song and the preloaded one each need removed bands switched off.
         val clear = maxOf(engine.customBandCount, s.bands.size)
@@ -221,7 +224,7 @@ internal class SoundApplier {
     }
 
     private companion object {
-        const val TONE_BASS = SoundPresets.BAND_COUNT
+        // Band 10 used to hold the bass shelf. The Bass knob has its own stage now, so that band stays unused.
         const val TONE_TREBLE = SoundPresets.BAND_COUNT + 1
         const val FIRST_CUSTOM = SoundPresets.BAND_COUNT + 2
     }

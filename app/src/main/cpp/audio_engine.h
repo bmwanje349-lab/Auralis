@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include "bass_boost.h"
+#include "bass_tone.h"
 #include "room_reverb.h"
 
 namespace poweramp { class Engine; }
@@ -137,6 +138,8 @@ public:
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
+    // The Bass knob of the equalizer page: -15..+15 dB, see BassTone. Counts as part of the equalizer curve.
+    void setBassTone(bool enabled, double gainDb) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
     bool setEqBand(int index, bool enabled, int type, int frequencyHz, double q,
@@ -161,6 +164,7 @@ private:
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
     BassBoost bassBoost_{};
+    BassTone bassTone_{};
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
     bool eqMatchDirty_ = false;
@@ -210,6 +214,7 @@ public:
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
+    void setBassTone(bool enabled, double gainDb) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
     bool setEqBand(int index, bool enabled, int type, int frequencyHz, double q, double gainDb, int channel) noexcept;

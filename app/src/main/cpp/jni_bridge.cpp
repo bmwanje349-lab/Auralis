@@ -67,6 +67,11 @@ Java_com_auralis_NativeAudioEngine_nativeSetBassBoost(JNIEnv*, jclass, jlong han
     if (p) p->setBassBoost(enabled == JNI_TRUE, amount);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeAudioEngine_nativeSetBassTone(JNIEnv*, jclass, jlong handle, jboolean enabled, jdouble gainDb) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    if (p) p->setBassTone(enabled == JNI_TRUE, gainDb);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_auralis_NativeAudioEngine_nativeSetMono(JNIEnv*, jclass, jlong handle, jboolean enabled) {
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
     if (p) p->setMono(enabled == JNI_TRUE);

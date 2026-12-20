@@ -194,7 +194,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
             { v -> if (v > 0) "+$v dB" else "$v dB" },
             { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
-        val bassKnob = tone("Bass", s.bassTone) { s.bassTone = it }
+        // Bass reaches further than treble (to the full MAX_BASS_DB) and shows its place on the knob as a percentage, not dB.
+        val bassKnob = KnobView(app, -100, 100, (s.bassTone / SoundPresets.MAX_BASS_DB * 100f).roundToInt(), "Bass",
+            { v -> if (v > 0) "+$v%" else "$v%" },
+            { v -> touched(); s.bassTone = v / 100f * SoundPresets.MAX_BASS_DB; service.soundChanged(SoundPart.EQ) },
+            { fillPresets() })
         val trebleKnob = tone("Treble", s.trebleTone) { s.trebleTone = it }
         fun resetTone() {
             s.bassTone = 0f
