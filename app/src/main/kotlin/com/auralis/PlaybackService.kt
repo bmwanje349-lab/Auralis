@@ -335,6 +335,18 @@ class PlaybackService : Service() {
         changed()
     }
 
+    /**
+     * The small x on the mini player: the music stops, the notification goes and the mini player disappears.
+     * The queue is dropped the same way as when its last song is removed.
+     */
+    fun dismissPlayer() {
+        synchronized(queueLock) {
+            queue.clear()
+            queueIndex = -1
+        }
+        closePlayer()
+    }
+
     private fun enterForeground() {
         runCatching { startService(Intent(this, PlaybackService::class.java)) }
         runCatching {
