@@ -14,7 +14,7 @@ import android.widget.LinearLayout
 
 /**
  * A box to type in and every country under it, narrowing with each letter. [selected] is ticked;
- * [focus] opens the keyboard at once.
+ * [focus] opens the keyboard by itself each time the box comes on screen.
  */
 internal fun MainActivity.countryPicker(selected: String, focus: Boolean, onPick: (String) -> Unit): LinearLayout {
     var shown = Countries.all
@@ -76,10 +76,17 @@ internal fun MainActivity.countryPicker(selected: String, focus: Boolean, onPick
         if (field.text.isNotBlank() && shown.isNotEmpty()) pick(shown[0]) else sheets.hideKeyboard(field)
         true
     }
-    if (focus) field.postDelayed({
-        field.requestFocus()
-        getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
-    }, 260L)
+    if (focus) {
+        val openKeyboard = Runnable {
+            field.requestFocus()
+            getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+        }
+        // On each attach, not only the first: leaving the page before choosing and coming back asks again.
+        field.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { field.postDelayed(openKeyboard, 260L) }
+            override fun onViewDetachedFromWindow(v: View) { field.removeCallbacks(openKeyboard) }
+        })
+    }
 
     return column {
         add(row {

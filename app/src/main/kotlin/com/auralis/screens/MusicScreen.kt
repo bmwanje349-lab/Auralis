@@ -124,7 +124,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
             add(app.text("Select your country", 20f, Theme.c.text, 760), left = 20, right = 20, top = 12)
             add(app.text("Discover shows the charts of the country you pick. You can change it at any time.",
                 13.5f, Theme.c.muted), left = 20, right = 20, top = 8, bottom = 6)
-            add(app.countryPicker("", false) { setCountry(it) }, MATCH, 0, 1f)
+            add(app.countryPicker("", true) { setCountry(it) }, MATCH, 0, 1f)
         })
     }
 
@@ -392,7 +392,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
     private fun chooseCountry() {
         app.sheets.show(fill = true) { close ->
             add(app.text("Select your country", 18f, Theme.c.text, 760), left = 22, right = 22, bottom = 4)
-            add(app.countryPicker(country(), true) { code ->
+            add(app.countryPicker(country(), false) { code ->
                 close()
                 if (code != country()) setCountry(code)
             }, MATCH, 0, 1f)
