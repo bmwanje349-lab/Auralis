@@ -1453,8 +1453,8 @@ class PlaybackService : Service() {
             val result = engine.processOne()
             if (result > 0) continue
             if (result == 0 && inputFinished) {
-                // Everything is processed. The engine holds nothing back, so this returns at once; it stays
-                // so that anything held back later is still handed over before the song is declared finished.
+                // Everything is processed. Hand over what the bass filter was still holding before the song is
+                // declared finished.
                 while (s.running.get() && engine.flushTail() < 0) {
                     try { Thread.sleep(5) } catch (_: InterruptedException) { break }
                 }

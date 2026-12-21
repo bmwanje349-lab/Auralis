@@ -237,11 +237,12 @@ AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engi
     engine_->plugins().add({0, 0, &AuralisDsp::insertStage, this});
 
     bassBoost_.prepare(sampleRate_);
-    bassTone_.prepare(sampleRate_);
+    bassLimiter_.prepare(sampleRate_);
 }
 void AuralisDsp::setBassBoost(bool enabled, double amount) noexcept { bassBoost_.configure(enabled, amount); }
 void AuralisDsp::setBassTone(bool enabled, double amount) noexcept {
-    bassTone_.configure(enabled, amount);
+    bassAmount_ = BassTone::sanitize(enabled, amount);
+    bassLimiter_.setEnabled(bassAmount_ > 0.0);
     eqMatchDirty_ = true;
 }
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
@@ -310,7 +311,7 @@ void AuralisDsp::updateEqMatch() noexcept {
         }
         // The Bass knob is part of the curve too. It only boosts, so it never asks for make-up gain on its own,
         // but it counts when the bands cut the same region.
-        const double toneDb = bassTone_.responseDb(f);
+        const double toneDb = BassTone::curveDb(f, bassAmount_);
         leftDb += toneDb;
         rightDb += toneDb;
         weighted += weight * 0.5 * (std::pow(10.0, leftDb / 10.0) + std::pow(10.0, rightDb / 10.0));
@@ -330,14 +331,15 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
             if (band.channel != 1) x[2 * i + 1] = static_cast<float>(band.right.process(x[2 * i + 1], band.coefficients));
         }
     }
-    // The Bass knob belongs to the equalizer: it follows the bands, ahead of Bass Boost.
-    bassTone_.process(x, frames);
+    // As in Muso, the limiter comes right after the equalizer and its bass curve. It does nothing while the Bass
+    // knob is at zero.
+    bassLimiter_.process(x, frames);
     // Bass Boost stays where it always was: after the equalizer, hearing the equalized signal. Its level-aware
     // boost and non-linear virtual bass react to the level they hear, so moving it would change how it sounds.
     // It adds no delay. (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
     bassBoost_.process(x, frames);
-    // Nothing here turns the music down to make room for a boost: peaks above full scale stay intact
-    // in this chain, and nothing after it limits them either. The Volume boost reaches 15 dB, so loud music
+    // Nothing from here on turns the music down to make room for a boost: peaks above full scale stay intact
+    // in the rest of this chain, and nothing after it limits them either. The Volume boost reaches 15 dB, so loud music
     // is expected to clip a little at the top: that is the price of a boost that is heard.
     if (eqMatchDirty_) updateEqMatch();
     const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_);
@@ -392,7 +394,8 @@ bool AudioRing::full() const noexcept {
 
 AudioPipeline::AudioPipeline(int sampleRate)
     : input_(static_cast<std::uint32_t>(kInputQueueSlots)), dsp_(sampleRate) {
-    // No limiter anywhere in the chain: what the Volume boost adds beyond what the No-DVC headroom controls goes
+    bassTone_.prepare(sampleRate);
+    // The engine's own limiter stays off: what the Volume boost adds beyond what the No-DVC headroom controls goes
     // on to the output unchanged. The headroom itself is left exactly as it was.
     dsp_.setLimiter(false);
 }
@@ -481,6 +484,7 @@ void AudioPipeline::applyPendingControls() noexcept {
         } else if (c.kind == 11) {
             dsp_.setBassBoost(c.b0, c.d0);
         } else if (c.kind == 15) {
+            bassTone_.configure(c.b0, c.d0);
             dsp_.setBassTone(c.b0, c.d0);
         } else if (c.kind == 12) {
             dsp_.setEqVolumeMatch(c.b0);
@@ -498,13 +502,29 @@ bool AudioPipeline::enqueueInput(const float* x, std::size_t frames) noexcept { 
 int AudioPipeline::processOne() noexcept {
     applyPendingControls();
     if (output_.full()) return -1;
-    const std::size_t frames = input_.pop(scratch_.data(), kChunkFrames);
-    if (frames == 0) return 0;
-    dsp_.process(scratch_.data(), frames);
-    const bool queued = output_.push(scratch_.data(), frames);
-    return queued ? static_cast<int>(frames) : -1;
+    std::size_t frames = bassTone_.pull(scratch_.data(), kChunkFrames);
+    if (frames == 0) {
+        const std::size_t taken = input_.pop(scratch_.data(), kChunkFrames);
+        if (taken == 0) return 0;
+        bassTone_.push(scratch_.data(), taken);
+        frames = bassTone_.pull(scratch_.data(), kChunkFrames);
+        if (frames == 0) return static_cast<int>(taken);  // the bass filter is still filling its window
+    }
+    return handOn(frames);
 }
-int AudioPipeline::flushTail() noexcept { return 0; }  // nothing is held back, so there is no tail
+int AudioPipeline::flushTail() noexcept {
+    applyPendingControls();
+    bassTone_.finish();
+    if (output_.full()) return -1;
+    const std::size_t frames = bassTone_.pull(scratch_.data(), kChunkFrames);
+    if (frames == 0) return 0;
+    (void)handOn(frames);
+    return -1;  // there may be more; the caller asks again
+}
+int AudioPipeline::handOn(std::size_t frames) noexcept {
+    dsp_.process(scratch_.data(), frames);
+    return output_.push(scratch_.data(), frames) ? static_cast<int>(frames) : -1;
+}
 std::size_t AudioPipeline::dequeueOutput(float* x, std::size_t capacityFrames) noexcept {
     return output_.pop(x, capacityFrames);
 }

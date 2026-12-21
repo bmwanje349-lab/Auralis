@@ -1,6 +1,6 @@
-// The Bass knob of the equalizer page, voiced like Muso's Bass Booster. These checks state what that means:
-// four EQ bands (31, 63, 125 and 250 Hz) whose gains scale together with one slider from 0 to 1, reaching
-// +5, +12, +9 and +3 dB, nothing added above 250 Hz, no cut side at all, and an exact pass-through at zero.
+// The Bass knob of the equalizer page is Muso's Bass Booster. These checks state what that means: Muso's curve,
+// its linear-phase FIR filter (compared with a plain sample-by-sample version of the same formulas), no shift in
+// time, an exact pass-through at zero, and Muso's limiter behind it.
 #include "audio_engine.h"
 #include "bass_tone.h"
 
@@ -13,24 +13,15 @@ using namespace auralis;
 
 namespace {
 
-constexpr int kRate = 48000;
 constexpr double kPi = 3.14159265358979323846;
 int failures = 0;
 
 void check(bool ok, const char* label, double value = 0.0) {
-    std::printf("%s: %s (%.4f)\n", ok ? "PASS" : "FAIL", label, value);
+    std::printf("%s: %s (%.6f)\n", ok ? "PASS" : "FAIL", label, value);
     if (!ok) ++failures;
 }
 
-BassTone make(int rate, bool enabled, double amount) {
-    BassTone t;
-    t.prepare(rate);
-    t.configure(enabled, amount);
-    return t;
-}
-
-std::vector<float> sine(double hz, double amplitude, double seconds, int rate = kRate) {
-    const std::size_t frames = static_cast<std::size_t>(seconds * rate);
+std::vector<float> sine(double hz, double amplitude, std::size_t frames, int rate = 48000) {
     std::vector<float> x(frames * 2);
     for (std::size_t i = 0; i < frames; ++i) {
         const float v = static_cast<float>(amplitude * std::sin(2.0 * kPi * hz * static_cast<double>(i) / rate));
@@ -40,212 +31,233 @@ std::vector<float> sine(double hz, double amplitude, double seconds, int rate = 
     return x;
 }
 
-void run(BassTone& t, std::vector<float>& x) {
-    const std::size_t frames = x.size() / 2;
-    for (std::size_t at = 0; at < frames; at += 1024)
-        t.process(x.data() + 2 * at, std::min<std::size_t>(1024, frames - at));
+// Different noise on the two sides.
+std::vector<float> noise(std::size_t frames, float amplitude) {
+    std::vector<float> x(frames * 2);
+    unsigned seed = 12345u;
+    for (float& v : x) {
+        seed = seed * 1103515245u + 12345u;
+        v = amplitude * (static_cast<float>((seed >> 16) & 0x7FFF) / 16384.0f - 1.0f);
+    }
+    return x;
 }
 
-double tailRms(const std::vector<float>& x, double seconds) {
+void drain(BassTone& t, std::vector<float>& out) {
+    std::vector<float> chunk(1024 * 2);
+    for (;;) {
+        const std::size_t n = t.pull(chunk.data(), 1024);
+        if (n == 0) break;
+        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(2 * n));
+    }
+}
+
+// Runs a whole stream through the stage; turn(frame) may move the knob before each chunk.
+template <class Turn>
+std::vector<float> stream(BassTone& t, const std::vector<float>& x, std::size_t chunk, Turn turn) {
+    std::vector<float> out;
     const std::size_t frames = x.size() / 2;
-    const std::size_t n = static_cast<std::size_t>(seconds * kRate);
+    for (std::size_t at = 0; at < frames; at += chunk) {
+        turn(at);
+        t.push(x.data() + 2 * at, std::min(chunk, frames - at));
+        drain(t, out);
+    }
+    t.finish();
+    drain(t, out);
+    return out;
+}
+
+std::vector<float> stream(int rate, double amount, const std::vector<float>& x, std::size_t chunk = 1024) {
+    BassTone t;
+    t.prepare(rate);
+    t.configure(true, amount);
+    return stream(t, x, chunk, [](std::size_t) {});
+}
+
+// Muso's taps written out directly from the formulas.
+std::vector<double> referenceTaps(int rate, double amount) {
+    const std::size_t n = 4096;
+    std::vector<double> a(n / 2), h(n), cosine(2 * n);
+    for (std::size_t k = 0; k < n / 2; ++k)
+        a[k] = std::pow(10.0, BassTone::curveDb(static_cast<double>(k) * rate / n, amount) / 20.0);
+    // cos(2 pi k (i - (n - 1) / 2) / n) = cos(pi k (2i - n + 1) / n), and that repeats every 2n.
+    for (std::size_t j = 0; j < 2 * n; ++j) cosine[j] = std::cos(kPi * static_cast<double>(j) / n);
+    for (std::size_t i = 0; i < n; ++i) {
+        double sum = a[0];
+        for (std::size_t k = 1; k < n / 2; ++k) {
+            const long long turns = static_cast<long long>(k) * (2 * static_cast<long long>(i) - static_cast<long long>(n) + 1);
+            const long long m = static_cast<long long>(2 * n);
+            sum += 2.0 * a[k] * cosine[static_cast<std::size_t>(((turns % m) + m) % m)];
+        }
+        h[i] = sum / n;
+    }
+    return h;
+}
+
+double responseDb(const std::vector<double>& h, double hz, int rate) {
+    double re = 0.0, im = 0.0;
+    for (std::size_t i = 0; i < h.size(); ++i) {
+        re += h[i] * std::cos(2.0 * kPi * hz * static_cast<double>(i) / rate);
+        im -= h[i] * std::sin(2.0 * kPi * hz * static_cast<double>(i) / rate);
+    }
+    return 10.0 * std::log10(re * re + im * im);
+}
+
+double rms(const std::vector<float>& x, std::size_t from, std::size_t to) {
     double sum = 0.0;
-    for (std::size_t i = frames - n; i < frames; ++i) sum += static_cast<double>(x[2 * i]) * x[2 * i];
-    return std::sqrt(sum / static_cast<double>(n));
+    for (std::size_t i = from; i < to; ++i) sum += static_cast<double>(x[2 * i]) * x[2 * i];
+    return std::sqrt(sum / static_cast<double>(to - from));
 }
 
-// What the stage really does to a steady tone, in dB.
-double measuredDb(double hz, double amount) {
-    BassTone t = make(kRate, true, amount);
-    std::vector<float> x = sine(hz, 0.05, 3.0);
-    const double before = tailRms(x, 1.0);
-    run(t, x);
-    return 20.0 * std::log10(tailRms(x, 1.0) / before);
+double largestStep(const std::vector<float>& x) {
+    double worst = 0.0;
+    for (std::size_t i = 2; i < x.size(); ++i) worst = std::max(worst, static_cast<double>(std::fabs(x[i] - x[i - 2])));
+    return worst;
 }
 
-bool identical(const std::vector<float>& a, const std::vector<float>& b) { return a == b; }
+std::vector<float> throughPipeline(AudioPipeline& p, const std::vector<float>& x) {
+    std::vector<float> out, chunk(1024 * 2);
+    const auto take = [&] {
+        for (;;) {
+            const std::size_t n = p.dequeueOutput(chunk.data(), 1024);
+            if (n == 0) break;
+            out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(2 * n));
+        }
+    };
+    const std::size_t frames = x.size() / 2;
+    for (std::size_t at = 0; at < frames; at += 1024) {
+        p.enqueueInput(x.data() + 2 * at, std::min<std::size_t>(1024, frames - at));
+        while (p.processOne() > 0) take();
+    }
+    while (p.flushTail() < 0) take();
+    take();
+    return out;
+}
 
 } // namespace
 
 int main() {
-    // Zero is zero: disabled, amount 0, a hair above 0, a negative amount and not-a-number all pass the audio bit for bit.
+    // Zero is zero: every way of saying "off" passes the audio bit for bit.
     {
-        const std::vector<float> original = sine(60.0, 0.4, 0.5);
-        std::vector<float> a = original, b = original, c = original, d = original, e = original;
-        BassTone off = make(kRate, false, 1.0);
-        BassTone zero = make(kRate, true, 0.0);
-        BassTone hair = make(kRate, true, 0.0004);
-        BassTone negative = make(kRate, true, -0.5);
-        BassTone nan = make(kRate, true, std::nan(""));
-        run(off, a); run(zero, b); run(hair, c); run(negative, d); run(nan, e);
-        check(identical(a, original), "disabled: bit-exact pass-through");
-        check(identical(b, original), "amount 0: bit-exact pass-through");
-        check(identical(c, original), "a hair above 0: bit-exact pass-through");
-        check(identical(d, original) && !negative.active(), "no negative side: a negative amount is held at 0");
-        check(identical(e, original) && !nan.active(), "an amount that is not a number counts as 0");
+        const std::vector<float> x = noise(6000, 0.9f);
+        const double off[4] = {0.0, 0.0004, -0.5, std::nan("")};
+        for (const double a : off) check(stream(48000, a, x) == x, "amount zero in any spelling: bit-exact", a);
+        BassTone t;
+        t.prepare(48000);
+        t.configure(false, 1.0);
+        check(stream(t, x, 1024, [](std::size_t) {}) == x, "disabled: bit-exact");
     }
 
-    // The recovered gains, exactly: each band is the slider times its own maximum.
+    // Muso's curve.
     {
-        const double expectFull[4] = {5.0, 12.0, 9.0, 3.0};
-        const double expectHalf[4] = {2.5, 6.0, 4.5, 1.5};
-        BassTone full = make(kRate, true, 1.0), half = make(kRate, true, 0.5);
-        for (std::size_t i = 0; i < 4; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof label, "%g Hz: full slider is +%g dB", BassTone::kBandHz[i], expectFull[i]);
-            check(std::fabs(full.bandGainDb(i) - expectFull[i]) < 1.0e-9, label, full.bandGainDb(i));
-            std::snprintf(label, sizeof label, "%g Hz: half slider is +%g dB", BassTone::kBandHz[i], expectHalf[i]);
-            check(std::fabs(half.bandGainDb(i) - expectHalf[i]) < 1.0e-9, label, half.bandGainDb(i));
-        }
-        bool linear = true;
-        for (double s = 0.0; s <= 1.0001; s += 0.05) {
-            BassTone t = make(kRate, true, s);
-            for (std::size_t i = 0; i < 4; ++i)
-                if (std::fabs(t.bandGainDb(i) - s * expectFull[i]) > 1.0e-9 && s >= 0.001) linear = false;
-        }
-        check(linear, "every band scales linearly with the slider from 0 to 1");
-        BassTone over = make(kRate, true, 7.0);
-        check(std::fabs(over.amount() - 1.0) < 1.0e-12 && std::fabs(over.bandGainDb(1) - 12.0) < 1.0e-9,
-              "a slider past 1 is held at 1", over.amount());
-        check(BassTone::kBandHz[0] == 31.0 && BassTone::kBandHz[1] == 63.0 && BassTone::kBandHz[2] == 125.0 &&
-              BassTone::kBandHz[3] == 250.0, "the four bands sit at 31, 63, 125 and 250 Hz");
+        const double hz[4] = {32.0, 64.0, 128.0, 256.0}, db[4] = {5.0, 12.0, 9.0, 3.0};
+        const double edge = std::exp(-1.0 / (2.0 * 0.32 * 0.32));
+        const double side[4] = {edge * 12.0, edge * 14.0, edge * 15.0, edge * 9.0};
+        for (int i = 0; i < 4; ++i)
+            check(std::fabs(BassTone::curveDb(hz[i], 1.0) - db[i] - side[i]) < 1.0e-6, "band gain at its centre", BassTone::curveDb(hz[i], 1.0));
+        check(std::fabs(BassTone::curveDb(64.0, 0.5) - 0.5 * BassTone::curveDb(64.0, 1.0)) < 1.0e-9, "the knob scales the curve in dB");
+        const double between = std::exp(-0.25 / (2.0 * 0.32 * 0.32)) * 17.0;
+        check(std::fabs(BassTone::curveDb(32.0 * std::sqrt(2.0), 1.0) - between) < 1.0e-6, "Muso's dip between 32 and 64 Hz", between);
+        check(BassTone::curveDb(1000.0, 1.0) == 0.0 && BassTone::curveDb(8000.0, 1.0) == 0.0, "nothing from 1 kHz up");
     }
 
-    // Only a boost, ever: at no amount does any frequency go below 0 dB.
+    const std::vector<double> taps = referenceTaps(48000, 1.0);
     {
-        double lowest = 1.0e9;
-        for (double s = 0.0; s <= 1.0001; s += 0.05) {
-            BassTone t = make(kRate, true, s);
-            for (double f = 15.0; f <= 20000.0; f *= 1.03) lowest = std::min(lowest, t.responseDb(f));
-        }
-        check(lowest > -0.01, "no negative side: nothing is ever cut, at any slider position", lowest);
+        const double hz[5] = {31.0, 63.0, 90.0, 125.0, 1000.0}, want[5] = {5.07, 12.04, 6.34, 8.95, 0.03};
+        for (int i = 0; i < 5; ++i)
+            check(std::fabs(responseDb(taps, hz[i], 48000) - want[i]) < 0.05, "filter response in dB", responseDb(taps, hz[i], 48000));
     }
 
-    // The shape: strongest at 63 Hz, big at 125, moderate at 31, little at 250, nothing above.
-    {
-        BassTone t = make(kRate, true, 1.0);
-        double best = -1.0e9, at = 0.0;
-        for (double f = 15.0; f <= 400.0; f += 0.25) {
-            const double r = t.responseDb(f);
-            if (r > best) { best = r; at = f; }
-        }
-        check(at > 50.0 && at < 80.0, "the strongest boost is around 63 Hz", at);
-        check(best > 12.0 && best < 15.5, "full boost peaks between 12 and 15.5 dB (12 dB band plus its neighbours)", best);
-        check(t.responseDb(125.0) > 9.0 && t.responseDb(125.0) < 13.5, "significant reinforcement at 125 Hz", t.responseDb(125.0));
-        check(t.responseDb(31.0) > 4.0 && t.responseDb(31.0) < 9.0, "moderate sub-bass reinforcement at 31 Hz", t.responseDb(31.0));
-        check(t.responseDb(250.0) > 2.0 && t.responseDb(250.0) < 6.5, "reduced boost at 250 Hz", t.responseDb(250.0));
-        check(t.responseDb(63.0) > t.responseDb(125.0) && t.responseDb(125.0) > t.responseDb(31.0) &&
-              t.responseDb(31.0) > t.responseDb(250.0), "order of strength: 63, then 125, then 31, then 250 Hz");
-        check(t.responseDb(1000.0) < 0.5, "vocals nearly untouched: 1 kHz under 0.5 dB", t.responseDb(1000.0));
-        check(std::fabs(t.responseDb(4000.0)) < 0.05, "treble untouched: 4 kHz within 0.05 dB", t.responseDb(4000.0));
-        check(std::fabs(t.responseDb(10000.0)) < 0.01, "treble untouched: 10 kHz within 0.01 dB", t.responseDb(10000.0));
-        BassTone half = make(kRate, true, 0.5);
-        check(half.responseDb(63.0) > 5.5 && half.responseDb(63.0) < 8.0, "half slider: about half the boost at 63 Hz", half.responseDb(63.0));
-    }
-
-    // What the audio really gets is what the design says, on a real signal.
-    {
-        struct Case { double hz; double amount; };
-        const Case cases[] = {{31, 1.0}, {63, 1.0}, {125, 1.0}, {250, 1.0}, {1000, 1.0}, {63, 0.5}, {125, 0.25}};
-        for (const Case& c : cases) {
-            BassTone t = make(kRate, true, c.amount);
-            const double measured = measuredDb(c.hz, c.amount);
-            char label[96];
-            std::snprintf(label, sizeof label, "%g Hz at slider %.2f: processing matches the design within 0.15 dB", c.hz, c.amount);
-            check(std::fabs(measured - t.responseDb(c.hz)) < 0.15, label, measured - t.responseDb(c.hz));
-        }
-    }
-
-    // Stable and finite at every slider position and sample rate.
-    {
-        bool allStable = true;
-        double worstTail = 0.0;
-        for (const int rate : {22050, 44100, 48000, 96000}) {
-            for (double s = 0.0; s <= 1.0001; s += 0.05) {
-                BassTone t = make(rate, true, s);
-                std::vector<float> x(static_cast<std::size_t>(rate) * 2, 0.0f);
-                x[0] = 1.0f; x[1] = 1.0f;
-                run(t, x);
-                double tail = 0.0;
-                for (std::size_t i = x.size() / 2 + x.size() / 4; i < x.size(); ++i) {
-                    if (!std::isfinite(x[i])) allStable = false;
-                    tail = std::max(tail, static_cast<double>(std::fabs(x[i])));
+    // The running filter is that filter, and output frame n is input frame n, whatever the chunk size.
+    for (const std::size_t chunk : {std::size_t{1}, std::size_t{480}, std::size_t{1024}, std::size_t{4096}}) {
+        const std::vector<float> x = noise(9000, 0.2f);
+        const std::vector<float> y = stream(48000, 1.0, x, chunk);
+        double worst = 0.0;
+        for (std::size_t n = 0; y.size() == x.size() && n < 9000; n += 7) {
+            for (int c = 0; c < 2; ++c) {
+                double sum = 0.0;
+                for (std::size_t i = 0; i < taps.size(); ++i) {
+                    const long long at = static_cast<long long>(n) + 2047 - static_cast<long long>(i);
+                    if (at >= 0 && at < 9000) sum += taps[i] * x[2 * static_cast<std::size_t>(at) + static_cast<std::size_t>(c)];
                 }
-                worstTail = std::max(worstTail, tail);
+                worst = std::max(worst, std::fabs(sum - y[2 * n + static_cast<std::size_t>(c)]));
             }
         }
-        check(allStable && worstTail < 1.0e-5, "every slider position is stable at 22, 44.1, 48 and 96 kHz", worstTail);
+        check(y.size() == x.size(), "as many frames out as in", static_cast<double>(chunk));
+        check(worst < 1.0e-5, "matches the direct filter, left and right", worst);
+    }
+    for (const std::size_t frames : {std::size_t{1}, std::size_t{100}, std::size_t{2047}, std::size_t{2560}}) {
+        const std::vector<float> x = noise(frames, 0.2f);
+        check(stream(48000, 1.0, x).size() == x.size(), "a very short stream keeps its length", static_cast<double>(frames));
     }
 
-    // Turning the knob while music plays does not click.
+    // Turning the knob up from zero, moving it and turning it off while a tone plays: in time, and no click.
     {
-        BassTone t = make(kRate, true, 0.0);
-        std::vector<float> x = sine(63.0, 0.1, 3.0);
-        double maxStep = 0.0;
-        float previous = 0.0f;
-        double s = 0.0;
-        for (std::size_t at = 0; at < x.size() / 2; at += 256) {
-            s = std::min(1.0, s + 0.02);
-            t.configure(true, s);
-            const std::size_t n = std::min<std::size_t>(256, x.size() / 2 - at);
-            t.process(x.data() + 2 * at, n);
-            for (std::size_t i = 0; i < n; ++i) {
-                const float v = x[2 * (at + i)];
-                if (at + i > 0) maxStep = std::max(maxStep, static_cast<double>(std::fabs(v - previous)));
-                previous = v;
-            }
-        }
-        // A clean 63 Hz sine at the loudest this can get (0.1 x 5.5) moves at most about 0.01 per sample.
-        check(maxStep < 0.03, "sweeping the knob from 0 to full while a tone plays has no click", maxStep);
-        check(std::isfinite(previous), "and the output stays finite");
+        const std::vector<float> x = sine(63.0, 0.1, 96000);
+        BassTone t;
+        t.prepare(48000);
+        const std::vector<float> y = stream(t, x, 1024, [&](std::size_t at) {
+            if (at == 20 * 1024) t.configure(true, 1.0);
+            if (at == 40 * 1024) t.configure(true, 0.3);
+            if (at == 60 * 1024) t.configure(false, 0.3);
+        });
+        check(y.size() == x.size(), "knob moves neither add nor lose frames", static_cast<double>(y.size()));
+        check(std::equal(x.begin(), x.begin() + 2 * 17000, y.begin()), "before the knob moves: bit-exact");
+        check(std::equal(x.begin() + 2 * 70000, x.end(), y.begin() + 2 * 70000), "after it returns to zero: bit-exact");
+        check(largestStep(y) < 0.01, "no click anywhere", largestStep(y));
+        const double up = 20.0 * std::log10(rms(y, 32000, 38000) / rms(x, 32000, 38000));
+        check(std::fabs(up - 12.04) < 0.1, "turned up mid-song: the full lift arrives", up);
+        double worst = 0.0;  // a filtered steady tone stays in phase with the plain one: no shift in time
+        for (std::size_t i = 32000; i < 38000; ++i) worst = std::max(worst, std::fabs(y[2 * i] - x[2 * i] * std::pow(10.0, up / 20.0)));
+        check(worst < 0.01, "and stays in time with the plain sound", worst);
     }
 
-    // Inside the engine: the knob really is in the signal path, and it works the same through the command queue.
+    // Muso's limiter.
     {
-        const double expected = make(kRate, true, 1.0).responseDb(63.0);
-        AuralisDsp plain(kRate), loud(kRate);
-        loud.setBassTone(true, 1.0);
-        std::vector<float> a = sine(63.0, 0.05, 3.0), b = a;
-        for (std::size_t at = 0; at < a.size() / 2; at += 1024) {
-            const std::size_t n = std::min<std::size_t>(1024, a.size() / 2 - at);
-            plain.process(a.data() + 2 * at, n);
-            loud.process(b.data() + 2 * at, n);
-        }
-        const double gain = 20.0 * std::log10(tailRms(b, 1.0) / tailRms(a, 1.0));
-        check(std::fabs(gain - expected) < 0.4, "in the engine, full slider lifts 63 Hz as designed", gain);
+        check(MusoLimiter::gainForLevel(30000.0f) == 1.0f, "limiter: nothing below the knee");
+        check(std::fabs(MusoLimiter::gainForLevel(36766.4f) - 32768.0f / 36766.4f) < 1.0e-6f, "limiter: full scale at the top");
+        check(std::fabs(MusoLimiter::gainForLevel(33819.5f) - 0.956f) < 0.005f, "limiter: inside the curve", MusoLimiter::gainForLevel(33819.5f));
+        MusoLimiter lim;
+        lim.prepare(48000);
+        lim.setEnabled(true);
+        std::vector<float> quiet = sine(63.0, 0.8, 48000), loud = sine(63.0, 2.5, 48000);
+        const std::vector<float> original = quiet;
+        for (std::size_t at = 0; at < 48000; at += 1024) lim.process(quiet.data() + 2 * at, std::min<std::size_t>(1024, 48000 - at));
+        check(quiet == original, "limiter: quiet sound untouched");
+        for (std::size_t at = 0; at < 48000; at += 1024) lim.process(loud.data() + 2 * at, std::min<std::size_t>(1024, 48000 - at));
+        double peak = 0.0;
+        for (const float v : loud) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+        check(peak <= 32768.0 / 32767.0 + 1.0e-6, "limiter: nothing past full scale", peak);
+        check(rms(loud, 24000, 48000) > 0.6, "limiter: still loud", rms(loud, 24000, 48000));
+    }
+
+    // In the app's pipeline.
+    for (const int rate : {22050, 44100, 48000, 96000, 192000}) {
+        AudioPipeline plain(rate), bass(rate);
+        bass.setBassTone(true, 1.0);
+        const std::vector<float> x = sine(64.0, 0.05, static_cast<std::size_t>(rate), rate);
+        const std::vector<float> a = throughPipeline(plain, x), b = throughPipeline(bass, x);
+        check(a.size() == x.size() && b.size() == x.size(), "every frame comes out, end of song included", rate);
+        if (b.size() != x.size()) continue;
+        const double lift = 20.0 * std::log10(rms(b, x.size() / 8, x.size() * 3 / 8) / rms(a, x.size() / 8, x.size() * 3 / 8));
+        check(std::fabs(lift - 12.1) < 0.4, "about 12 dB at 64 Hz at every sample rate", lift);
     }
     {
-        const double expected = make(kRate, true, 1.0).responseDb(63.0);
-        AudioPipeline plain(kRate), loud(kRate);
-        loud.setBassTone(true, 1.0);
-        std::vector<float> in = sine(63.0, 0.05, 3.0);
-        std::vector<float> outPlain, outLoud;
-        std::vector<float> chunk(1024 * 2);
-        for (std::size_t at = 0; at < in.size() / 2; at += 1024) {
-            const std::size_t n = std::min<std::size_t>(1024, in.size() / 2 - at);
-            for (AudioPipeline* p : {&plain, &loud}) {
-                p->enqueueInput(in.data() + 2 * at, n);
-                p->processOne();
-                const std::size_t got = p->dequeueOutput(chunk.data(), 1024);
-                std::vector<float>& dst = (p == &plain) ? outPlain : outLoud;
-                dst.insert(dst.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(got * 2));
-            }
-        }
-        const double gain = 20.0 * std::log10(tailRms(outLoud, 1.0) / tailRms(outPlain, 1.0));
-        check(outLoud.size() == in.size() && std::fabs(gain - expected) < 0.4,
-              "through the command queue, full slider lifts 63 Hz as designed", gain);
+        AudioPipeline bass(48000);
+        bass.setBassTone(true, 1.0);
+        const std::vector<float> out = throughPipeline(bass, sine(63.0, 0.9, 48000));
+        double peak = 0.0;
+        for (const float v : out) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+        check(peak <= 32768.0 / 32767.0 + 1.0e-6, "full bass on loud music stays within full scale", peak);
     }
 
     // The bass control only boosts, so volume match never turns the music down because of it.
     {
-        AuralisDsp boost(kRate), negative(kRate);
-        boost.setEqVolumeMatch(true); boost.setBassTone(true, 1.0);
-        negative.setEqVolumeMatch(true); negative.setBassTone(true, -1.0);
-        std::vector<float> a = sine(100.0, 0.1, 0.1), b = a;
+        AuralisDsp boost(48000);
+        boost.setEqVolumeMatch(true);
+        boost.setBassTone(true, 1.0);
+        std::vector<float> a = sine(100.0, 0.1, 4800);
         boost.process(a.data(), a.size() / 2);
-        negative.process(b.data(), b.size() / 2);
         check(boost.eqMatchGainDb() == 0.0, "a bass boost is never turned down by volume match", boost.eqMatchGainDb());
-        check(negative.eqMatchGainDb() == 0.0, "a negative knob value asks for no make-up gain", negative.eqMatchGainDb());
     }
 
     if (failures != 0) {

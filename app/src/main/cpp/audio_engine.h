@@ -138,8 +138,8 @@ public:
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
-    // The Bass knob of the equalizer page: a one-sided amount 0..1 voiced like Muso's Bass Booster, see BassTone.
-    // Counts as part of the equalizer curve.
+    // The Bass knob of the equalizer page, 0..1. The filter itself (BassTone) sits in front of this chain, in
+    // AudioPipeline. Here the knob switches on Muso's limiter and counts as part of the equalizer curve.
     void setBassTone(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
@@ -165,7 +165,8 @@ private:
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
     BassBoost bassBoost_{};
-    BassTone bassTone_{};
+    MusoLimiter bassLimiter_{};
+    double bassAmount_ = 0.0;
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
     bool eqMatchDirty_ = false;
@@ -198,15 +199,16 @@ private:
 
 class AudioPipeline {
 public:
-    // Nothing limits the output here. The Volume boost, the equalizer and the effects can push peaks past full
-    // scale and those peaks go on as they are; what holds the level down is the No-DVC headroom and nothing else.
+    // Only the Bass knob brings a limiter with it (Muso's, right after the equalizer). The Volume boost and the
+    // effects can push peaks past full scale and those peaks go on as they are.
     explicit AudioPipeline(int sampleRate);
     bool enqueueInput(const float* interleaved, std::size_t frames) noexcept;
     // Returns frames processed; 0 means no input is available; -1 means output queue is full.
-    // Every frame processed is handed on at once: nothing looks ahead and nothing is held back.
+    // While the Bass knob is up its filter needs input ahead of what it hands on, so a call can take frames in
+    // and put none out; frame n of the output is still frame n of the input.
     int processOne() noexcept;
-    // Call once after the last input has been processed. Nothing is held back any more, so this returns 0; it is
-    // kept so the end of a stream is still handled in one place.
+    // Call after the last input has been processed, and again while it returns -1: hands on the frames the bass
+    // filter was still holding. Returns 0 when nothing is left.
     int flushTail() noexcept;
     std::size_t dequeueOutput(float* interleaved, std::size_t capacityFrames) noexcept;
     bool inputEmpty() const noexcept { return input_.empty(); }
@@ -238,7 +240,9 @@ private:
     alignas(64) std::atomic<std::uint32_t> controlTail_{0};
     AudioRing input_;
     AudioRing output_;
+    BassTone bassTone_{};
     AuralisDsp dsp_;
+    int handOn(std::size_t frames) noexcept;
     std::array<float, kChunkFrames * 2> scratch_{};
 };
 

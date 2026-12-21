@@ -212,7 +212,7 @@ internal class SoundApplier {
             engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), SoundPresets.BAND_FREQUENCIES[i],
                 SoundPresets.bandQ(i), s.gains[i].toDouble())
         }
-        // The Bass knob has its own stage in the engine: Muso's four-band bass curve, scaled by the knob (0 to 1).
+        // The Bass knob has its own stage in the engine: Muso's bass curve and limiter, scaled by the knob (0 to 1).
         engine.setBassTone(s.eqOn && s.bassTone > 0f, (s.bassTone / SoundPresets.MAX_BASS_DB).toDouble())
         engine.setEqBand(TONE_TREBLE, s.eqOn && s.trebleTone != 0f, 5, 7500, 0.7, s.trebleTone.toDouble())
         // Counted per engine: the playing song and the preloaded one each need removed bands switched off.

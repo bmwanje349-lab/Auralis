@@ -25,8 +25,8 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
 
     fun enqueueInput(buffer: ByteBuffer, frames: Int): Boolean = nativeEnqueueInput(handle, buffer, frames)
     fun processOne(): Int = nativeProcessOne(handle)
-    // Nothing looks ahead or holds audio back any more, so after the last input has been processed this returns 0.
-    // It stays so that the end of a song is still handled in one place.
+    // The Bass knob's filter holds a little audio back while it is up: after the last input has been processed,
+    // call this again while it returns -1. It returns 0 when everything has been handed on.
     fun flushTail(): Int = nativeFlushTail(handle)
     // Synchronized with close(): the output thread also reads the preloaded song's engine, which
     // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
@@ -35,7 +35,7 @@ internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
     @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
     @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
     @Synchronized fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
-    /** The Bass knob of the equalizer page: a one-sided amount from 0.0 to 1.0, voiced like Muso's Bass Booster (four EQ bands). */
+    /** The Bass knob of the equalizer page: a one-sided amount from 0.0 to 1.0, Muso's Bass Booster (its curve, FIR filter and limiter). */
     @Synchronized fun setBassTone(enabled: Boolean, amount: Double) = nativeSetBassTone(handle, enabled, amount.coerceIn(0.0, 1.0))
     @Synchronized fun setReverbEnabled(enabled: Boolean) = nativeSetReverbEnabled(handle, enabled)
     @Synchronized fun setReverbParameter(index: Int, value: Double) {
