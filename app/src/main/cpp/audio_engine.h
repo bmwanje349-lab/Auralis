@@ -153,6 +153,11 @@ public:
     // Extra loudness applied after the equalizer; AudioPipeline limits the peaks at the output.
     void setVolumeBoostDb(double db) noexcept;
     double eqMatchGainDb() const noexcept;
+    // Fixed gain staging: when the chosen effects need more room than the No-DVC headroom gives, the whole signal is
+    // lowered by exactly the missing amount. It depends only on the settings, never on the music, so it is not a
+    // limiter: dynamics and waveform are untouched. The bass controls and Volume boost are deliberately not counted.
+    void setAutoHeadroom(bool enabled) noexcept;
+    double headroomTrimDb() const noexcept { return headroomTrimDb_; }
     void setMasterGainDb(double db) noexcept;
     void process(float* interleavedStereo, std::size_t frames) noexcept;
     double stereoSideGain() const noexcept;
@@ -168,6 +173,11 @@ private:
     BassTone bassTone_{};
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
+    double noDvcDb_ = 0.0;
+    double widenerPeakDb_ = 0.0;
+    double headroomTrimDb_ = 0.0;
+    bool autoHeadroom_ = false;
+    void updateHeadroom() noexcept;
     bool eqMatchDirty_ = false;
     double eqMatchDb_ = 0.0;
     double volumeBoostDb_ = 0.0;
@@ -225,6 +235,8 @@ public:
     void setEqVolumeMatch(bool enabled) noexcept;
     void setVolumeBoostDb(double db) noexcept;
     void setNoDvcMb(int millibels) noexcept;
+    // Fixed gain staging (see AuralisDsp::setAutoHeadroom). Set before the audio threads start.
+    void setAutoHeadroom(bool enabled) noexcept { dsp_.setAutoHeadroom(enabled); }
 private:
     struct ControlCommand {
         int kind=0, i0=0, i1=0, i2=0, i3=0;

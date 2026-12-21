@@ -252,5 +252,33 @@ int main() {
             allQueued = pipeline.setEqBand(i, true, 3, 200 + 50 * i, 1.0, 3.0, 0) && allQueued;
         check(allQueued, "a full equalizer with 64 fine-tuning bands can be sent at once");
     }
+    {
+        // Gain staging: an equalizer boost bigger than the headroom lowers everything by one fixed amount.
+        const auto peakWith = [](double hz, float level, double bandDb) {
+            AudioPipeline p(kRate);
+            p.setAutoHeadroom(true);
+            p.setNoDvcMb(-600);
+            p.setEqBand(0, bandDb != 0.0, 3, 1000, 1.0, bandDb, 0);
+            std::vector<float> in(2048), out(2048);
+            double peak = 0.0;
+            long n = 0;
+            for (int block = 0; block < 120; ++block) {
+                for (int i = 0; i < 1024; ++i, ++n) {
+                    // Half a second of tone, half a second of quiet.
+                    const bool on = (n / (kRate / 2)) % 2 == 0;
+                    in[2 * i] = in[2 * i + 1] = on ? static_cast<float>(level * std::sin(2.0 * 3.14159265358979 * hz * n / kRate)) : 0.0f;
+                }
+                p.enqueueInput(in.data(), 1024);
+                p.processOne();
+                p.dequeueOutput(out.data(), 1024);
+                if (n > kRate) for (float v : out) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+            }
+            return peak;
+        };
+        const double boosted = peakWith(1000.0, 0.75f, 12.0);
+        check(boosted < 1.0, "a 12 dB equalizer band stays under full scale with the default headroom", boosted);
+        const double plain = peakWith(1000.0, 0.8f, 0.0);
+        check(std::fabs(plain - 0.8 * std::pow(10.0, -6.0 / 20.0)) < 0.002, "with no effects the headroom is unchanged", plain);
+    }
     return failures == 0 ? 0 : 1;
 }

@@ -7,7 +7,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Streaming stereo windowed-sinc resampler (32 taps, Kaiser window, 512 phases with linear
+ * Streaming stereo windowed-sinc resampler (96 taps, Kaiser window, 512 phases with linear
  * phase interpolation, DC gain 1). It is used only when a queued song's sample rate differs
  * from the open AudioTrack, so gapless and crossfade transitions can stay on one output.
  */
@@ -84,11 +84,16 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
         }
     }
 
+    /** Pushes out what the filter still holds, at the end of a song. */
+    fun drain(sink: Sink) {
+        repeat(HALF) { push(0f, 0f, sink) }
+    }
+
     private companion object {
-        const val TAPS = 32
+        const val TAPS = 96
         const val HALF = TAPS / 2
         const val PHASES = 512
-        const val BETA = 9.0
+        const val BETA = 10.0
         const val INITIAL = 4096
 
         fun bessel0(x: Double): Double {

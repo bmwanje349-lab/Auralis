@@ -244,7 +244,13 @@ void AuralisDsp::setBassTone(bool enabled, double amount) noexcept {
     bassTone_.configure(enabled, amount);
     eqMatchDirty_ = true;
 }
-void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
+void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept {
+    engine_->stereoWide().configure(enabled, percent);
+    // How much the widener typically raises peaks, taking the side signal as about 0.3 of the middle.
+    const double side = enabled ? static_cast<double>(engine_->stereoWide().sideGain()) : 1.0;
+    widenerPeakDb_ = 20.0 * std::log10((1.0 + 0.3 * side) / 1.3);
+    eqMatchDirty_ = true;
+}
 void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
 void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
 void AuralisDsp::setReverbEnabled(bool enabled) noexcept { reverb_.setEnabled(enabled); }
@@ -276,7 +282,13 @@ void AuralisDsp::setReplayGain(int type, int source, int defaultGainMb, int prea
 void AuralisDsp::setReplayGainMetadata(const ReplayGainMetadata& m) noexcept { engine_->setTrackTags(0, m, false); }
 void AuralisDsp::setEqPreampDb(double db) noexcept { engine_->setEqPreampMb(static_cast<float>(db * 100.0)); }
 void AuralisDsp::setMasterGainDb(double db) noexcept { engine_->setMasterMb(static_cast<float>(db * 100.0)); }
-void AuralisDsp::setNoDvcMb(int mb) noexcept { engine_->setNoDvcMb(static_cast<float>(std::clamp(mb, -1000, 0))); }
+void AuralisDsp::setNoDvcMb(int mb) noexcept {
+    const int clamped = std::clamp(mb, -1000, 0);
+    engine_->setNoDvcMb(static_cast<float>(clamped));
+    noDvcDb_ = clamped / 100.0;
+    eqMatchDirty_ = true;
+}
+void AuralisDsp::setAutoHeadroom(bool enabled) noexcept { autoHeadroom_ = enabled; eqMatchDirty_ = true; }
 void AuralisDsp::setLimiter(bool on) noexcept { engine_->setLimiterMode(on ? poweramp::LimiterMode::Hard : poweramp::LimiterMode::Off); }
 double AuralisDsp::stereoSideGain() const noexcept { return engine_->stereoWide().sideGain(); }
 double AuralisDsp::balanceLeftGain() const noexcept { return engine_->balance().leftGain(); }
@@ -319,6 +331,33 @@ void AuralisDsp::updateEqMatch() noexcept {
     const double changeDb = 10.0 * std::log10(std::max(weighted / total, 1.0e-12));
     if (changeDb < 0.0) eqMatchDb_ = std::min(-changeDb, 12.0);
 }
+// The most the equalizer and widener can raise a music peak (the two bass controls are left exactly as voiced), minus the headroom already there. Single frequencies in real
+// music sit below full scale (treble far below it), so that much boost is free and only the rest is taken back.
+void AuralisDsp::updateHeadroom() noexcept {
+    headroomTrimDb_ = 0.0;
+    if (!autoHeadroom_) return;
+    const double nyquistSafe = sampleRate_ * 0.45;
+    double need = 0.0;
+    const auto measure = [&](double f) {
+        double leftDb = 0.0, rightDb = 0.0;
+        for (const EqBand& band : bands_) {
+            if (!band.enabled) continue;
+            const double db = evaluateBiquadMagnitudeDb(band.coefficients, f, sampleRate_);
+            if (band.channel != 2) leftDb += db;
+            if (band.channel != 1) rightDb += db;
+        }
+        const double common = widenerPeakDb_ + eqMatchDb_;
+        const double treble = clampd(std::log2(std::max(f, 1.0) / 2000.0) / 2.0, 0.0, 1.0);
+        const double allowance = 2.0 + 6.0 * treble;
+        need = std::max(need, std::max(leftDb, rightDb) + common - allowance);
+    };
+    constexpr int kPoints = 160;
+    const double top = std::min(20000.0, nyquistSafe);
+    for (int i = 0; i < kPoints; ++i) measure(20.0 * std::pow(top / 20.0, static_cast<double>(i) / (kPoints - 1)));
+    // Narrow custom bands can fall between the points above, so each band's own frequency is measured too.
+    for (const EqBand& band : bands_) if (band.enabled) measure(std::min<double>(band.frequencyHz, nyquistSafe));
+    headroomTrimDb_ = std::max(0.0, need + noDvcDb_);
+}
 void AuralisDsp::process(float* x, std::size_t frames) noexcept { engine_->process(x, frames); }
 // Auralis's own effects run inside the engine, between track gain and master.
 void AuralisDsp::insertStage(void* self, float* x, std::size_t frames) { static_cast<AuralisDsp*>(self)->insert(x, frames); }
@@ -336,11 +375,13 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
     // boost and non-linear virtual bass react to the level they hear, so moving it would change how it sounds.
     // It adds no delay. (Protected - see the bass-boost order checks in tests/sound_tests.cpp.)
     bassBoost_.process(x, frames);
-    // Nothing here turns the music down to make room for a boost: peaks above full scale stay intact
-    // in this chain, and nothing after it limits them either. The Volume boost reaches 15 dB, so loud music
-    // is expected to clip a little at the top: that is the price of a boost that is heard.
-    if (eqMatchDirty_) updateEqMatch();
-    const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_);
+    // Nothing here limits or reshapes peaks. Room for the equalizer and effects is made with one fixed gain (see
+    // updateHeadroom). The bass controls and the Volume boost are left whole, so loud music can still clip when it is turned far up.
+    if (eqMatchDirty_) {
+        updateEqMatch();
+        updateHeadroom();
+    }
+    const double postTarget = ReplayGain::dbToLinear(eqMatchDb_ + volumeBoostDb_ - headroomTrimDb_);
     if (!processedOnce_) postGain_ = postTarget;
     processedOnce_ = true;
     if (postGain_ != 1.0 || postTarget != 1.0) {

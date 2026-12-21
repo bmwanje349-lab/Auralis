@@ -1189,13 +1189,27 @@ class PlaybackService : Service() {
     /** The phone's preferred decoder first; if it refuses the file, every other one it has for that type. */
     private fun openDecoder(mime: String, format: MediaFormat): MediaCodec {
         fun open(create: () -> MediaCodec): MediaCodec {
-            val codec = create()
+            // Ask for float samples first: 24-bit files keep their full detail and a decoder that supports it does not
+            // cut peaks to 16 bits. A decoder that cannot simply reports 16-bit, which is handled as before. Not for
+            // raw PCM (WAV), where this key describes the data going in.
+            val askFloat = mime != MediaFormat.MIMETYPE_AUDIO_RAW && Build.VERSION.SDK_INT >= 24
+            var codec = create()
             try {
+                if (askFloat) format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
                 codec.configure(format, null, null, 0)
                 codec.start()
             } catch (t: Throwable) {
                 codec.release()
-                throw t
+                if (!askFloat) throw t
+                format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                codec = create()
+                try {
+                    codec.configure(format, null, null, 0)
+                    codec.start()
+                } catch (second: Throwable) {
+                    codec.release()
+                    throw second
+                }
             }
             return codec
         }
@@ -1308,6 +1322,8 @@ class PlaybackService : Service() {
                     }
                 }
             }
+            // The last few samples are still inside the converter; without them a gapless join has a tiny cut.
+            if (outputEos) resampler?.drain(stager)
             stager.flush()
         } catch (t: Throwable) {
             // Stop requests and codec shutdown can interrupt dequeue operations.
