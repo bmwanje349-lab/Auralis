@@ -9,7 +9,6 @@ using auralis::AudioPipeline;
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_auralis_NativeAudioEngine_nativeCreate(JNIEnv*, jclass, jint sampleRate) {
     auto* pipeline = new (std::nothrow) AudioPipeline(sampleRate);
-    if (pipeline != nullptr) pipeline->setAutoHeadroom(true);
     return reinterpret_cast<jlong>(pipeline);
 }
 extern "C" JNIEXPORT void JNICALL

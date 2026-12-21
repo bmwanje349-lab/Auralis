@@ -2,43 +2,53 @@ package com.auralis
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Streaming stereo windowed-sinc resampler (96 taps, Kaiser window, 512 phases with linear
- * phase interpolation, DC gain 1). It is used only when a queued song's sample rate differs
+ * Streaming stereo windowed-sinc resampler (Kaiser window, 512 phases with linear phase
+ * interpolation, DC gain 1). The filter has 96 taps, and proportionally more when converting down,
+ * so that it stays equally sharp in Hz (96 kHz to 44.1 kHz keeps the treble and lets nothing fold back).
+ * It is used only when a queued song's sample rate differs
  * from the open AudioTrack, so gapless and crossfade transitions can stay on one output.
  */
 internal class StreamResampler(inRate: Int, outRate: Int) {
     private val step: Double
+    private val taps: Int
+    private val half: Int
     private val table: Array<FloatArray>
     private var bufL = FloatArray(INITIAL)
     private var bufR = FloatArray(INITIAL)
-    // HALF leading zeros give the filter its history at stream start.
-    private var count = HALF
-    private var pos = HALF.toDouble()
+    private var count: Int
+    private var pos: Double
 
     init {
         require(inRate > 0 && outRate > 0) { "Invalid sample rate" }
         step = inRate.toDouble() / outRate.toDouble()
+        half = ceil(BASE_HALF * max(1.0, step)).toInt().coerceAtMost(MAX_HALF)
+        taps = half * 2
+        // Leading zeros give the filter its history at stream start.
+        count = half
+        pos = half.toDouble()
         val cutoff = min(1.0, outRate.toDouble() / inRate.toDouble()) * 0.95
         val norm = bessel0(BETA)
         table = Array(PHASES + 1) { p ->
             val frac = p.toDouble() / PHASES
-            val row = DoubleArray(TAPS)
+            val row = DoubleArray(taps)
             var sum = 0.0
-            for (k in 0 until TAPS) {
-                val x = (k - HALF + 1) - frac
+            for (k in 0 until taps) {
+                val x = (k - half + 1) - frac
                 val t = cutoff * x
                 val sinc = if (abs(t) < 1e-9) 1.0 else sin(PI * t) / (PI * t)
-                val r = x / HALF
+                val r = x / half
                 val w = if (abs(r) >= 1.0) 0.0 else bessel0(BETA * sqrt(1.0 - r * r)) / norm
                 row[k] = cutoff * sinc * w
                 sum += row[k]
             }
-            FloatArray(TAPS) { (row[it] / sum).toFloat() }
+            FloatArray(taps) { (row[it] / sum).toFloat() }
         }
     }
 
@@ -49,7 +59,7 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
 
     fun push(l: Float, r: Float, sink: Sink) {
         if (count == bufL.size) {
-            val drop = pos.toInt() - HALF + 1
+            val drop = pos.toInt() - half + 1
             if (drop > 0) {
                 System.arraycopy(bufL, drop, bufL, 0, count - drop)
                 System.arraycopy(bufR, drop, bufR, 0, count - drop)
@@ -65,16 +75,16 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
         count++
         while (true) {
             val i0 = pos.toInt()
-            if (i0 + HALF >= count) break
+            if (i0 + half >= count) break
             val ph = (pos - i0) * PHASES
             val p = ph.toInt()
             val a = (ph - p).toFloat()
             val c0 = table[p]
             val c1 = table[p + 1]
-            val base = i0 - HALF + 1
+            val base = i0 - half + 1
             var accL = 0f
             var accR = 0f
-            for (k in 0 until TAPS) {
+            for (k in 0 until taps) {
                 val c = c0[k] + (c1[k] - c0[k]) * a
                 accL += c * bufL[base + k]
                 accR += c * bufR[base + k]
@@ -86,12 +96,12 @@ internal class StreamResampler(inRate: Int, outRate: Int) {
 
     /** Pushes out what the filter still holds, at the end of a song. */
     fun drain(sink: Sink) {
-        repeat(HALF) { push(0f, 0f, sink) }
+        repeat(half) { push(0f, 0f, sink) }
     }
 
     private companion object {
-        const val TAPS = 96
-        const val HALF = TAPS / 2
+        const val BASE_HALF = 48
+        const val MAX_HALF = 480
         const val PHASES = 512
         const val BETA = 10.0
         const val INITIAL = 4096

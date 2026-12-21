@@ -1316,7 +1316,8 @@ class PlaybackService : Service() {
                             decoderRate = changedRate
                             resampler = if (decoderRate != s.sampleRate) StreamResampler(decoderRate, s.sampleRate) else null
                         }
-                        pcmEncoding = changed.integerOr(MediaFormat.KEY_PCM_ENCODING, pcmEncoding)
+                        // A format without this key means 16-bit, whatever came before.
+                        pcmEncoding = changed.integerOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                         actualChannels = changed.integerOr(MediaFormat.KEY_CHANNEL_COUNT, actualChannels).coerceAtLeast(1)
                         if (actualChannels !in 1..8) throw IOException("Unsupported channel layout")
                     }
@@ -1427,7 +1428,9 @@ class PlaybackService : Service() {
     }
 
     private fun readPcmSample(buffer: ByteBuffer, encoding: Int): Float = when (encoding) {
-        AudioFormat.ENCODING_PCM_FLOAT -> buffer.float
+        // A damaged file can decode to "not a number" in float, which would stick in the equalizer filters and
+        // silence the rest of the song. Values above full scale are real detail and are kept.
+        AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it else 0f }
         AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 0xFF) - 128) / 128.0f
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
             val b0 = buffer.get().toInt() and 0xFF
