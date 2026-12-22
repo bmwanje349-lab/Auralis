@@ -1330,6 +1330,7 @@ class PlaybackService : Service() {
             // Stop requests and codec shutdown can interrupt dequeue operations.
             // Damage in the last seconds of a file (common in downloads) just ends the song normally.
             val nearEnd = s.durationMs > 0L && decodedUpToMs >= s.durationMs - 3_000L
+            if (s.running.get() && nearEnd) runCatching { stager.flush() }
             if (s.running.get() && !nearEnd) {
                 reader.broken = true
                 s.running.set(false)
@@ -1416,8 +1417,8 @@ class PlaybackService : Service() {
             }
             if (resampler == null) stager.put(l, r) else resampler.push(l, r, stager)
         }
-        // The converter is called once per output buffer. Flush the partial block now.
-        if (stager.frames > 0 && s.running.get()) stager.flush()
+        // A part-filled block stays in the stager for the next buffer. Sending it on now would use a whole queue slot
+        // for a few frames (MP3 buffers are 1152 frames), leaving the queue with about half the music it is sized for.
     }
 
     private fun pcmBytesPerSample(encoding: Int): Int = when (encoding) {

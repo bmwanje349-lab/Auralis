@@ -202,6 +202,14 @@ public:
 
 private:
     void refreshBorder() noexcept;
+    void applySpatial(float* audio, std::size_t frames) noexcept;
+    // The width, mono and balance settings the last block was heard with, and room to blend to new ones.
+    static constexpr std::size_t kBlendFrames = 1024;
+    auralis::StereoWide heardWide_{};
+    auralis::Mono heardMono_{};
+    auralis::Balance heardBalance_{};
+    std::array<float, kBlendFrames * 2> blend_{};
+    bool spatialHeard_ = false;
     TrackGain track_{};
     MasterVolume master_{};
     ParametricEq eq_;

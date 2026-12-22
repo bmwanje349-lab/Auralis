@@ -335,6 +335,33 @@ void Engine::refreshBorder() noexcept {
     eq_.setBorder(track_.eqPreampMb() + master_.millibels() + track_.noDvcMb(), borderEnabled_);
 }
 
+// Width, mono and balance are plain gains, so switching or dragging one while music plays would step the waveform and
+// click. A changed setting is blended in over one block; an unchanged one is applied exactly as before.
+void Engine::applySpatial(float* x, std::size_t frames) noexcept {
+    std::size_t blended = 0;
+    if (spatialHeard_ && !(wide_.sameAs(heardWide_) && mono_.sameAs(heardMono_) && balance_.sameAs(heardBalance_))) {
+        blended = std::min(frames, kBlendFrames);
+        std::copy_n(x, blended * 2, blend_.data());
+        heardWide_.process(blend_.data(), blended);
+        heardMono_.process(blend_.data(), blended);
+        heardBalance_.process(blend_.data(), blended);
+    }
+    wide_.process(x, frames);
+    mono_.process(x, frames);
+    balance_.process(x, frames);
+    for (std::size_t i = 0; i < blended; ++i) {
+        const float t = static_cast<float>(i + 1) / static_cast<float>(blended);
+        for (std::size_t c = 0; c < 2; ++c) {
+            float& s = x[2 * i + c];
+            s = blend_[2 * i + c] + (s - blend_[2 * i + c]) * t;
+        }
+    }
+    heardWide_ = wide_;
+    heardMono_ = mono_;
+    heardBalance_ = balance_;
+    spatialHeard_ = true;
+}
+
 void Engine::process(float* x, std::size_t frames, float* incoming) noexcept {
     if (x == nullptr || frames == 0) return;
     if (!started_) {  // nothing has played yet, so there is nothing to ramp from
@@ -351,9 +378,7 @@ void Engine::process(float* x, std::size_t frames, float* incoming) noexcept {
     eq_.process(x, frames);
     plugins_.process(x, frames);
     master_.apply(x, frames);
-    wide_.process(x, frames);
-    mono_.process(x, frames);
-    balance_.process(x, frames);
+    applySpatial(x, frames);
     if (limiterMode_ != LimiterMode::Off) {
         limiter_.process(x, frames, limiterMode_ == LimiterMode::Hard ? 1.0f : master_.limiterCeiling());
     }

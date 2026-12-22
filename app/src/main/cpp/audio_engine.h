@@ -95,6 +95,10 @@ public:
     // Poweramp stores the normalized width gain in its native Float32 context.
     // Return double for the public diagnostic API without changing that storage precision.
     double sideGain() const noexcept { return static_cast<double>(sideGain_); }
+    bool sameAs(const StereoWide& o) const noexcept {
+        const bool on = enabled_ && widthActive_, otherOn = o.enabled_ && o.widthActive_;
+        return on == otherOn && (!on || sideGain_ == o.sideGain_);
+    }
 private:
     bool enabled_ = false;
     // Poweramp's parameter handler sets DSPI flag 0x04 only when the clamped
@@ -111,6 +115,10 @@ public:
     double normalized() const noexcept { return balance_; }
     double leftGain() const noexcept { return leftGain_; }
     double rightGain() const noexcept { return rightGain_; }
+    bool sameAs(const Balance& o) const noexcept {
+        const double l = enabled_ ? leftGain_ : 1.0, r = enabled_ ? rightGain_ : 1.0;
+        return l == (o.enabled_ ? o.leftGain_ : 1.0) && r == (o.enabled_ ? o.rightGain_ : 1.0);
+    }
 private:
     bool enabled_ = false;
     double balance_ = 0.0;
@@ -124,6 +132,7 @@ public:
     void configure(bool enabled) noexcept { enabled_ = enabled; }
     void process(float* interleavedStereo, std::size_t frames) const noexcept;
     bool enabled() const noexcept { return enabled_; }
+    bool sameAs(const Mono& o) const noexcept { return enabled_ == o.enabled_; }
 private:
     bool enabled_ = false;
 };
@@ -164,6 +173,10 @@ private:
     std::unique_ptr<poweramp::Engine> engine_;
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
+    // A band that was changed while music plays: how it sounded before, still running while the new one fades in.
+    static constexpr std::size_t kEqFadeFrames = 512;
+    std::array<EqBand, kMaxEqBands> fadingFrom_{};
+    std::array<std::size_t, kMaxEqBands> fadeLeft_{};
     BassBoost bassBoost_{};
     MusoLimiter bassLimiter_{};
     double bassAmount_ = 0.0;

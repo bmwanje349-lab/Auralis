@@ -29,29 +29,33 @@ RoomReverb::RoomReverb(int sampleRate) : sampleRate_(std::clamp(sampleRate, 8000
     }
     preDelay_.assign(static_cast<std::size_t>(kPreDelayMs * perMs) + 1, 0.0f);
     configure();
+    settle();
 }
 
 void RoomReverb::configure() noexcept {
     const double perMs = sampleRate_ / 1000.0;
     const double scale = 0.6 + 0.8 * size_;
+    const auto resize = [](Line& line, double wanted) {
+        line.previous = line.length;
+        line.length = std::clamp<std::size_t>(static_cast<std::size_t>(wanted), 1, line.data.size());
+    };
     for (int c = 0; c < 2; ++c) {
         const double spread = c == 0 ? 0.0 : kStereoSpreadMs;
-        for (int i = 0; i < kCombs; ++i) {
-            Line& line = channels_[c].comb[i];
-            line.length = std::clamp<std::size_t>(
-                static_cast<std::size_t>((kCombMs[i] + spread) * scale * perMs), 1, line.data.size());
-            line.pos %= line.length;
-        }
-        for (int i = 0; i < kAllpasses; ++i) {
-            Line& line = channels_[c].allpass[i];
-            line.length = std::clamp<std::size_t>(
-                static_cast<std::size_t>((kAllpassMs[i] + spread) * perMs), 1, line.data.size());
-            line.pos %= line.length;
-        }
+        for (int i = 0; i < kCombs; ++i) resize(channels_[c].comb[i], (kCombMs[i] + spread) * scale * perMs);
+        for (int i = 0; i < kAllpasses; ++i) resize(channels_[c].allpass[i], (kAllpassMs[i] + spread) * perMs);
     }
-    feedback_ = 0.68f + 0.22f * size_;
+    feedbackTarget_ = 0.68f + 0.22f * size_;
     // Keeps the tail level roughly the same for every size.
-    inputGain_ = std::sqrt((1.0f - feedback_ * feedback_) / static_cast<float>(kCombs));
+    inputGainTarget_ = std::sqrt((1.0f - feedbackTarget_ * feedbackTarget_) / static_cast<float>(kCombs));
+    fade_ = 0.0f;
+    resizePending_ = false;
+}
+
+// Nothing is ringing, so there is nothing to fade from.
+void RoomReverb::settle() noexcept {
+    feedback_ = feedbackTarget_;
+    inputGain_ = inputGainTarget_;
+    fade_ = 1.0f;
 }
 
 void RoomReverb::clear() noexcept {
@@ -62,6 +66,8 @@ void RoomReverb::clear() noexcept {
     std::fill(preDelay_.begin(), preDelay_.end(), 0.0f);
     preDelayPos_ = 0;
     dirty_ = false;
+    if (resizePending_) configure();
+    settle();
 }
 
 void RoomReverb::setEnabled(bool enabled) noexcept { enabled_ = enabled; }
@@ -72,8 +78,12 @@ void RoomReverb::setParameter(int index, double value) noexcept {
     if (index == 0) {
         if (std::fabs(v - size_) < 1.0e-4f) return;
         size_ = v;
-        configure();
-        if (dirty_) clear();
+        // The tail that is already ringing carries on; wiping it would cut the sound while the knob is dragged.
+        if (dirty_ && fade_ < 1.0f) resizePending_ = true;
+        else {
+            configure();
+            if (!dirty_) settle();
+        }
     } else if (index == 1) {
         damping_ = v;
     } else if (index == 2) {
@@ -81,21 +91,31 @@ void RoomReverb::setParameter(int index, double value) noexcept {
     }
 }
 
+// The sample written `length` frames ago; during a size change, a blend of the old and new delay.
+template <typename Line>
+static float read(const Line& line, float fade) noexcept {
+    const std::size_t size = line.data.size();
+    const float now = line.data[(line.pos + size - line.length) % size];
+    if (fade >= 1.0f) return now;
+    const float before = line.data[(line.pos + size - line.previous) % size];
+    return before + (now - before) * fade;
+}
+
 float RoomReverb::tick(Channel& channel, float input) noexcept {
     const float damp = 0.05f + 0.75f * damping_;
     float sum = 0.0f;
     for (Line& line : channel.comb) {
-        const float out = line.data[line.pos];
+        const float out = read(line, fade_);
         line.store = flush(out * (1.0f - damp) + line.store * damp);
         line.data[line.pos] = input + line.store * feedback_;
-        if (++line.pos >= line.length) line.pos = 0;
+        if (++line.pos >= line.data.size()) line.pos = 0;
         sum += out;
     }
     for (Line& line : channel.allpass) {
-        const float delayed = line.data[line.pos];
+        const float delayed = read(line, fade_);
         const float out = delayed - kAllpassGain * sum;
         line.data[line.pos] = flush(sum + kAllpassGain * out);
-        if (++line.pos >= line.length) line.pos = 0;
+        if (++line.pos >= line.data.size()) line.pos = 0;
         sum = out;
     }
     return sum;
@@ -110,8 +130,13 @@ void RoomReverb::process(float* x, std::size_t frames) noexcept {
     }
     dirty_ = true;
     const float smooth = static_cast<float>(1.0 - std::exp(-1.0 / (0.03 * sampleRate_)));
+    const float fadeStep = static_cast<float>(1.0 / (0.05 * sampleRate_));
     for (std::size_t i = 0; i < frames; ++i) {
         wet_ += (target - wet_) * smooth;
+        feedback_ += (feedbackTarget_ - feedback_) * smooth;
+        inputGain_ += (inputGainTarget_ - inputGain_) * smooth;
+        if (fade_ < 1.0f) fade_ = std::min(1.0f, fade_ + fadeStep);
+        else if (resizePending_) configure();
         if (std::fabs(target - wet_) < 1.0e-5f) wet_ = target;
         const float l = x[2 * i], r = x[2 * i + 1];
         const float mono = preDelay_[preDelayPos_];
