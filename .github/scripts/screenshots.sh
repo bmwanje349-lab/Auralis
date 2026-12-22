@@ -11,7 +11,7 @@ ACTIVITY="$PKG/com.auralis.MainActivity"
 SDK="${ANDROID_HOME}"
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
-IMAGE="system-images;android-34;google_apis;x86_64"
+IMAGE="system-images;android-36;google_apis;x86_64"
 
 set +o pipefail
 yes | "$SDKMANAGER" --licenses >/dev/null
@@ -93,6 +93,9 @@ adb shell input swipe 540 1800 540 700 300; shot 06-home-scrolled 3
 open "library:0";   shot 07-songs 6
 open "library:1";   shot 08-albums 6
 open "library:2";   shot 09-artists 6
+# Back must still walk Library -> Home and not close the app (Android 16 uses the new callback).
+adb shell input keyevent KEYCODE_BACK; shot 09b-back-goes-home 4
+adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "$PKG" || { echo "Back left the app instead of going Home"; exit 1; }
 open "library:3";   shot 10-playlists 6
 open "album:0";     shot 11-album 6
 # Discover has no country until one is chosen: it asks, and typing narrows the list.

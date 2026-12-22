@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
@@ -24,6 +25,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.window.OnBackInvokedDispatcher
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -166,6 +168,9 @@ class MainActivity : Activity() {
             else -> R.style.AppTheme
         })
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
+        }
         buildWindow()
         val serviceIntent = Intent(this, PlaybackService::class.java)
         runCatching { startService(serviceIntent) }
@@ -936,8 +941,12 @@ class MainActivity : Activity() {
         return source?.let { DetailScreen(this, it) }
     }
 
-    @Deprecated("The classic back callback works on every supported Android version")
-    override fun onBackPressed() {
+    /** Android 12 and older. Newer phones use the callback registered in onCreate. */
+    @Deprecated("Replaced by OnBackInvokedCallback on Android 13 and newer")
+    @SuppressLint("GestureBackNavigation")
+    override fun onBackPressed() = handleBack()
+
+    private fun handleBack() {
         when {
             sheets.closeTop() -> Unit
             splash != null -> moveTaskToBack(true)
