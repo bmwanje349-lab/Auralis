@@ -10,15 +10,24 @@
             </gradient>
         </aapt:attr>
     </path>
-    <!-- A soft light from the top left and a little depth at the bottom right. No rings, no discs. -->
+    <!-- Brushed metal: the same colours with soft bands of light and shade, and very fine grain. -->
     <path android:pathData="M0,0H108V108H0Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="radial" android:centerX="26" android:centerY="18" android:gradientRadius="64">
-                <item android:offset="0" android:color="#42FFFFFF" />
-                <item android:offset="1" android:color="#00FFFFFF" />
+            <gradient android:type="linear" android:startX="18" android:startY="18" android:endX="90" android:endY="90">
+                <item android:offset="0" android:color="#00FFFFFF" />
+                <item android:offset="0.14" android:color="#1F2A0A50" />
+                <item android:offset="0.3" android:color="#4AFFFFFF" />
+                <item android:offset="0.4" android:color="#0AFFFFFF" />
+                <item android:offset="0.55" android:color="#242A0A50" />
+                <item android:offset="0.72" android:color="#33FFFFFF" />
+                <item android:offset="0.84" android:color="#1F2A0A50" />
+                <item android:offset="1" android:color="#14FFFFFF" />
             </gradient>
         </aapt:attr>
     </path>
+    <path android:fillColor="#0DFFFFFF" android:pathData="M0,1.5h108v0.45h-108zM0,4.5h108v0.45h-108zM0,7.5h108v0.45h-108zM0,10.5h108v0.45h-108zM0,13.5h108v0.45h-108zM0,16.5h108v0.45h-108zM0,19.5h108v0.45h-108zM0,22.5h108v0.45h-108zM0,25.5h108v0.45h-108zM0,28.5h108v0.45h-108zM0,31.5h108v0.45h-108zM0,34.5h108v0.45h-108zM0,37.5h108v0.45h-108zM0,40.5h108v0.45h-108zM0,43.5h108v0.45h-108zM0,46.5h108v0.45h-108zM0,49.5h108v0.45h-108zM0,52.5h108v0.45h-108zM0,55.5h108v0.45h-108zM0,58.5h108v0.45h-108zM0,61.5h108v0.45h-108zM0,64.5h108v0.45h-108zM0,67.5h108v0.45h-108zM0,70.5h108v0.45h-108zM0,73.5h108v0.45h-108zM0,76.5h108v0.45h-108zM0,79.5h108v0.45h-108zM0,82.5h108v0.45h-108zM0,85.5h108v0.45h-108zM0,88.5h108v0.45h-108zM0,91.5h108v0.45h-108zM0,94.5h108v0.45h-108zM0,97.5h108v0.45h-108zM0,100.5h108v0.45h-108zM0,103.5h108v0.45h-108zM0,106.5h108v0.45h-108z" />
+    <path android:fillColor="#0D282828" android:pathData="M0,0h108v0.45h-108zM0,3h108v0.45h-108zM0,6h108v0.45h-108zM0,9h108v0.45h-108zM0,12h108v0.45h-108zM0,15h108v0.45h-108zM0,18h108v0.45h-108zM0,21h108v0.45h-108zM0,24h108v0.45h-108zM0,27h108v0.45h-108zM0,30h108v0.45h-108zM0,33h108v0.45h-108zM0,36h108v0.45h-108zM0,39h108v0.45h-108zM0,42h108v0.45h-108zM0,45h108v0.45h-108zM0,48h108v0.45h-108zM0,51h108v0.45h-108zM0,54h108v0.45h-108zM0,57h108v0.45h-108zM0,60h108v0.45h-108zM0,63h108v0.45h-108zM0,66h108v0.45h-108zM0,69h108v0.45h-108zM0,72h108v0.45h-108zM0,75h108v0.45h-108zM0,78h108v0.45h-108zM0,81h108v0.45h-108zM0,84h108v0.45h-108zM0,87h108v0.45h-108zM0,90h108v0.45h-108zM0,93h108v0.45h-108zM0,96h108v0.45h-108zM0,99h108v0.45h-108zM0,102h108v0.45h-108zM0,105h108v0.45h-108z" />
+    <!-- A little depth at the bottom right. -->
     <path android:pathData="M0,0H108V108H0Z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="radial" android:centerX="100" android:centerY="104" android:gradientRadius="64">
