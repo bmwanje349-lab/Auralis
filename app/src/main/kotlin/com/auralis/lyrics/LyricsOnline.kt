@@ -68,14 +68,21 @@ internal class LrclibProvider(private val http: HttpFetcher, private val base: S
                     if (found.synced) return ProviderAnswer(found, false)
                     plain = found
                 }
-            } else if (answer.code != 404) {
-                return ProviderAnswer(null, true)
             }
+            // A slow or failed exact lookup is not the end: the searches below may still answer.
         }
         val searches = ArrayList<String>()
         if (artist.isNotBlank()) searches.add(Urls.query("track_name" to title.search, "artist_name" to artist))
         searches.add(Urls.query("q" to listOf(artist, title.search).filter { it.isNotBlank() }.joinToString(" ")))
-        for (search in searches) {
+        val usual = searches.size
+        if (artist.isNotBlank()) {
+            val lead = LyricsMatch.leadArtist(artist)
+            if (lead != artist) searches.add(Urls.query("track_name" to title.search, "artist_name" to lead))
+            // The artist may be spelt differently there; the match rules still check every result.
+            searches.add(Urls.query("track_name" to title.search))
+        }
+        for ((index, search) in searches.withIndex()) {
+            if (index >= usual && plain != null) break
             val answer = http.get("$base/api/search?$search")
             if (answer.code != 200) return ProviderAnswer(plain, plain == null)
             val hits = parseAll(answer.body)
@@ -149,7 +156,11 @@ internal class LyricsOvhProvider(private val http: HttpFetcher, private val base
         if (artist.isBlank() || title.search.isBlank()) return ProviderAnswer(null, false)
         // This service cannot tell a live or remixed recording from the original, so it is not asked.
         if (title.versions.isNotEmpty()) return ProviderAnswer(null, false)
-        val answer = http.get("$base/v1/${Urls.segment(artist)}/${Urls.segment(title.search)}")
+        var answer = http.get("$base/v1/${Urls.segment(artist)}/${Urls.segment(title.search)}")
+        val lead = LyricsMatch.leadArtist(artist)
+        if (answer.code == 404 && lead != artist) {
+            answer = http.get("$base/v1/${Urls.segment(lead)}/${Urls.segment(title.search)}")
+        }
         return when (answer.code) {
             200 -> {
                 val words = clean(answer.body)
@@ -194,7 +205,8 @@ internal class UrlFetcher(
             connection.setRequestProperty("User-Agent", agent)
             connection.setRequestProperty("Accept", "application/json")
             val code = connection.responseCode
-            if (code == 429 || code == 503) {
+            val throttled = code == 403 && host == "itunes.apple.com"
+            if (code == 429 || code == 503 || throttled) {
                 val seconds = (connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 30L).coerceIn(1L, 3600L)
                 waitUntil[host] = System.currentTimeMillis() + seconds * 1000L
             }

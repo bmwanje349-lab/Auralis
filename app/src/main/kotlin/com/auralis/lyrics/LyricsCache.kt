@@ -53,7 +53,8 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
                 )
                 "miss" -> {
                     val at = o.optLong("checkedAt", 0L)
-                    if (clock() - at > MISS_TTL_MS) {
+                    // Misses saved by the older, weaker search are asked about again.
+                    if (o.optInt("v", 1) < MISS_VERSION || clock() - at > MISS_TTL_MS) {
                         f.delete()
                         null
                     } else CacheEntry.Miss(at)
@@ -83,7 +84,7 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
 
     fun putMiss(track: TrackInfo) {
         if (get(track) is CacheEntry.Hit) return
-        write(file(track), JSONObject().put("v", 1).put("kind", "miss").put("checkedAt", clock()))
+        write(file(track), JSONObject().put("v", MISS_VERSION).put("kind", "miss").put("checkedAt", clock()))
     }
 
     /** The saved words were wrong: they are dropped and the song is not looked up again for a while. */
@@ -123,6 +124,7 @@ internal class LyricsCache(private val dir: File, private val clock: () -> Long 
 
     companion object {
         const val VERSION = 2
+        const val MISS_VERSION = 3
         const val MISS_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_FILES = 3000
     }

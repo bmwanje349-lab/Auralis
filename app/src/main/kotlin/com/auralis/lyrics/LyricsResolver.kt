@@ -126,11 +126,12 @@ internal object LyricsResolver {
         }
         if (providers.isEmpty()) return settle(if (fallback == null) OnlineStatus.NO_MATCH else OnlineStatus.NOT_USED)
 
+        val asked = LyricsMatch.forSearch(track)
         var anyFailed = false
         var primaryFailed = false
         for ((index, provider) in providers.withIndex()) {
             if (!stillWanted()) return settle(OnlineStatus.NOT_USED)
-            val answer = attempt { provider.find(track) }
+            val answer = attempt { provider.find(asked) }
             if (answer == null || answer.failed) {
                 anyFailed = true
                 if (index == 0) primaryFailed = true

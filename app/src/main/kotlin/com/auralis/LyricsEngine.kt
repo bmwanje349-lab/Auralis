@@ -38,7 +38,7 @@ internal object LyricsEngine {
     @Volatile private var backgroundNotBefore = 0L
     private var watching = false
 
-    private fun checked(context: Context) = context.getSharedPreferences("lyrics_checked", Context.MODE_PRIVATE)
+    private fun checked(context: Context) = context.getSharedPreferences("lyrics_checked_v2", Context.MODE_PRIVATE)
 
     /** Changes when a song's title or artist is worked out, so it is then asked about again. */
     private fun signature(t: MusicTrack) = SongKey.hash(t.artist + "\n" + t.title)

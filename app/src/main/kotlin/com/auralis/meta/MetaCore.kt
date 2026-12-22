@@ -22,7 +22,13 @@ internal class ResolveRequest(
  * [art] is a picture for this song. [failed] means a service could not answer, so nothing should be
  * remembered as "not found" yet.
  */
-internal class Resolution(val identity: Identity?, val art: ByteArray?, val failed: Boolean)
+internal class Resolution(
+    val identity: Identity?,
+    val art: ByteArray?,
+    val failed: Boolean,
+    /** True when not one service answered, as when offline. */
+    val unreachable: Boolean = false
+)
 
 /** Finds out which song a file is, and its cover, using only the artist and the title. */
 internal class MetaResolver(private val providers: List<CatalogProvider>, private val images: ImageFetcher) {
@@ -34,18 +40,24 @@ internal class MetaResolver(private val providers: List<CatalogProvider>, privat
         val pairs = if (unknown) TitleSplitter.guesses(r.rawTitle, r.fileName) else listOf(SplitGuess(r.artist, r.rawTitle))
         if (pairs.isEmpty()) return Resolution(null, null, false)
         var failed = false
-        for (pair in pairs) {
-            val found = look(pair, r) { failed = true }
+        var answered = false
+        // The lead artist alone is a second try, for songs credited to several people.
+        val tries = pairs + pairs.mapNotNull {
+            val lead = LyricsMatch.leadArtist(it.artist)
+            if (lead != it.artist) SplitGuess(lead, it.title) else null
+        }
+        for (pair in tries) {
+            val found = look(pair, r, { answered = true }) { failed = true }
             if (found != null) {
                 val identity = if (unknown) identityOf(pair, found.hit) else null
                 // A song that matched but whose picture could not be fetched is retried later, not marked as having none.
                 return Resolution(identity, found.art, failed)
             }
         }
-        return Resolution(null, null, failed)
+        return Resolution(null, null, failed, failed && !answered)
     }
 
-    private fun look(pair: SplitGuess, r: ResolveRequest, onFail: () -> Unit): Found? {
+    private fun look(pair: SplitGuess, r: ResolveRequest, onAnswer: () -> Unit, onFail: () -> Unit): Found? {
         val seconds = if (r.durationMs > 0L) ((r.durationMs + 500L) / 1000L).toInt() else 0
         // What is asked and what is compared are the same cleaned text: no extension, no "official_video_mp3".
         val cleanArtist = QueryClean.artist(pair.artist)
@@ -61,6 +73,7 @@ internal class MetaResolver(private val providers: List<CatalogProvider>, privat
                 onFail()
                 continue
             }
+            onAnswer()
             var hit = CatalogMatch.best(track, answer.hits) ?: continue
             if (r.needArt && hit.artUrls.isEmpty()) {
                 hit = CatalogMatch.best(track, answer.hits.filter { it.artUrls.isNotEmpty() }) ?: hit
@@ -153,12 +166,18 @@ internal class MetaStore(private val file: File) {
         loaded = true
         if (!file.isFile) return
         try {
-            val songs = JSONObject(file.readText()).optJSONObject("songs") ?: return
+            val root = JSONObject(file.readText())
+            val songs = root.optJSONObject("songs") ?: return
+            // "Nothing found" from the older search is forgotten once, so those songs are tried again.
+            val old = root.optInt("v", 1) < 2
             val keys = songs.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
                 val o = songs.optJSONObject(key) ?: continue
-                records[key] = SongRecord(o.optString("t", ""), o.optString("a", ""), o.optLong("i", 0L), o.optLong("m", 0L))
+                val artist = o.optString("a", "")
+                val checked = if (old && artist.isBlank()) 0L else o.optLong("i", 0L)
+                records[key] = SongRecord(o.optString("t", ""), artist, checked, if (old) 0L else o.optLong("m", 0L))
+                if (old) dirty = true
             }
         } catch (_: Exception) {
             // A damaged file is kept aside and the store starts empty; everything in it can be looked up again.
@@ -209,7 +228,7 @@ internal class MetaStore(private val file: File) {
             }
             file.parentFile?.mkdirs()
             val temp = File(file.path + ".tmp")
-            temp.writeText(JSONObject().put("v", 1).put("songs", songs).toString())
+            temp.writeText(JSONObject().put("v", 2).put("songs", songs).toString())
             Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             dirty = false
         } catch (_: Exception) {

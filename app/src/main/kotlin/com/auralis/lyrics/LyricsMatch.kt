@@ -225,6 +225,16 @@ internal object LyricsMatch {
     /** The artist as it should be sent in a search: credited guests are left out, "&" stays. */
     fun searchArtist(raw: String): String = if (isUnknown(raw)) "" else featureCut.replace(raw.trim(), "").trim()
 
+    /** The first credited artist, for a second search when "A, B" or "A x B" finds nothing. */
+    fun leadArtist(artist: String): String = artistSplit.split(artist).firstOrNull { it.isNotBlank() }?.trim() ?: artist
+
+    /** The same song with file-name clutter taken out, which is what the services should be asked about. */
+    fun forSearch(track: TrackInfo): TrackInfo {
+        val artist = if (isUnknown(track.artist)) track.artist else QueryClean.artist(track.artist)
+        val title = QueryClean.withoutArtist(QueryClean.title(track.title), artist)
+        return TrackInfo(title, artist, track.album, track.durationSec, track.fileName)
+    }
+
     // Scoring -----------------------------------------------------------------------
 
     private fun distance(a: String, b: String): Int {

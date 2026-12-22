@@ -13,7 +13,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 internal const val UNKNOWN_ARTIST = "Unknown artist"
 
@@ -83,13 +83,18 @@ internal object MetaEngine {
     private const val ART_RETRY_MS = 7L * 24L * 3600L * 1000L
     private const val PAUSE_MS = 10L * 60L * 1000L
     private const val MAX_URGENT = 400
+    /** Covers are fetched this many at a time. */
+    private const val WORKERS = 3
 
     private class Job(val key: String, val track: MusicTrack, val needArt: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "Auralis-meta").apply { isDaemon = true } }
+    private val worker = Executors.newFixedThreadPool(WORKERS) { r -> Thread(r, "Auralis-meta").apply { isDaemon = true } }
     private val listeners = CopyOnWriteArrayList<MetaListener>()
-    private val running = AtomicBoolean(false)
+    private val running = AtomicInteger(0)
+    private val failures = AtomicInteger(0)
+    /** Songs being looked up right now, so two workers never take the same one. */
+    private val busy = HashSet<String>()
     private val lock = Any()
     private val urgent = java.util.ArrayDeque<Job>()
     private val background = java.util.ArrayDeque<Job>()
@@ -180,7 +185,7 @@ internal object MetaEngine {
         val s = storeOf(application)
         if (!MetaRules.needsArt(s.get(key), System.currentTimeMillis(), ART_RETRY_MS)) return
         synchronized(lock) {
-            if (key in finished) return
+            if (key in finished || key in busy) return
             // A song asked for again is moved to the front: what is on screen now matters most.
             val queuedAlready = urgent.firstOrNull { it.key == key }
             if (queuedAlready != null) {
@@ -223,11 +228,18 @@ internal object MetaEngine {
 
     private fun hasWork(): Boolean = synchronized(lock) { urgent.isNotEmpty() || background.isNotEmpty() }
 
-    private fun next(): Job? = synchronized(lock) { urgent.pollFirst() ?: background.pollFirst() }
+    private fun next(): Job? = synchronized(lock) {
+        while (true) {
+            val job = urgent.pollFirst() ?: background.pollFirst() ?: break
+            if (busy.add(job.key)) return@synchronized job
+        }
+        null
+    }
 
     private fun finish(job: Job, done: Boolean) {
         synchronized(lock) {
             queued.remove(job.key)
+            busy.remove(job.key)
             if (done && job.needArt) finished.add(job.key)
         }
     }
@@ -241,13 +253,18 @@ internal object MetaEngine {
     }
 
     private fun ensureRunning(application: Context) {
-        if (!running.compareAndSet(false, true)) return
-        worker.execute {
-            try {
-                drain(application)
-            } finally {
-                running.set(false)
-                if (hasWork() && System.currentTimeMillis() >= pausedUntil) ensureRunning(application)
+        while (true) {
+            val active = running.get()
+            if (active >= WORKERS) return
+            if (!running.compareAndSet(active, active + 1)) continue
+            worker.execute {
+                try {
+                    drain(application)
+                } finally {
+                    if (running.decrementAndGet() == 0 && hasWork() && System.currentTimeMillis() >= pausedUntil) {
+                        ensureRunning(application)
+                    }
+                }
             }
         }
     }
@@ -257,7 +274,6 @@ internal object MetaEngine {
         val http = UrlFetcher(AGENT)
         val resolver = MetaResolver(listOf(DeezerCatalog(http), ITunesCatalog(http), MusicBrainzCatalog(http)), UrlImageFetcher(AGENT))
         val s = storeOf(application)
-        var failures = 0
         try {
             while (true) {
                 if (System.currentTimeMillis() < pausedUntil) return
@@ -279,14 +295,16 @@ internal object MetaEngine {
                 )
                 val resolution = runCatching { resolver.resolve(request) }.getOrNull()
                 if (resolution == null) {
-                    failures++
+                    failures.incrementAndGet()
                     finish(job, false)
                 } else {
                     handle(application, s, job, record ?: SongRecord(), resolution)
                     finish(job, !resolution.failed)
-                    failures = if (resolution.failed) failures + 1 else 0
+                    // Only silence from every service counts; one busy service must not stall the rest.
+                    if (resolution.unreachable) failures.incrementAndGet() else failures.set(0)
                 }
-                if (failures >= 4) {
+                if (failures.get() >= 6) {
+                    failures.set(0)
                     pausedUntil = System.currentTimeMillis() + PAUSE_MS
                     dropAll()
                     return
@@ -298,9 +316,11 @@ internal object MetaEngine {
         }
     }
 
+    @Synchronized
     private fun handle(application: Context, s: MetaStore, job: Job, old: SongRecord, result: Resolution) {
         val now = System.currentTimeMillis()
-        var record = old
+        // Read again: another worker may have saved something for this song meanwhile.
+        var record = s.get(job.key) ?: old
         val identity = result.identity
         var metaChanged = false
         if (identity != null) {
