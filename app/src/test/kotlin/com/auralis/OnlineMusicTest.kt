@@ -553,6 +553,16 @@ class OnlineMusicTest {
         assertEquals(8, result.own[7L]!!.size)
     }
 
+    @Test fun aStrangerWithTheSameNameAndMoreSongsDoesNotReplaceTheStar() {
+        // Apple puts the star first; fewer of the star's songs come back under their own id.
+        val artists = listOf(listed("Drake", 1), listed("drake", 2), listed("Drake", 3))
+        val own = mapOf(1L to recorded(1, 7), 2L to recorded(2, 12), 3L to recorded(3, 1))
+        val result = ArtistRecords.distinct("drake", artists, own)
+        assertEquals(listOf(1L), result.artists.map { it.id })
+        // The stray record is folded in; the other established one is another person.
+        assertEquals(8, result.own[1L]!!.size)
+    }
+
     @Test fun aRecordForACollaborationIsNotTheArtistAndIsLeftOut() {
         val artists = listOf(listed("Burna Boy", 1), listed("Burna Boy & Ed Sheeran", 2), listed("Burna Boy, Wizkid", 3),
             listed("Burna Boy feat. Zlatan", 4), listed("Wizkid x Burna Boy", 5))
@@ -817,6 +827,28 @@ class OnlineMusicTest {
             today = "2026-12-17", tracks = mapOf(1L to old, 3L to film), thisYear = "2026")
         assertNull(page.newest)
         assertTrue(page.latest.isEmpty())
+    }
+
+    @Test fun aNewerSingleBilledSecondIsTheNewestRelease() {
+        val duet = OnlineAlbum(2, "Duet - Single", "Star & Singer", "", "", "2026-11-13", 1)
+        val page = ArtistShelves.arrange(listOf(own("Solo", "2026-06-26", album = "Solo - Single", id = 1)), emptyList(),
+            listOf(record(1, "Solo - Single", "2026-06-26", 1), duet), 7, "Singer", today = "2026-12-15", thisYear = "2026")
+        assertEquals("Duet - Single", page.newest!!.title)
+        assertEquals(listOf(2L), page.collabs.map { it.id })
+    }
+
+    @Test fun songsAddedByADeluxeEditionMakeItTheNewestRelease() {
+        val page = ArtistShelves.arrange(listOf(cut("First", "2026-05-15", "Tape", 1), cut("Bonus", "2026-10-02", "Tape (Deluxe)", 2)),
+            emptyList(), listOf(record(1, "Tape", "2026-05-15", 12), record(2, "Tape (Deluxe)", "2026-10-02", 16)),
+            7, "Singer", today = "2026-12-15", thisYear = "2026")
+        assertEquals(2L, page.newest!!.id)
+        assertEquals("2026-10-02", page.newest!!.released)
+    }
+
+    @Test fun aNewSingleAppleLeavesOutOfTheRecordsIsStillTheNewestRelease() {
+        val page = ArtistShelves.arrange(listOf(cut("Early", "2026-01-29", "Early - Single", 1), cut("Late", "2026-05-27", "Late - Single", 2)),
+            emptyList(), listOf(record(1, "Early - Single", "2026-01-29", 1)), 7, "Singer", today = "2026-12-15", thisYear = "2026")
+        assertEquals("Late - Single", page.newest!!.title)
     }
 
     @Test fun aCopyOnAnAnniversaryEditionIsLookedUpForItsRealDate() {

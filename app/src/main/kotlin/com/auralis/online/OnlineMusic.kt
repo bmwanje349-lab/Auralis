@@ -651,8 +651,11 @@ internal object ArtistRecords {
 
     /**
      * Each artist once, however many records Apple holds for them.
-     * - Records with the same name (capitals, accents, spaces and punctuation aside) are one artist: the record with
-     *   the most songs of its own stands for all of them, and takes their songs, so its genre and picture are right.
+     * - Records with the same name (capitals, accents, spaces and punctuation aside) are shown once. The one Apple puts
+     *   first among those with a real body of songs stands for them (Apple ranks by popularity), else the one with the
+     *   most. A count cannot choose between them: only a few songs are asked for, and a star's are often credited with
+     *   guests under other ids, so a stranger of the same name would win and the page would show the stranger's releases.
+     *   It takes the songs of the stray records, never those of another established one, which is another person.
      * - A record named for a collaboration ("A & B", "A, B", "A feat. B") is not the artist [A] who is also in the
      *   list, unless it is what was typed or it has as many songs as A. Apple makes such a record for a song or two.
      * - Once one artist clearly answers the search, records with a single song to their name are noise and go.
@@ -665,8 +668,10 @@ internal object ArtistRecords {
         }
         val songs = LinkedHashMap<Long, List<OnlineSong>>()
         val one = groups.values.map { group ->
-            val chosen = group.maxByOrNull { own[it.id].orEmpty().size } ?: group.first()
-            songs[chosen.id] = group.flatMap { own[it.id].orEmpty() }.distinctBy { it.id to it.title }
+            val chosen = group.firstOrNull { own[it.id].orEmpty().size >= ESTABLISHED }
+                ?: group.maxByOrNull { own[it.id].orEmpty().size } ?: group.first()
+            songs[chosen.id] = group.filter { it.id == chosen.id || own[it.id].orEmpty().size < ESTABLISHED }
+                .flatMap { own[it.id].orEmpty() }.distinctBy { it.id to it.title }
             chosen
         }
         fun size(artist: OnlineArtist) = songs[artist.id].orEmpty().size
@@ -1043,17 +1048,30 @@ internal object ArtistShelves {
             name.isNotBlank() && it.artist.isNotBlank() && isSingle(it) && !ArtistCredits.headlines(it.artist, name)
         }
         val releases = shelf(own, today)
+        val together = shelf(collabs, today)
         // A long record whose tracks were asked for and not given cannot be judged, nor opened, so it is passed over.
         // Apple gives no track list for some new singles, which still are new.
-        val fresh = releases.firstOrNull { it.id !in again && (it.songs <= 3 || tracks[it.id]?.isEmpty() != true) }
+        // A single made with someone who is billed first is a release of this artist's too: without it the "newest"
+        // shown can be months older than the songs listed right under it. Their own comes first on the same day.
+        val fresh = (releases + together).sortedByDescending { it.released }
+            .firstOrNull { it.id !in again && (it.songs <= 3 || tracks[it.id]?.isEmpty() != true) }
+        // The newest song listed may sit on a record that the shelf dates earlier (songs added by a deluxe edition), or on
+        // a single Apple leaves out of the artist's records. "Newest release" must never be older than the songs under it.
+        val top = latest.firstOrNull()?.takeIf { it.albumId > 0 && it.albumId !in again }
+        val behind = top?.takeIf { it.released > fresh?.released.orEmpty() }?.let { song ->
+            named.firstOrNull { it.id == song.albumId }?.copy(released = song.released)
+                ?: OnlineAlbum(song.albumId, song.album, song.artist, song.artUrl, "", song.released, 1)
+                    .takeIf { SongVersions.isSingle(song.album) }
+        }
+        val real = behind ?: fresh
         // The newest release is the artist's latest real release, and it is shown only when it came out this year.
-        val newest = if (thisYear.isEmpty()) fresh ?: releases.firstOrNull() else fresh?.takeIf { it.released.startsWith(thisYear) }
+        val newest = if (thisYear.isEmpty()) real ?: releases.firstOrNull() else real?.takeIf { it.released.startsWith(thisYear) }
         return ArtistPage(
             latest, hits,
             all.filter { SongNames.title(it.title) !in shown }.take(40),
             releases,
             features = unique(guest, "", emptySet(), emptyMap()).take(20),
-            collabs = shelf(collabs, today),
+            collabs = together,
             newest = newest
         )
     }
@@ -1344,7 +1362,9 @@ internal class OnlineMusic(
             if (extra.isNotEmpty()) songList = SongRelevance.arrange(term, meant, SongVersions.collapse(found + extra))
         }
         val candidates = (meantArtists?.value.orEmpty() + artists.value.orEmpty()).distinctBy { it.id }
-        val asked = ArtistResults.answering(typed, candidates).take(ARTISTS_ASKED)
+        // An artist called exactly what was typed comes before one found by guessing at the spelling: "Rema" is not "Remain".
+        val asked = ArtistResults.answering(typed, candidates)
+            .sortedByDescending { ArtistNames.same(it.name, term) }.take(ARTISTS_ASKED)
         val profile = runCatching { profiles(country, effective, asked, songList) }.getOrNull()
         val artistList = profile?.artists ?: asked.take(ARTISTS_SHOWN)
         val shown = SearchFound(artistList, songList,
@@ -1409,7 +1429,8 @@ internal class OnlineMusic(
                 albums.value.orEmpty(), id, known, ranks, onRecord, today, thisYear = thisYear)
         }
         // The tracks of the newest releases show which of them are new music and which are old songs put out again.
-        val check = (arranged.albums.filterNot { Repackages.named(it.title) }.take(RELEASES_CHECKED).map { it.id } +
+        val check = ((arranged.albums.filterNot { Repackages.named(it.title) }.take(RELEASES_CHECKED) +
+            arranged.collabs.filterNot { Repackages.named(it.title) }.take(COLLABS_CHECKED)).map { it.id } +
             arranged.latest.map { it.albumId }).filter { it > 0 }.distinct()
         val inside = if (check.isEmpty()) null else list(store,
             "lookup?id=${check.joinToString(",")}&entity=song&limit=200", ARTIST_MS, force, ItunesParser::songs).value
@@ -1449,6 +1470,8 @@ internal class OnlineMusic(
         const val SEARCH_SONGS = 200
         /** Newest releases whose tracks are looked at (in one question) to tell new music from old. */
         const val RELEASES_CHECKED = 20
+        /** Newest singles made with others that are looked at the same way. */
+        const val COLLABS_CHECKED = 5
         /** Not an HTTP answer: this country has no chart. */
         const val NO_CHART = -2
         const val CHART_MS = 3L * 60 * 60 * 1000
