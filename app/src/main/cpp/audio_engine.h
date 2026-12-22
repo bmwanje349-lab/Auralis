@@ -153,6 +153,8 @@ public:
     // Extra loudness applied after the equalizer; AudioPipeline limits the peaks at the output.
     void setVolumeBoostDb(double db) noexcept;
     double eqMatchGainDb() const noexcept;
+    // How far the music is turned down right now to leave room for boosts, in dB. 0 while nothing needs it.
+    double headroomDb() const noexcept { return headroomDb_; }
     void setMasterGainDb(double db) noexcept;
     void process(float* interleavedStereo, std::size_t frames) noexcept;
     double stereoSideGain() const noexcept;
@@ -175,6 +177,21 @@ private:
     double postGain_ = 1.0;
     bool processedOnce_ = false;
     void updateEqMatch() noexcept;
+    // The No-DVC headroom the listener set is the most that is ever reserved. Only as much of it as the switched-on
+    // processing can use is applied, so with everything off the samples are not touched at all.
+    void updateHeadroom() noexcept;
+    double processingGainDb() const noexcept;
+    bool headroomDirty_ = false;
+    double headroomSettingDb_ = 0.0;
+    double headroomDb_ = 0.0;
+    double preGain_ = 1.0;
+    bool bassBoostOn_ = false;
+    double wideAmount_ = 0.0;
+    bool reverbOn_ = false;
+    double reverbAmount_ = 0.35;
+    ReplayGain levelling_{};
+    ReplayGainMetadata trackTags_{};
+    int levellingSource_ = 0;
 };
 
 // Lock-free single-producer/single-consumer queue. Storage is allocated once during engine setup.

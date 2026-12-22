@@ -395,6 +395,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 headText()
                 service.soundChanged(SoundPart.OUTPUT)
             }), top = 6)
+            add(app.text("Used only while a boost or effect is on. With all of them off the sound is left untouched.",
+                12f, Theme.c.muted, 500), top = 6)
         }, top = 12)
 
         // Room effect

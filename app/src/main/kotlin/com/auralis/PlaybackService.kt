@@ -1416,8 +1416,8 @@ class PlaybackService : Service() {
             }
             if (resampler == null) stager.put(l, r) else resampler.push(l, r, stager)
         }
-        // The converter is called once per output buffer. Flush the partial block now.
-        if (stager.frames > 0 && s.running.get()) stager.flush()
+        // A part-filled block waits for the next decoder buffer (the decoder thread flushes the last one at the end
+        // of the song). Full blocks make the queue to the DSP hold as much music as it was sized for.
     }
 
     private fun pcmBytesPerSample(encoding: Int): Int = when (encoding) {

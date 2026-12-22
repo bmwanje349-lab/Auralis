@@ -215,25 +215,53 @@ int main() {
         check(std::fabs(settled - 0.1 * std::pow(10.0, 15.0 / 20.0)) < 0.001, "the Volume boost stops at 15 dB", settled);
     }
     {
+        // Purity: with everything off the headroom setting must not touch a single sample, loud peaks included.
         AudioPipeline pipeline(kRate);
         pipeline.setNoDvcMb(-600);
-        // Half a second of a steady level, fed in chunks, so the look-ahead has settled.
-        const std::size_t total = kRate / 2;
-        std::vector<float> in(2 * 1024), got(2 * 1024);
-        std::vector<float> all;
-        const auto take = [&]() { for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n); };
+        pipeline.setEqVolumeMatch(false);
+        pipeline.setVolumeBoostDb(0.0);
+        auto in = music(0.99);
+        std::vector<float> got(2 * 1024), all;
+        const std::size_t total = in.size() / 2;
         for (std::size_t at = 0; at < total; at += 1024) {
-            const std::size_t n = std::min<std::size_t>(1024, total - at);
-            for (std::size_t i = 0; i < n; ++i) { in[2 * i] = 0.5f; in[2 * i + 1] = -0.5f; }
-            pipeline.enqueueInput(in.data(), n);
+            pipeline.enqueueInput(in.data() + 2 * at, std::min<std::size_t>(1024, total - at));
             pipeline.processOne();
-            take();
+            for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n);
         }
-        pipeline.flushTail();
-        take();
-        const std::size_t frames = all.size() / 2;
-        const float settled = all[2 * (total - 2000)];
-        check(frames == total && std::fabs(settled - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", settled);
+        check(all == in, "with everything off the output is the input, bit for bit");
+    }
+    {
+        const auto headroom = [](auto&& set) {
+            AuralisDsp dsp(kRate);
+            dsp.setNoDvcMb(-600);
+            set(dsp);
+            auto x = music(0.2);
+            run(dsp, x);
+            return dsp.headroomDb();
+        };
+        double h = headroom([](AuralisDsp& d) { for (int i = 0; i < 10; ++i) d.setEqBand(i, true, 3, 100 << (i % 7), 1.0, 0.0, 0); });
+        check(h == 0.0, "a flat equalizer reserves nothing", h);
+        h = headroom([](AuralisDsp& d) { d.setEqBand(5, true, 3, 1000, 1.0, 3.0, 0); });
+        check(std::fabs(h - 3.0) < 0.05, "a 3 dB boost reserves 3 dB", h);
+        h = headroom([](AuralisDsp& d) { d.setEqBand(5, true, 3, 1000, 1.0, 12.0, 0); });
+        check(h == 6.0, "a big boost reserves no more than the listener's headroom", h);
+        h = headroom([](AuralisDsp& d) { d.setEqBand(5, true, 3, 1000, 1.0, -6.0, 0); });
+        check(h == 0.0, "a cut reserves nothing", h);
+        h = headroom([](AuralisDsp& d) { d.setBassBoost(true, 0.2); });
+        check(h == 6.0, "bass boost hears the same level as before", h);
+        h = headroom([](AuralisDsp& d) { d.setBassTone(true, 0.2); });
+        check(h == 6.0, "the Bass knob hears the same level as before", h);
+        // The Volume boost only ever gets louder, starts from the untouched level and ends where it did (15 - 6 dB).
+        double last = 0.0;
+        bool rising = true;
+        for (int step = 0; step <= 30; ++step) {
+            const double boost = 0.5 * step;
+            const double net = boost - headroom([boost](AuralisDsp& d) { d.setVolumeBoostDb(boost); });
+            rising = rising && (step == 0 ? net == 0.0 : net > last);
+            last = net;
+        }
+        check(rising, "the Volume boost rises steadily from the untouched level", last);
+        check(std::fabs(last - 9.0) < 1.0e-9, "full Volume boost is as loud as it was", last);
     }
     {
         // Fine tuning: 64 bands of the listener's own, after the ten equalizer bands, bass and treble.

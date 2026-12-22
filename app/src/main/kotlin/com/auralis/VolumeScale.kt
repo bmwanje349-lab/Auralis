@@ -9,8 +9,9 @@ import kotlin.math.roundToInt
  * 0 to 100 percent is the phone's music volume and nothing else. From 100 to 200 percent the phone stays at full
  * volume and the Volume boost gain rises in two stretches: 100 to 150 percent adds the first [HALFWAY_BOOST_DB]
  * (9 dB, a jump that is heard straight away) and 150 to 200 percent adds the rest, up to [SoundPresets.MAX_BOOST_DB]
- * (6 dB more, 15 dB in all). Nothing turns the boosted music back down: what goes past what the No-DVC headroom
- * controls is passed on as it is, so some clipping and harshness is expected near the top. The boost only exists
+ * (6 dB more, 15 dB in all). The engine gives up no level at 100 percent; it takes the No-DVC headroom back bit by
+ * bit as the boost rises, so what is heard climbs steadily (15 dB less that headroom in all). Nothing limits the
+ * boosted music, so some clipping and harshness is expected near the top. The boost only exists
  * while the phone is at full volume.
  */
 internal object VolumeScale {
