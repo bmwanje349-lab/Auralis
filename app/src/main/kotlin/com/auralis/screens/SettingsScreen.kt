@@ -122,20 +122,20 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         val service = app.service
         if (service != null) section("Playback") {
             val t = service.getTransitionSettings()
-            fun change(next: (PowerampTransitionSettings) -> PowerampTransitionSettings) {
+            fun change(next: (MBSTransitionSettings) -> MBSTransitionSettings) {
                 service.setTransitionSettings(next(service.getTransitionSettings()))
             }
             label("Crossfade between songs", "Blend the end of one song into the next")
             val mode = when (t.autoAdvanceFading) {
-                PowerampTransitionSettings.AUTO_ALL_SONGS -> 1
-                PowerampTransitionSettings.AUTO_SHUFFLED_SONGS -> 2
+                MBSTransitionSettings.AUTO_ALL_SONGS -> 1
+                MBSTransitionSettings.AUTO_SHUFFLED_SONGS -> 2
                 else -> 0
             }
             add(app.strip(0, 8, arrayOf("Off", "Always", "Only on shuffle").mapIndexed { i, name ->
                 app.chip(name, mode == i) {
                     change {
-                        it.copy(autoAdvanceFading = intArrayOf(PowerampTransitionSettings.AUTO_NO_FADING,
-                            PowerampTransitionSettings.AUTO_ALL_SONGS, PowerampTransitionSettings.AUTO_SHUFFLED_SONGS)[i])
+                        it.copy(autoAdvanceFading = intArrayOf(MBSTransitionSettings.AUTO_NO_FADING,
+                            MBSTransitionSettings.AUTO_ALL_SONGS, MBSTransitionSettings.AUTO_SHUFFLED_SONGS)[i])
                     }
                     refresh()
                 }

@@ -10,7 +10,7 @@
 #include "bass_tone.h"
 #include "room_reverb.h"
 
-namespace poweramp { class Engine; }
+namespace mbs { class Engine; }
 
 namespace auralis {
 
@@ -57,7 +57,7 @@ struct EqBand {
     int frequencyHz = 1000;
     double q = 1.0;
     double gainDb = 0.0;
-    int channel = 0; // Auralis-local: 0=both, 1=left, 2=right; Poweramp's numeric mapping is not established
+    int channel = 0; // Auralis-local: 0=both, 1=left, 2=right; MBS's numeric mapping is not established
     BiquadCoefficients coefficients{};
     BiquadState left{}, right{};
 };
@@ -76,7 +76,7 @@ public:
     // Recovered preference values: type 0=None, 1=Apply, 2=Apply Peak; source 0=Album, 1=Track.
     void configure(int type, int source, int defaultGainMb, int preampMb) noexcept;
     double linearGain(const ReplayGainMetadata& metadata) const noexcept;
-    // Poweramp slot-gain routine 0x320348: the applied gain in millibels, computed in Float32.
+    // MBS slot-gain routine 0x320348: the applied gain in millibels, computed in Float32.
     float appliedMillibels(const ReplayGainMetadata& metadata) const noexcept;
     static double dbToLinear(double db) noexcept;
     static double millibelsToLinear(double millibels) noexcept;
@@ -92,7 +92,7 @@ public:
     void configure(bool enabled, double sliderPercent) noexcept;
     void process(float* interleavedStereo, std::size_t frames) const noexcept;
     void process(double* interleavedStereo, std::size_t frames) const noexcept;
-    // Poweramp stores the normalized width gain in its native Float32 context.
+    // MBS stores the normalized width gain in its native Float32 context.
     // Return double for the public diagnostic API without changing that storage precision.
     double sideGain() const noexcept { return static_cast<double>(sideGain_); }
     bool sameAs(const StereoWide& o) const noexcept {
@@ -101,7 +101,7 @@ public:
     }
 private:
     bool enabled_ = false;
-    // Poweramp's parameter handler sets DSPI flag 0x04 only when the clamped
+    // MBS's parameter handler sets DSPI flag 0x04 only when the clamped
     // normalized width is not exactly zero, even if g = fma(2,p,1) rounds to 1.0f.
     bool widthActive_ = false;
     float sideGain_ = 1.0f;
@@ -170,7 +170,7 @@ public:
 private:
     static void insertStage(void* self, float* x, std::size_t frames);
     void insert(float* x, std::size_t frames) noexcept;
-    std::unique_ptr<poweramp::Engine> engine_;
+    std::unique_ptr<mbs::Engine> engine_;
     int sampleRate_;
     std::array<EqBand, kMaxEqBands> bands_{};
     // A band that was changed while music plays: how it sounded before, still running while the new one fades in.

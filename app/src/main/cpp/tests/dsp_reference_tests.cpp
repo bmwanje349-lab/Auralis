@@ -25,7 +25,7 @@ bool same(const BiquadCoefficients& a, const BiquadCoefficients& b, double eps=1
 BiquadCoefficients normalized(double b0,double b1,double b2,double a0,double a1,double a2) {
     return {b0/a0,b1/a0,b2/a0,a1/a0,a2/a0};
 }
-void powerampStereoWideFloatReference(float& left, float& right, float gain) {
+void mbsStereoWideFloatReference(float& left, float& right, float gain) {
     const float mid = (left + right) * 0.5f;
     left = std::fma(left - mid, gain, mid);
     right = std::fma(right - mid, gain, mid);
@@ -56,10 +56,10 @@ int main() {
     check(near(f[0],2.0) && near(f[1],-1.0),"StereoWide 100% exact L'=2L-R, R'=2R-L");
     float nativeFloat[] = {0.73123455f,-0.21765433f};
     float expectedLeft = nativeFloat[0], expectedRight = nativeFloat[1];
-    powerampStereoWideFloatReference(expectedLeft,expectedRight,3.0f);
+    mbsStereoWideFloatReference(expectedLeft,expectedRight,3.0f);
     wide.process(nativeFloat,1);
     check(nativeFloat[0]==expectedLeft && nativeFloat[1]==expectedRight,
-          "StereoWide Float32 path matches Poweramp midpoint, per-channel side and FMLA rounding");
+          "StereoWide Float32 path matches MBS midpoint, per-channel side and FMLA rounding");
 
     double d[] = {0.75,-0.25};
     wide.process(d,1);
@@ -248,7 +248,7 @@ int main() {
     check(pipeline.dequeueOutput(rendered,1)==1 && near(rendered[0],2.0) && near(rendered[1],-1.0),
           "Pipeline output matches recovered StereoWide transform");
 
-    // Poweramp's internal DSPI callback order is StereoWide -> Mono -> Balance.
+    // MBS's internal DSPI callback order is StereoWide -> Mono -> Balance.
     AudioPipeline spatialOrderPipeline(48000);
     spatialOrderPipeline.setStereoWide(true,100.0);
     spatialOrderPipeline.setMono(true);
@@ -326,6 +326,6 @@ int main() {
         std::cerr << failures << " failed; " << passed << " passed\n";
         return EXIT_FAILURE;
     }
-    std::cout << "All " << passed << " Poweramp-reference checks passed.\n";
+    std::cout << "All " << passed << " MBS-reference checks passed.\n";
     return EXIT_SUCCESS;
 }

@@ -1,4 +1,4 @@
-// Compare Auralis ReplayGain::appliedMillibels with Poweramp's slot-gain routine (0x320348).
+// Compare Auralis ReplayGain::appliedMillibels with MBS's slot-gain routine (0x320348).
 // The routine reads the global config at 0x47A250 (+0 type, +4 source, +8 default mB float,
 // +0xC preamp mB float) and a slot record (+0x38 availability mask, +0x3C track gain, +0x40 album
 // gain, +0x44 track peak, +0x48 album peak), then tail-calls a receiver: [[ctx+0x108]+0x58](obj, 2, slot, track)

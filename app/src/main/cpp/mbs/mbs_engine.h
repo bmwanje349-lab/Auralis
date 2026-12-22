@@ -1,12 +1,12 @@
 #pragma once
 
-// Engines that reproduce the Poweramp behaviour recovered from libpowerampcore.so.
+// Engines that reproduce the MBS behaviour recovered from libmbscore.so.
 // Separate from AuralisDsp on purpose: nothing here changes how the app sounds today.
 // Every item is marked:
 //   [VERIFIED]  compared against the native code by a probe
 //   [DISASM]    read from the native instructions, not exhaustively probed
 //   [CHOICE]    not recovered; a decision made so the engine can run
-// Details and sources are in docs/POWERAMP_ENGINES.md.
+// Details and sources are in docs/MBS_ENGINES.md.
 
 #include <array>
 #include <cstddef>
@@ -14,7 +14,7 @@
 
 #include "audio_engine.h"  // StereoWide, Mono, Balance, ReplayGain, biquad types
 
-namespace poweramp {
+namespace mbs {
 
 constexpr float kMillibelToLog2 = 0.0016609641024842858f;  // [VERIFIED] bits 0x3AD9B4B5
 float millibelsToGain(float millibels) noexcept;           // [VERIFIED] exp2f, Float32
@@ -58,7 +58,7 @@ private:
     };
     void update(int slot, bool instant) noexcept;
     std::array<Slot, kSlots> slots_{};
-    float noDvcMb_ = -600.0f;  // Poweramp's UI default
+    float noDvcMb_ = -600.0f;  // MBS's UI default
     float preampMb_ = 0.0f;
     bool dvcActive_ = false;
 };
@@ -135,7 +135,7 @@ private:
 };
 
 // ---------------------------------------------------------------- limiter
-// Float32 linked-peak limiter. [VERIFIED] on the earlier Poweramp build (SHA c22a29d4...), not 1035.
+// Float32 linked-peak limiter. [VERIFIED] on the earlier MBS build (SHA c22a29d4...), not 1035.
 class Limiter {
 public:
     void reset() noexcept { applied_ = 1.0f; envelope_ = 1.0f; }
@@ -219,11 +219,11 @@ private:
     auralis::Mono mono_{};
     auralis::Balance balance_{};
     Limiter limiter_{};
-    // [CHOICE] Hard by default so output cannot exceed full scale. Poweramp's selection rule is unknown.
+    // [CHOICE] Hard by default so output cannot exceed full scale. MBS's selection rule is unknown.
     LimiterMode limiterMode_ = LimiterMode::Hard;
     bool borderEnabled_ = true;
     bool started_ = false;
     std::array<auralis::ReplayGainMetadata, TrackGain::kSlots> tags_{};
 };
 
-}  // namespace poweramp
+}  // namespace mbs

@@ -1,4 +1,4 @@
-// Compare Auralis Mono + Balance against Poweramp's native DSPI code.
+// Compare Auralis Mono + Balance against MBS's native DSPI code.
 // Drives the real parameter handler (0x21FC10, plugin type 3) and then the real
 // Float32 callback (0x21CBC0), so flag selection, clamping and gain math are native.
 // build: c++ -std=c++17 -O2 -I app/src/main/cpp tools/reverb-oracle/balance_mono_oracle.cpp \

@@ -7,12 +7,12 @@
 
 namespace auralis {
 
-PowerampTransitionMixer::PowerampTransitionMixer(int sampleRate) noexcept
+MBSTransitionMixer::MBSTransitionMixer(int sampleRate) noexcept
     : sampleRate_(std::max(1, sampleRate)) {
     reset();
 }
 
-bool PowerampTransitionMixer::begin(std::uint64_t totalFrames, int blockFrames) noexcept {
+bool MBSTransitionMixer::begin(std::uint64_t totalFrames, int blockFrames) noexcept {
     blockFrames_ = std::max(1, blockFrames);
     fadingFrames_ = totalFrames;
     processedFrames_ = 0;
@@ -29,7 +29,7 @@ bool PowerampTransitionMixer::begin(std::uint64_t totalFrames, int blockFrames) 
     return true;
 }
 
-bool PowerampTransitionMixer::startCrossfade(int durationMs, int blockFrames) noexcept {
+bool MBSTransitionMixer::startCrossfade(int durationMs, int blockFrames) noexcept {
     const auto safeDuration = std::max(0, durationMs);
     const std::uint64_t totalFrames = static_cast<std::uint64_t>(sampleRate_) *
                                       static_cast<std::uint64_t>(safeDuration) / 1000ULL;
@@ -52,7 +52,7 @@ bool PowerampTransitionMixer::startCrossfade(int durationMs, int blockFrames) no
     return true;
 }
 
-bool PowerampTransitionMixer::startSingleFade(float startGain, float endGain,
+bool MBSTransitionMixer::startSingleFade(float startGain, float endGain,
                                                int durationMs, int blockFrames) noexcept {
     const auto safeDuration = std::max(0, durationMs);
     const std::uint64_t totalFrames = static_cast<std::uint64_t>(sampleRate_) *
@@ -76,7 +76,7 @@ bool PowerampTransitionMixer::startSingleFade(float startGain, float endGain,
     return true;
 }
 
-void PowerampTransitionMixer::reset() noexcept {
+void MBSTransitionMixer::reset() noexcept {
     contexts_[0] = FadeContext{0, ContextState::Idle, 1.0f, 0.0f, -1.0f};
     contexts_[1] = FadeContext{1, ContextState::Idle, 0.0f, 0.0f, 1.0f};
     fadingFrames_ = 0;
@@ -90,13 +90,13 @@ void PowerampTransitionMixer::reset() noexcept {
     singleFadeActive_ = false;
 }
 
-float PowerampTransitionMixer::rampedGain(const FadeContext& c, float endGain) const noexcept {
+float MBSTransitionMixer::rampedGain(const FadeContext& c, float endGain) const noexcept {
     const float g = c.gain + c.direction * c.deltaPerBlock *
                     (static_cast<float>(framesIntoBlock_) / static_cast<float>(blockFrames_));
     return c.direction > 0.0f ? std::min(g, endGain) : std::max(g, endGain);
 }
 
-void PowerampTransitionMixer::advanceCrossfadeBlock() noexcept {
+void MBSTransitionMixer::advanceCrossfadeBlock() noexcept {
     if (crossfadeComplete_) return;
     contexts_[0].gain = std::max(0.0f, contexts_[0].gain - contexts_[0].deltaPerBlock);
     contexts_[1].gain = std::min(1.0f, contexts_[1].gain + contexts_[1].deltaPerBlock);
@@ -110,7 +110,7 @@ void PowerampTransitionMixer::advanceCrossfadeBlock() noexcept {
     }
 }
 
-void PowerampTransitionMixer::advanceSingleBlock() noexcept {
+void MBSTransitionMixer::advanceSingleBlock() noexcept {
     if (singleFadeComplete_) return;
     const float end = singleEndGain_;
     contexts_[0].gain = std::clamp(contexts_[0].gain +
@@ -123,7 +123,7 @@ void PowerampTransitionMixer::advanceSingleBlock() noexcept {
     }
 }
 
-void PowerampTransitionMixer::processCrossfade(const float* outgoing, const float* incoming,
+void MBSTransitionMixer::processCrossfade(const float* outgoing, const float* incoming,
                                                 float* output, std::size_t frames) noexcept {
     if (output == nullptr || frames == 0) return;
     if (crossfadeComplete_) {
@@ -159,7 +159,7 @@ void PowerampTransitionMixer::processCrossfade(const float* outgoing, const floa
     }
 }
 
-void PowerampTransitionMixer::processSingle(const float* input, float* output,
+void MBSTransitionMixer::processSingle(const float* input, float* output,
                                              std::size_t frames) noexcept {
     if (output == nullptr || frames == 0) return;
     if (input == nullptr) {

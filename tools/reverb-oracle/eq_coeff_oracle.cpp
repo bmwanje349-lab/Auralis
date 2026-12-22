@@ -1,4 +1,4 @@
-// Compare Auralis calculateBiquad against Poweramp's native EQ coefficient kernel (0x306FD8).
+// Compare Auralis calculateBiquad against MBS's native EQ coefficient kernel (0x306FD8).
 // native: int kernel(double out[5], int sampleRate, int freqHz, int type, float q, float gainDb)
 // out = {b0, b1, b2, a1, a2} already divided by a0. Q and gain are Float32 arguments.
 // build: c++ -std=c++17 -O2 -I app/src/main/cpp tools/reverb-oracle/eq_coeff_oracle.cpp \

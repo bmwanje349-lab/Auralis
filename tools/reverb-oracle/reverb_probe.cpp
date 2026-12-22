@@ -1,4 +1,4 @@
-// Probe Poweramp's reverb context: feed an impulse, then report every heap buffer the
+// Probe MBS's reverb context: feed an impulse, then report every heap buffer the
 // context points to (first/last nonzero float index, peak) so stage structure can be read
 // from the delay-line contents. usage: reverb_probe P0..P6 [left|right]  (UI values 0..1)
 #include <dlfcn.h>

@@ -6,13 +6,13 @@
 namespace auralis {
 
 /**
- * Two indexed fade contexts matching the recovered Poweramp crossfade model.
+ * Two indexed fade contexts matching the recovered MBS crossfade model.
  * The recovered request path calculates fading_frames from sample rate and
  * duration, then stores a positive fading_delta_per_block.
  */
-class PowerampTransitionMixer {
+class MBSTransitionMixer {
 public:
-    explicit PowerampTransitionMixer(int sampleRate) noexcept;
+    explicit MBSTransitionMixer(int sampleRate) noexcept;
 
     bool startCrossfade(int durationMs, int blockFrames) noexcept;
     bool startSingleFade(float startGain, float endGain, int durationMs,

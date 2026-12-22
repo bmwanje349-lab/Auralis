@@ -98,7 +98,7 @@ class PlaybackService : Service() {
     @Volatile private var inForeground = false
     @Volatile private var pausedByUnplugAt = 0L
     internal val spectrum = SpectrumTap()
-    @Volatile private var transitionSettings = PowerampTransitionSettings()
+    @Volatile private var transitionSettings = MBSTransitionSettings()
     @Volatile private var preloadedSession: PlaybackSession? = null
     @Volatile private var preloadedQueueIndex = -1
     @Volatile private var transitionIncoming: PlaybackSession? = null
@@ -269,7 +269,7 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AudioManager::class.java)
-        transitionSettings = PowerampTransitionSettings.read(this)
+        transitionSettings = MBSTransitionSettings.read(this)
         sound = soundStore.load()
         speed = Prefs(this).speed
         for (part in Prefs(this).speedTrims.split(';')) {
@@ -922,9 +922,9 @@ class PlaybackService : Service() {
     }
     fun playbackDurationMs(): Long = session?.durationMs ?: 0L
 
-    fun getTransitionSettings(): PowerampTransitionSettings = transitionSettings
+    fun getTransitionSettings(): MBSTransitionSettings = transitionSettings
 
-    fun setTransitionSettings(settings: PowerampTransitionSettings) {
+    fun setTransitionSettings(settings: MBSTransitionSettings) {
         val normalized = settings.normalized()
         transitionSettings = normalized
         normalized.write(this)
@@ -1758,7 +1758,7 @@ class PlaybackService : Service() {
 
                 val readyNext = preloadedSession
                 if (transitionIncoming != null && readyNext === transitionIncoming) {
-                    // The outgoing slot ended before the fade could complete. Poweramp's
+                    // The outgoing slot ended before the fade could complete. MBS's
                     // native path explicitly has a FADE_OUT_CRITICAL no-frames case.
                     finishTransition(active, readyNext!!, track, takeStartFrame())
                     val oldCurrentBuffer = currentBuffer

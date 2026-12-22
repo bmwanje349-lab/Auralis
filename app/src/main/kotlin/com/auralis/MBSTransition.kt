@@ -4,10 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * The transition preferences recovered from Poweramp build-1031's res/xml/fade.xml.
- * Values intentionally keep Poweramp's option indices, limits, steps and defaults.
+ * The transition preferences recovered from MBS build-1031's res/xml/fade.xml.
+ * Values intentionally keep MBS's option indices, limits, steps and defaults.
  */
-data class PowerampTransitionSettings(
+data class MBSTransitionSettings(
     val autoAdvanceFading: Int = AUTO_NO_FADING,
     val manualAdvanceFading: Int = MANUAL_SHORT_CROSSFADE,
     val fadePlayPause: Boolean = true,
@@ -31,7 +31,7 @@ data class PowerampTransitionSettings(
     )
 
     /**
-     * Poweramp's recovered automatic modes: none, non-gapless/cue, all songs,
+     * MBS's recovered automatic modes: none, non-gapless/cue, all songs,
      * or shuffled songs. Unknown cue/gapless metadata is deliberately not guessed.
      */
     fun automaticCrossfadeMs(shuffleEnabled: Boolean, isGapless: Boolean? = null, isCue: Boolean? = null): Int {
@@ -44,7 +44,7 @@ data class PowerampTransitionSettings(
         return if (selected) crossfadeLengthMs else 0
     }
 
-    /** Manual values recovered from Poweramp: none, short crossfade, full crossfade. */
+    /** Manual values recovered from MBS: none, short crossfade, full crossfade. */
     fun manualCrossfadeMs(): Int = when (manualAdvanceFading) {
         MANUAL_SHORT_CROSSFADE -> shortManualCrossfadeMs
         MANUAL_CROSSFADE -> crossfadeLengthMs
@@ -92,9 +92,9 @@ data class PowerampTransitionSettings(
         private fun preferences(context: Context): SharedPreferences =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-        fun read(context: Context): PowerampTransitionSettings {
+        fun read(context: Context): MBSTransitionSettings {
             val p = preferences(context)
-            return PowerampTransitionSettings(
+            return MBSTransitionSettings(
                 autoAdvanceFading = p.getInt(KEY_AUTO_ADVANCE, AUTO_NO_FADING),
                 manualAdvanceFading = p.getInt(KEY_MANUAL_ADVANCE, MANUAL_SHORT_CROSSFADE),
                 fadePlayPause = p.getBoolean(KEY_FADE_PLAY_PAUSE, true),

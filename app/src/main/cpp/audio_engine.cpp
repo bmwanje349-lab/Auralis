@@ -1,5 +1,5 @@
 #include "audio_engine.h"
-#include "poweramp/poweramp_engine.h"
+#include "mbs/mbs_engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +24,7 @@ bool calculateBiquad(int sampleRate, int frequencyHz, EqFilterType type,
     if (sampleRate <= 0 || frequencyHz < 1 || frequencyHz > 24000 ||
         q < 0.1 || q > 12.0 || gainDb < -15.0 || gainDb > 15.0) return false;
     // One kernel for both equalizers (native 0x306FD8 operation order). Q and gain arrive as Float32.
-    return poweramp::eqKernel(sampleRate, frequencyHz, type, static_cast<float>(q), static_cast<float>(gainDb), out);
+    return mbs::eqKernel(sampleRate, frequencyHz, type, static_cast<float>(q), static_cast<float>(gainDb), out);
 }
 
 double evaluateBiquadMagnitudeDb(const BiquadCoefficients& c, double frequencyHz,
@@ -101,7 +101,7 @@ void StereoWide::process(float* x, std::size_t frames) const noexcept {
     for (std::size_t i = 0; i < frames; ++i) {
         const float l = x[2 * i], r = x[2 * i + 1];
 
-        // Poweramp computes the common-mode sample first, derives each side
+        // MBS computes the common-mode sample first, derives each side
         // independently as channel - mid, and uses fused multiply-add for output.
         // This is algebraically equivalent to (L-R)/2 but matches native Float32
         // rounding and FMLA behavior more closely.
@@ -112,7 +112,7 @@ void StereoWide::process(float* x, std::size_t frames) const noexcept {
 }
 void StereoWide::process(double* x, std::size_t frames) const noexcept {
     if (!enabled_ || !widthActive_ || x == nullptr) return;
-    // Poweramp's double callback converts its Float32 context gain to double;
+    // MBS's double callback converts its Float32 context gain to double;
     // it does not derive a separate higher-precision slider coefficient.
     const double g = static_cast<double>(sideGain_);
     for (std::size_t i = 0; i < frames; ++i) {
@@ -161,7 +161,7 @@ void Mono::process(float* x, std::size_t frames) const noexcept {
     }
 }
 
-AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<poweramp::Engine>(sampleRate)), sampleRate_(std::max(1, sampleRate)), reverb_(sampleRate_) {
+AuralisDsp::AuralisDsp(int sampleRate) : engine_(std::make_unique<mbs::Engine>(sampleRate)), sampleRate_(std::max(1, sampleRate)), reverb_(sampleRate_) {
     engine_->setNoDvcMb(0.0f);  // the app sends the listener's setting
     setLimiter(false);
     engine_->plugins().add({0, 0, &AuralisDsp::insertStage, this});
@@ -217,7 +217,7 @@ void AuralisDsp::setReplayGainMetadata(const ReplayGainMetadata& m) noexcept { e
 void AuralisDsp::setEqPreampDb(double db) noexcept { engine_->setEqPreampMb(static_cast<float>(db * 100.0)); }
 void AuralisDsp::setMasterGainDb(double db) noexcept { engine_->setMasterMb(static_cast<float>(db * 100.0)); }
 void AuralisDsp::setNoDvcMb(int mb) noexcept { engine_->setNoDvcMb(static_cast<float>(std::clamp(mb, -1000, 0))); }
-void AuralisDsp::setLimiter(bool on) noexcept { engine_->setLimiterMode(on ? poweramp::LimiterMode::Hard : poweramp::LimiterMode::Off); }
+void AuralisDsp::setLimiter(bool on) noexcept { engine_->setLimiterMode(on ? mbs::LimiterMode::Hard : mbs::LimiterMode::Off); }
 double AuralisDsp::stereoSideGain() const noexcept { return engine_->stereoWide().sideGain(); }
 double AuralisDsp::balanceLeftGain() const noexcept { return engine_->balance().leftGain(); }
 double AuralisDsp::balanceRightGain() const noexcept { return engine_->balance().rightGain(); }

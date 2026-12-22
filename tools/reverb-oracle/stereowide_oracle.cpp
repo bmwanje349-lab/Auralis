@@ -1,4 +1,4 @@
-// Bit-exact comparison of Auralis StereoWide against Poweramp's native DSPI
+// Bit-exact comparison of Auralis StereoWide against MBS's native DSPI
 // callbacks: Float32 0x21CBC0 and Float64 0x21EBA0. The native parameter handler
 // (0x21FFB8) clamps p to [0,1] (NaN -> 0), stores g = fma(p,2,1) at +0xC0 and sets
 // flag 0x04 at +0x6C only when p != 0; this harness reproduces exactly that.

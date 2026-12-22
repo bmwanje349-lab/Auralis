@@ -1,4 +1,4 @@
-// Capture Poweramp's native reverb impulse response at given UI parameters.
+// Capture MBS's native reverb impulse response at given UI parameters.
 // usage: grid_oracle_ir out.f32 P0 P1 P2 P3 P4 P5 P6 [left|right]
 #include <dlfcn.h>
 #include <link.h>

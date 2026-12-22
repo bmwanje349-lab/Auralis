@@ -1,10 +1,10 @@
-#include "poweramp_engine.h"
+#include "mbs_engine.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace poweramp {
+namespace mbs {
 
 using auralis::BiquadCoefficients;
 using auralis::EqFilterType;
@@ -203,7 +203,7 @@ void ParametricEq::configure(const std::vector<EqDescriptor>& input) {
     bands_.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const EqDescriptor& d = input[i];
-        // [CHOICE] an invalid band is dropped; what Poweramp does with the rest is not recovered.
+        // [CHOICE] an invalid band is dropped; what MBS does with the rest is not recovered.
         if (d.rawType < 0 || d.rawType >= 7 || !(d.q > 0.0f && d.q <= 12.0f)) continue;
         Band band;
         band.d = d;
@@ -238,7 +238,7 @@ void ParametricEq::setBorder(float sumMb, bool enabled) noexcept {
     for (Band& band : bands_) recompute(band);
 }
 
-// [CHOICE] transposed direct form II in double; Poweramp's per-sample recurrence is not recovered.
+// [CHOICE] transposed direct form II in double; MBS's per-sample recurrence is not recovered.
 void ParametricEq::process(float* x, std::size_t frames) noexcept {
     if (x == nullptr) return;
     for (Band& band : bands_) {
@@ -384,4 +384,4 @@ void Engine::process(float* x, std::size_t frames, float* incoming) noexcept {
     }
 }
 
-}  // namespace poweramp
+}  // namespace mbs

@@ -1,5 +1,5 @@
-// Checks the Poweramp engines against the numbers measured from the native library.
-#include "poweramp/poweramp_engine.h"
+// Checks the MBS engines against the numbers measured from the native library.
+#include "mbs/mbs_engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <random>
 #include <vector>
 
-using namespace poweramp;
+using namespace mbs;
 using auralis::EqFilterType;
 
 static int failures = 0;
@@ -216,7 +216,7 @@ static void wholeEngine() {
     e.process(x.data(), 1024);
     CHECK(x == ref);  // everything neutral: bit exact
 
-    Engine defaults(48000);  // untouched engine plays 6 dB down, like Poweramp without DVC
+    Engine defaults(48000);  // untouched engine plays 6 dB down, like MBS without DVC
     std::vector<float> quiet = ref;
     defaults.process(quiet.data(), 1024);
     for (std::size_t i = 0; i < quiet.size(); ++i) CHECK(quiet[i] == ref[i] * millibelsToGain(-600.0f));
@@ -255,6 +255,6 @@ int main() {
     replayGainPolicy();
     pluginOrder();
     wholeEngine();
-    std::printf(failures == 0 ? "poweramp engines: all checks passed\n" : "poweramp engines: %d failures\n", failures);
+    std::printf(failures == 0 ? "mbs engines: all checks passed\n" : "mbs engines: %d failures\n", failures);
     return failures == 0 ? 0 : 1;
 }

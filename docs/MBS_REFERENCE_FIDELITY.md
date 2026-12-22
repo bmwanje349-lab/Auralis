@@ -1,6 +1,6 @@
-# Poweramp reference fidelity and conformance record
+# MBS reference fidelity and conformance record
 
-This document is the implementation contract for the supplied research record. It distinguishes a recovered equation or mapping from an item for which only names, ranges, constants, or partial structure were supplied. Auralis does not label an inferred substitute as Poweramp-equivalent.
+This document is the implementation contract for the supplied research record. It distinguishes a recovered equation or mapping from an item for which only names, ranges, constants, or partial structure were supplied. Auralis does not label an inferred substitute as MBS-equivalent.
 
 ## Implemented and covered by native tests
 
@@ -18,15 +18,15 @@ This document is the implementation contract for the supplied research record. I
 
 The native `0x21CBC0` callback first invokes its registered DSP plug-in callback list, then runs its built-in DSPI stages. The recovered DSPI order is **StereoWide → Mono → Balance → Limiter**: StereoWide uses context flag bit `0x04` and gain `+0xC0`; Mono follows under flag bit `0x08`; Balance follows under its channel attenuation flags; the limiter branches follow Balance. Auralis already uses this same relative order in `AuralisDsp::process()` and now has integration tests proving that Mono/Balance see the widened samples and that the limiter detects the post-widener peak.
 
-Poweramp's built-in plug-in registry lists `com.maxmpz.audioplayer/plugin.reverb` as a separate hidden `PA_PLUGIN_TYPE_INTERNAL_DSP`, while `com.maxmpz.audioplayer/plugin.dspi` is the internal DSPI processor. Reverb is not part of the StereoWide algorithm; it is a separate upstream DSP plug-in callback. The recovered callback dispatch precedes the built-in DSPI operations. Auralis now has an audible, stateful experimental Reverb stage wired through its UI, service, JNI, and native audio pipeline ahead of StereoWide. Its late stereo matrix is not yet a reconstruction of Poweramp's native matrix; see the comparison and explicit non-claims in the Reverb section below.
+MBS's built-in plug-in registry lists `com.maxmpz.audioplayer/plugin.reverb` as a separate hidden `PA_PLUGIN_TYPE_INTERNAL_DSP`, while `com.maxmpz.audioplayer/plugin.dspi` is the internal DSPI processor. Reverb is not part of the StereoWide algorithm; it is a separate upstream DSP plug-in callback. The recovered callback dispatch precedes the built-in DSPI operations. Auralis now has an audible, stateful experimental Reverb stage wired through its UI, service, JNI, and native audio pipeline ahead of StereoWide. Its late stereo matrix is not yet a reconstruction of MBS's native matrix; see the comparison and explicit non-claims in the Reverb section below.
 
 ### Parametric EQ — recovered six biquad equations
 
 Verified against the native coefficient kernel (2026-11-07) with `tools/reverb-oracle/eq_coeff_oracle.cpp`, which calls `0x306FD8` directly (`int kernel(double out[5], int sampleRate, int freqHz, int type, float q, float gainDb)`): all six filter types are bit-identical in 34,398 cases (sample rates 8 kHz to 192 kHz, frequencies 1 Hz to 24 kHz including values at or above Nyquist, Q 0.1 to 12, gain -15 to +15 dB). What the comparison showed: the kernel receives Q and gain as Float32; clamps the frequency to `[0, sampleRate/2 - 1]`; uses `A = pow(10, gain * 0.025)`; builds the shelf `beta` as `sqrt(A) * (alpha + alpha)`; and normalizes by multiplying every coefficient by `1 / a0` rather than dividing, each of which moves the result by a few ulps compared with the textbook form. Auralis now follows that exact operation order. Not verified: the per-sample filter recurrence that runs these coefficients, the range checks in the JNI wrapper (`0x30750C`), and the channel numbering.
 
-The native engine calculates normalized coefficients for low-pass, high-pass, band-pass, peaking, low-shelf, and high-shelf filters. It uses the supplied definitions for `w`, `alpha`, `A`, and `beta`, the coefficient normalization by `a0`, the 1–24,000 Hz / Q 0.1–12 / ±15 dB limits, and channel codes in the recovered range 0–2. The supplied record confirms left, right and combined operation but does not identify which numeric code selects each. Auralis uses a documented local mapping (0=both, 1=left, 2=right) for its own band model; that mapping is not claimed to be the Poweramp enum mapping. EQ processing state and coefficients use `double` precision. The player UI exposes the two recovered Bass/Treble defaults; the native engine supports 64 band slots.
+The native engine calculates normalized coefficients for low-pass, high-pass, band-pass, peaking, low-shelf, and high-shelf filters. It uses the supplied definitions for `w`, `alpha`, `A`, and `beta`, the coefficient normalization by `a0`, the 1–24,000 Hz / Q 0.1–12 / ±15 dB limits, and channel codes in the recovered range 0–2. The supplied record confirms left, right and combined operation but does not identify which numeric code selects each. Auralis uses a documented local mapping (0=both, 1=left, 2=right) for its own band model; that mapping is not claimed to be the MBS enum mapping. EQ processing state and coefficients use `double` precision. The player UI exposes the two recovered Bass/Treble defaults; the native engine supports 64 band slots.
 
-### Limiter — linked-peak detector and two protection paths (REMOVED from the Auralis player on 2026-12-09 at the owner's request; this section records the Poweramp reference only)
+### Limiter — linked-peak detector and two protection paths (REMOVED from the Auralis player on 2026-12-09 at the owner's request; this section records the MBS reference only)
 
 - Native plugin index: 1; shared DSPI float and double processing callbacks.
 - The hard path compares the linked stereo peak to 1.0; the configurable path compares it to the context ceiling at `+0xF4`.
@@ -41,7 +41,7 @@ The native engine calculates normalized coefficients for low-pass, high-pass, ba
 
 Native context layout: `+0xEC` applied gain; `+0xF0` target envelope; `+0xF4` configurable ceiling; `+0xF8` scalar release increment; `+0xFC` scalar attack increment; `+0x100` four-frame release increment; `+0x104` four-frame attack increment. Enable flags are in `+0x6C`: hard path bit `0x02`, configurable path bit `0x100`; the capability selector is `+0x128 bit 7`.
 
-The configurable ceiling is recalculated from the accumulated upstream linear gain: when that gain exceeds 0.001 the setter writes its reciprocal to `+0xF4`; otherwise it writes the unbounded sentinel 999.999. Auralis currently derives that gain from the ReplayGain, EQ-preamp and master-gain values represented in its playback graph. The native Poweramp graph also includes no-DVC and per-track gain fields; those two gain sources have not yet been connected to Auralis's player metadata/settings.
+The configurable ceiling is recalculated from the accumulated upstream linear gain: when that gain exceeds 0.001 the setter writes its reciprocal to `+0xF4`; otherwise it writes the unbounded sentinel 999.999. Auralis currently derives that gain from the ReplayGain, EQ-preamp and master-gain values represented in its playback graph. The native MBS graph also includes no-DVC and per-track gain fields; those two gain sources have not yet been connected to Auralis's player metadata/settings.
 
 ### Balance and Mono — native DSPI sample processing
 
@@ -63,7 +63,7 @@ The configurable ceiling is recalculated from the accumulated upstream linear ga
 - Apply Peak cap: `2000*log10(1/peakLinear)` millibels; applied gain is the minimum of requested and peak cap.
 - Conversion: `10^(mB/2000)`.
 
-The player delegates decoding to Android's media stack and reads ReplayGain tags itself (2026-11-08): the native reader in `replaygain_tags.cpp` parses ID3v2.2/2.3/2.4 `TXXX` frames (MP3, also in front of FLAC), FLAC and Ogg Vorbis/Opus comments, and MP4/M4A iTunes freeform atoms; `ReplayGainReader.kt` hands it the head of the file (up to 4 MB) or, for MP4, the `moov` box, once per track. Opus `R128_TRACK_GAIN` / `R128_ALBUM_GAIN` (Q7.8 dB relative to -23 LUFS) are converted to the ReplayGain reference by adding 5 dB, and carry no peak. A missing peak is 0, which disables the peak cap. These formats and tag names are the common conventions; Poweramp's own tag reader was not examined, so which files it finds tags in is not verified. The mode, source, preamp and untagged-file gain are set from the ReplayGain section of the main screen. Tag parsing is covered by `tests/replaygain_tags_tests.cpp` (synthetic files in every format, truncations and random corruption; the suite is also clean under AddressSanitizer and UBSan).
+The player delegates decoding to Android's media stack and reads ReplayGain tags itself (2026-11-08): the native reader in `replaygain_tags.cpp` parses ID3v2.2/2.3/2.4 `TXXX` frames (MP3, also in front of FLAC), FLAC and Ogg Vorbis/Opus comments, and MP4/M4A iTunes freeform atoms; `ReplayGainReader.kt` hands it the head of the file (up to 4 MB) or, for MP4, the `moov` box, once per track. Opus `R128_TRACK_GAIN` / `R128_ALBUM_GAIN` (Q7.8 dB relative to -23 LUFS) are converted to the ReplayGain reference by adding 5 dB, and carry no peak. A missing peak is 0, which disables the peak cap. These formats and tag names are the common conventions; MBS's own tag reader was not examined, so which files it finds tags in is not verified. The mode, source, preamp and untagged-file gain are set from the ReplayGain section of the main screen. Tag parsing is covered by `tests/replaygain_tags_tests.cpp` (synthetic files in every format, truncations and random corruption; the suite is also clean under AddressSanitizer and UBSan).
 
 ### Reverb parameter model and delay geometry
 
@@ -75,9 +75,9 @@ The `0x169A30` reconfiguration helper also computes 24 auxiliary tap offsets. Fo
 
 The active audible Float32 sample processor is the path at `0x16847C`; its per-block parameter/delay update helper is `0x169A30`. The separate wide-sample conversion adapter passes through `0x1684A0` and the alternate processing core at `0x168940`. These are distinct paths. The first four serial all-pass cells, the two later branches using a Fade-derived coefficient, and the separate Filter/Damp low-pass controls are now represented in Auralis. Fade's native late all-pass coefficient is `clamp(fma(0.7994999886, Fade, 0.0049999999) + 0.150000006, 0.25, 0.5)`. Pre-delay length and Fade coefficient are ramped across DSP blocks in Auralis.
 
-The later stereo field is not a bank of six independent delays. Poweramp reads multiple tap offsets across the paired late delay buffers and combines them with lane reversal and a weighted stereo SIMD feedback matrix, then writes back into packed stereo buffers. Auralis now has the native delay and tap geometry as a verified control model, but its current audible late field is still a captured-profile MIMO convolution rather than the native per-sample feedback recurrence. The tap map is not yet driving the convolution engine. This is deliberately not claimed as full Poweramp DSP parity. The auxiliary callback at `0x16C3A0` and its `+0xD44` analysis-mode branches process 512-sample visualization/analysis blocks; they are not the audible Reverb kernel.
+The later stereo field is not a bank of six independent delays. MBS reads multiple tap offsets across the paired late delay buffers and combines them with lane reversal and a weighted stereo SIMD feedback matrix, then writes back into packed stereo buffers. Auralis now has the native delay and tap geometry as a verified control model, but its current audible late field is still a captured-profile MIMO convolution rather than the native per-sample feedback recurrence. The tap map is not yet driving the convolution engine. This is deliberately not claimed as full MBS DSP parity. The auxiliary callback at `0x16C3A0` and its `+0xD44` analysis-mode branches process 512-sample visualization/analysis blocks; they are not the audible Reverb kernel.
 
-**Historical measurement, superseded by the captured-response engine (see "Reverb parameter sensitivity" below):** a direct 48 kHz Float32 impulse comparison was run with matching default parameter values and 8,192 stereo frames. Poweramp measured left/right energies `1.08809689 / 0.06436194` and peak `0.99906212`; the current Auralis prototype measured `1.00176166 / 0.00135193` and peak `1.0`. Normalized sample RMSE was approximately `0.36934` (36.9%). The small Auralis right-channel tail demonstrates that its current late stereo network does not match Poweramp. The setter, active delay timing, all auxiliary tap positions, and selected transition/update behavior are recovered; the late packed-tap/matrix recurrence and its exact per-sample feedback state remain unfinished. Do not claim full Reverb parity until that matrix is ported and its impulse/block output is shown to converge against the native oracle.
+**Historical measurement, superseded by the captured-response engine (see "Reverb parameter sensitivity" below):** a direct 48 kHz Float32 impulse comparison was run with matching default parameter values and 8,192 stereo frames. MBS measured left/right energies `1.08809689 / 0.06436194` and peak `0.99906212`; the current Auralis prototype measured `1.00176166 / 0.00135193` and peak `1.0`. Normalized sample RMSE was approximately `0.36934` (36.9%). The small Auralis right-channel tail demonstrates that its current late stereo network does not match MBS. The setter, active delay timing, all auxiliary tap positions, and selected transition/update behavior are recovered; the late packed-tap/matrix recurrence and its exact per-sample feedback state remain unfinished. Do not claim full Reverb parity until that matrix is ported and its impulse/block output is shown to converge against the native oracle.
 
 ## Retained recovered settings and constants
 
@@ -98,7 +98,7 @@ These values are retained as reference data and tested where an equation or nume
 
 ## Processing and threading
 
-The Android player uses separate decoder, DSP and output worker threads. The native DSP pipeline uses preallocated fixed-size stereo buffers and lock-free SPSC queues. Settings cross to the DSP worker through a bounded control queue; the DSP worker does not take a UI mutex. The recovered built-in DSPI relative order is StereoWide, Mono fold-down, Balance, then Limiter; the separate DSP plug-in callback list is dispatched before those internal DSPI operations. Auralis applies ReplayGain/EQ-preamp/master gain before EQ, then its experimental Reverb stage, followed by StereoWide, Mono, Balance and Limiter. The Reverb is not combined with StereoWide. Auralis does not claim full Poweramp pipeline parity because the native late Reverb matrix, remaining proprietary modules and all output-backend-specific insertion points have not been reproduced. Android `MediaCodec` and `AudioTrack` remain platform I/O components, not copies of Poweramp decoders or output backends.
+The Android player uses separate decoder, DSP and output worker threads. The native DSP pipeline uses preallocated fixed-size stereo buffers and lock-free SPSC queues. Settings cross to the DSP worker through a bounded control queue; the DSP worker does not take a UI mutex. The recovered built-in DSPI relative order is StereoWide, Mono fold-down, Balance, then Limiter; the separate DSP plug-in callback list is dispatched before those internal DSPI operations. Auralis applies ReplayGain/EQ-preamp/master gain before EQ, then its experimental Reverb stage, followed by StereoWide, Mono, Balance and Limiter. The Reverb is not combined with StereoWide. Auralis does not claim full MBS pipeline parity because the native late Reverb matrix, remaining proprietary modules and all output-backend-specific insertion points have not been reproduced. Android `MediaCodec` and `AudioTrack` remain platform I/O components, not copies of MBS decoders or output backends.
 
 ## Deliberate non-claims
 
@@ -106,18 +106,18 @@ The supplied record does not contain enough information to reproduce the full pr
 
 ## Appendix A — Complete recovered binary reference data
 
-The addresses and offsets below belong to the investigated Poweramp ARM64 binary identified in the supplied research, not to Auralis. Auralis records them for traceability only. They are not function pointers to call from Auralis: using another app's private library or treating its offsets as stable public APIs would be incorrect.
+The addresses and offsets below belong to the investigated MBS ARM64 binary identified in the supplied research, not to Auralis. Auralis records them for traceability only. They are not function pointers to call from Auralis: using another app's private library or treating its offsets as stable public APIs would be incorrect.
 
 ### Binary identity
 
 | Property | Recovered value |
 |---|---|
-| Library | `libpowerampcore.so` |
+| Library | `libmbscore.so` |
 | Architecture | ARM64 / AArch64 |
 | SHA-256 | `c22a29d4e71723b1f7e8cb5dc6cd7e461aa5133b65e73ca4115928fa980f9d9e` |
 | ELF Build ID | `0bae7041c349a593cf7a4fa8ba1718c46461d665` |
 | Native disassembly source | `native/full.dis` |
-| Native library copy | `native/libpowerampcore.so` |
+| Native library copy | `native/libmbscore.so` |
 | Java decompilation | `jadx/sources/` |
 | Resource decompilation | `jadx/resources/` |
 | Additional Java bridge | `~/tmp/xl0.java` |
@@ -278,13 +278,13 @@ These arrays and all five DSD rate families are retained in Auralis's native ref
 
 Tempo user range is 0.5×–3.0×; native strings include `tempo_process`, `play.tempo_factor`, `invalid tempo factor`. The time-stretch kernel is not specified.
 
-Identified decoders: FFmpeg, Android AMediaCodec, WavPack, Musepack and OpenMPT. Identified outputs: AudioTrack, OpenSL ES, AAudio, Hi-Res, Chromecast, USB Exclusive and hidden benchmark path. Auralis currently uses Android MediaExtractor/MediaCodec and AudioTrack only. The Poweramp description reports separate decoder/DSP/output threads, optional 64-bit processing, and no allocation/locking/blocking on its audio path; Auralis uses separate worker threads and preallocated native queues but does not reproduce the proprietary backends.
+Identified decoders: FFmpeg, Android AMediaCodec, WavPack, Musepack and OpenMPT. Identified outputs: AudioTrack, OpenSL ES, AAudio, Hi-Res, Chromecast, USB Exclusive and hidden benchmark path. Auralis currently uses Android MediaExtractor/MediaCodec and AudioTrack only. The MBS description reports separate decoder/DSP/output threads, optional 64-bit processing, and no allocation/locking/blocking on its audio path; Auralis uses separate worker threads and preallocated native queues but does not reproduce the proprietary backends.
 
 Compressor evidence is UI/configuration only: `p000/wm0.java`, `dsp_compressor_enabled`, `peq_compr`, `msg_dsp_compressor_changed`. It does not specify a native compressor algorithm or DSP-chain position.
 
-### Current Poweramp product capabilities from the supplied reference
+### Current MBS product capabilities from the supplied reference
 
-The pasted reference's product summary lists MP3, FLAC, ALAC, APE, DSD, WavPack, Opus, WMA, TTA, MKA, TAK and tracker formats; Hi-Res PCM up to 768 kHz where hardware allows; DSD64–DSD1024; USB DAC and Bluetooth; 64-band parametric EQ and 5–32-band graphic EQ; AutoEQ; ReplayGain; limiter, Reverb and Tempo; AudioTrack, OpenSL ES, AAudio, Hi-Res, USB Exclusive and Chromecast; 64-bit processing, resampling and dither. These are Poweramp capabilities as summarized in the supplied reference, not claims that the current Auralis app already implements all of them.
+The pasted reference's product summary lists MP3, FLAC, ALAC, APE, DSD, WavPack, Opus, WMA, TTA, MKA, TAK and tracker formats; Hi-Res PCM up to 768 kHz where hardware allows; DSD64–DSD1024; USB DAC and Bluetooth; 64-band parametric EQ and 5–32-band graphic EQ; AutoEQ; ReplayGain; limiter, Reverb and Tempo; AudioTrack, OpenSL ES, AAudio, Hi-Res, USB Exclusive and Chromecast; 64-bit processing, resampling and dither. These are MBS capabilities as summarized in the supplied reference, not claims that the current Auralis app already implements all of them.
 
 
 ### Reverb input filter (measured 2026-11-07)
@@ -327,14 +327,14 @@ Structure seen in the traces: after a unit impulse the filtered input is written
 
 - Each stage is a Schroeder all-pass: `y = delayed - c * input`, and the value stored in its delay line is `input + c * y`. Stage gains are 0.75, 0.75, 0.625, 0.625 and the delays are 230, 172, 609 and 446 samples at 48 kHz (4.8, 3.6, 12.7, 9.3 ms); the output of each stage is the input of the next.
 - With a unit impulse the first stored values are 0.4375, -0.328125, 0.342773 and -0.214233 times the stage-1 input, and the model reproduces every write the native routine makes (157, 216, 217 and 216 writes compared) to within 6.1e-9, which is Float32 precision.
-- Correction: `PowerampReverb::processNativeAllpassSample` previously used `y = c * input - delayed` and stored `input + c * y`. That is not an all-pass (its first stored value is 1.5625 instead of 0.4375) and does not match the native writes. It is now `y = delayed - c * input` with the same stored form, and its unit test and a new four-stage test use the measured values. The function is used only by tests; the audible reverb is still the captured-response engine.
+- Correction: `MBSReverb::processNativeAllpassSample` previously used `y = c * input - delayed` and stored `input + c * y`. That is not an all-pass (its first stored value is 1.5625 instead of 0.4375) and does not match the native writes. It is now `y = delayed - c * input` with the same stored form, and its unit test and a new four-stage test use the measured values. The function is used only by tests; the audible reverb is still the captured-response engine.
 - The measured structure after the chain is not yet understood: the fixed slot that follows stage 4 (arena index 2496) starts as `0.9375 * y4` and `0.25 * previous + 0.9375 * y4` for its first three values and then departs from any one- or two-tap filter of the stage-4 output, and further state slots exist at arena indices 11040, 46272 and 60672. The late network is therefore not the plain Dattorro plate that the all-pass stages resemble (the delay periods recorded above include eight Size-scaled periods).
 
 ### Reverb parameter sensitivity (measured 2026-11-07)
 
-The impulse-response comparison near the top of the Reverb section (36.9% RMSE) predates the captured-response engine. At the captured preset Auralis now reproduces Poweramp's steady-state output, and the native-oracle tests pass. The capture is valid for that one preset only.
+The impulse-response comparison near the top of the Reverb section (36.9% RMSE) predates the captured-response engine. At the captured preset Auralis now reproduces MBS's steady-state output, and the native-oracle tests pass. The capture is valid for that one preset only.
 
-`tools/reverb-oracle/grid_oracle_ir.cpp` and `grid_sweep.py` load the installed Poweramp library, capture the left-input impulse response at chosen settings (12 warm-up blocks), and report normalized RMSE against the preset's response over 16,384 frames. Changing one native parameter at a time from the preset gave:
+`tools/reverb-oracle/grid_oracle_ir.cpp` and `grid_sweep.py` load the installed MBS library, capture the left-input impulse response at chosen settings (12 warm-up blocks), and report normalized RMSE against the preset's response over 16,384 frames. Changing one native parameter at a time from the preset gave:
 
 | Native index | Effect on the response |
 |---|---|
@@ -345,4 +345,4 @@ The impulse-response comparison near the top of the Reverb section (36.9% RMSE) 
 | 5 (Pre-delay Mix) | 50% to 100% error |
 | 6 (Damp) | 31% to 77% error |
 
-A single captured response therefore cannot follow these controls. Matching Poweramp across settings requires porting the native per-sample recurrence: the parameter-to-filter conversion (uses `sincosf`) at `0x16847C`, the reconfiguration helper at `0x169A30`, the four serial all-pass cells, and the late tap/matrix network. That port is not done. Index 0 showing no effect is unexplained and should be checked before relying on the index-to-control mapping.
+A single captured response therefore cannot follow these controls. Matching MBS across settings requires porting the native per-sample recurrence: the parameter-to-filter conversion (uses `sincosf`) at `0x16847C`, the reconfiguration helper at `0x169A30`, the four serial all-pass cells, and the late tap/matrix network. That port is not done. Index 0 showing no effect is unexplained and should be checked before relying on the index-to-control mapping.

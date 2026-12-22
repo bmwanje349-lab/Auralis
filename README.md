@@ -40,7 +40,7 @@ ctest --test-dir build-native --output-on-failure
 
 ## Sound engine notes
 
-Parts of the engine (stereo widener, filter families, limiter, transitions) follow behaviour recovered from a third-party player; see [`docs/POWERAMP_REFERENCE_FIDELITY.md`](docs/POWERAMP_REFERENCE_FIDELITY.md). Get legal advice about this before distributing the app commercially. The room effect is an original algorithm. That document's reverb section describes the earlier captured response, which has been removed.
+Parts of the engine (stereo widener, filter families, limiter, transitions) follow behaviour recovered from a third-party player; see [`docs/MBS_REFERENCE_FIDELITY.md`](docs/MBS_REFERENCE_FIDELITY.md). Get legal advice about this before distributing the app commercially. The room effect is an original algorithm. That document's reverb section describes the earlier captured response, which has been removed.
 
 ## Lyrics services
 

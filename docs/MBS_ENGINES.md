@@ -1,6 +1,6 @@
-# Poweramp engines
+# MBS engines
 
-`app/src/main/cpp/poweramp/` implements the behaviour recovered from Poweramp's `libpowerampcore.so`
+`app/src/main/cpp/mbs/` implements the behaviour recovered from MBS's `libmbscore.so`
 (build 1035009, SHA-256 `86adaa99...064d0`). The code is built and tested, but **used by the app**
 (track gain, No-DVC, master, StereoWide, Mono, Balance, Limiter). The EQ, Bass Boost, volume boost and reverb
 are Auralis's own and run as a plugin inside the engine. Smooth EQ is not enabled.
@@ -32,7 +32,7 @@ Signal order: `track gain (2 slots) -> EQ -> registered plugins -> master -> Ste
 - Slot 1 is mixed into slot 0, as for a crossfade.
 - EQ sample recurrence: transposed direct form II in double.
 - Band dB = normalised gain x Smooth EQ factor; `+0x08` read as Q; lanes 0/1 read as left/right.
-- Raw band types 0..2 use a scalar path in Poweramp that is not recovered. Raw type only affects ordering here.
+- Raw band types 0..2 use a scalar path in MBS that is not recovered. Raw type only affects ordering here.
 - Invalid EQ bands and out-of-range master values are ignored.
 - Limiter defaults to the hard 1.0 ceiling. `LimiterMode::MasterCeiling` gives the master-derived one, which
   lets samples above full scale through when master is below 0 dB.
@@ -40,13 +40,13 @@ Signal order: `track gain (2 slots) -> EQ -> registered plugins -> master -> Ste
 
 ## One disagreement to re-probe
 
-The report's text says that with **track source and only album tags**, Poweramp uses the default gain. The
+The report's text says that with **track source and only album tags**, MBS uses the default gain. The
 Auralis class that the same report found identical over 2,015 cases returns **0 mB** there, and an earlier
 native probe says the same. The engine returns 0 mB.
 
 ## Before wiring into the app
 
-- Poweramp's No-DVC default is -600 mB, so playback is 6 dB quieter than Auralis is now unless it is set to 0.
+- MBS's No-DVC default is -600 mB, so playback is 6 dB quieter than Auralis is now unless it is set to 0.
 - There is no volume match or volume boost; Bass Boost is not part of this chain.
 - `Engine` is not thread safe: apply settings between `process()` calls, as `AudioPipeline` does with its queue.
 

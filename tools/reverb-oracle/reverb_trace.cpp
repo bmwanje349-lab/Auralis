@@ -1,4 +1,4 @@
-// Frame-by-frame write trace of Poweramp's reverb buffers after a unit impulse.
+// Frame-by-frame write trace of MBS's reverb buffers after a unit impulse.
 // usage: reverb_trace FRAMES P0..P6 [left|right]; prints, for each frame, the buffer slots whose
 // value changed (ctx offset of the buffer pointer, float index, old -> new).
 #include <dlfcn.h>

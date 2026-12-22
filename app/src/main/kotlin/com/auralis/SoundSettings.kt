@@ -82,7 +82,7 @@ internal class SoundState {
     var wideOn = false
     var wideAmount = 50
     var boostDb = 0f
-    var noDvcMb = -600          // Poweramp's default headroom
+    var noDvcMb = -600          // MBS's default headroom
     var room = 0
     var roomAmount = 35
     var balance = 0

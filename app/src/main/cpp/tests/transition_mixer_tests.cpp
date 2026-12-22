@@ -15,14 +15,14 @@ bool near(float a, float b, float epsilon = 1e-5f) { return std::abs(a - b) <= e
 }
 
 int main() {
-    using auralis::PowerampTransitionMixer;
+    using auralis::MBSTransitionMixer;
     constexpr int frames = 1024;
     std::vector<float> outgoing(frames * 2, 1.0f);
     std::vector<float> incoming(frames * 2, 1.0f);
     std::vector<float> mixed(frames * 2, 0.0f);
 
-    PowerampTransitionMixer mixer(48'000);
-    check(mixer.startCrossfade(5'000, frames), "five-second Poweramp crossfade starts");
+    MBSTransitionMixer mixer(48'000);
+    check(mixer.startCrossfade(5'000, frames), "five-second MBS crossfade starts");
     check(mixer.fadingFrames() == 240'000, "fade frames are sample-rate times milliseconds / 1000");
     check(near(mixer.fadingDeltaPerBlock(), 1024.0f / 240'000.0f),
           "fade delta is DSP block frames divided by fade frames");
