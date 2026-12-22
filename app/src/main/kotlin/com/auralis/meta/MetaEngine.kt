@@ -131,7 +131,13 @@ internal object MetaEngine {
             } else {
                 val patch = MetaRules.patch(t.title, t.artist, fileNameOf(t), s.get(keyOf(t)))
                     ?: TitleSplitter.byKnownArtist(t.title, fileNameOf(t), known)
-                if (patch == null) t else t.copy(title = patch.title, artist = patch.artist)
+                if (patch != null) {
+                    t.copy(title = patch.title, artist = patch.artist)
+                } else {
+                    // Artist not known yet: the title is still shown as clean, spaced words.
+                    val clean = TitleSplitter.whole(t.title, fileNameOf(t))
+                    if (clean.isBlank()) t else t.copy(title = clean)
+                }
             }
         }
     }

@@ -68,7 +68,7 @@ internal class MetaResolver(private val providers: List<CatalogProvider>, privat
         if (words.size < 2 || r.durationMs <= 0L) return Resolution(null, null, false)
         var failed = false
         var answered = false
-        for (query in listOf(text, words.take(3).joinToString(" "), words.take(2).joinToString(" ")).distinct()) {
+        for (query in TitleSplitter.queries(text)) {
             for (provider in providers) {
                 if (provider.name == "MusicBrainz") continue
                 val answer = provider.search("", query)
@@ -199,7 +199,7 @@ internal class MetaStore(private val file: File) {
             val root = JSONObject(file.readText())
             val songs = root.optJSONObject("songs") ?: return
             // "Nothing found" from the older search is forgotten once, so those songs are tried again.
-            val old = root.optInt("v", 1) < 2
+            val old = root.optInt("v", 1) < 3
             val keys = songs.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
@@ -258,7 +258,7 @@ internal class MetaStore(private val file: File) {
             }
             file.parentFile?.mkdirs()
             val temp = File(file.path + ".tmp")
-            temp.writeText(JSONObject().put("v", 2).put("songs", songs).toString())
+            temp.writeText(JSONObject().put("v", 3).put("songs", songs).toString())
             Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             dirty = false
         } catch (_: Exception) {

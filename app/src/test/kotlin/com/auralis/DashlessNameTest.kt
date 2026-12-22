@@ -23,4 +23,10 @@ class DashlessNameTest {
         assertEquals("Nigina", found.artist)
         assertEquals("Hoozambe D star Musik", found.title)
     }
+
+    @Test fun aSmallSpellingDifferenceStillMatches() {
+        val text = TitleSplitter.whole(name, "")
+        assertTrue(TitleSplitter.names(text, "Hoozambe (Remix)", "D Star Music"))
+        assertTrue("Hoozambe" in TitleSplitter.queries(text))
+    }
 }

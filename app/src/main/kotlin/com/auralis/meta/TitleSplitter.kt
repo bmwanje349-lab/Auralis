@@ -61,8 +61,19 @@ internal object TitleSplitter {
     /** A name with no dash, such as "Artist_Title_official_video", as clean words. */
     fun whole(title: String, fileName: String): String = tidy(prepare(title.ifBlank { fileName }))
 
+    /** "Musik" and "Music" are the same word; short words must be exact. */
+    private fun same(a: String, b: String) = a == b || LyricsMatch.similarity(a, b) >= 0.8
+
     private fun holds(words: List<String>, part: List<String>): Int =
-        if (part.isEmpty()) -1 else (0..words.size - part.size).firstOrNull { words.subList(it, it + part.size) == part } ?: -1
+        if (part.isEmpty()) -1
+        else (0..words.size - part.size).firstOrNull { at -> part.indices.all { same(words[at + it], part[it]) } } ?: -1
+
+    /** What to search for: all the words, the first two, then the longest words one at a time. */
+    fun queries(text: String): List<String> {
+        val words = text.split(' ').filter { it.isNotEmpty() }
+        val single = words.filter { it.length >= 4 }.sortedByDescending { it.length }.take(4)
+        return (listOf(text, words.take(2).joinToString(" ")) + single).distinct()
+    }
 
     /** True when the name has both the hit's title and one of its artists, in separate words. */
     fun names(text: String, hitTitle: String, hitArtist: String): Boolean {
