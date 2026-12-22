@@ -1383,7 +1383,7 @@ class PlaybackService : Service() {
             if (engine != null) {
                 staging.position(0)
                 staging.limit(frames * 2 * 4)
-                while (s.running.get() && !engine.enqueueInput(staging, frames)) Thread.sleep(4)
+                while (s.running.get() && !engine.enqueueInput(staging, frames)) Thread.sleep(queueFullWait(s))
             }
             staging.clear()
             frames = 0
@@ -1444,6 +1444,16 @@ class PlaybackService : Service() {
         else -> buffer.short / 32768.0f
     }
 
+    /**
+     * How long a worker rests while the queue it feeds is full. The queues hold several blocks and the output holds a
+     * quarter of a second, so resting this long cannot starve the sound; waking every few milliseconds only used battery.
+     */
+    private fun queueFullWait(s: PlaybackSession): Long = when {
+        outputTrack?.playState != AudioTrack.PLAYSTATE_PLAYING -> 40L
+        s !== session && s !== transitionIncoming -> 20L
+        else -> 10L
+    }
+
     private fun runDsp(s: PlaybackSession) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val engine = s.engine ?: return
@@ -1462,7 +1472,7 @@ class PlaybackService : Service() {
                 break
             }
             // Longer when the queue is full (always so while paused) to spare the battery.
-            try { Thread.sleep(if (result < 0) 5 else 2) } catch (_: InterruptedException) { break }
+            try { Thread.sleep(if (result < 0) queueFullWait(s) else 5L) } catch (_: InterruptedException) { break }
         }
         s.dspDone.set(true)
     }
@@ -1531,7 +1541,7 @@ class PlaybackService : Service() {
                 }
                 if (written == 0) {
                     // Nothing is taken while paused, so there is no need to ask a thousand times a second.
-                    val rest = if (track.playState == AudioTrack.PLAYSTATE_PLAYING) 1L else 10L
+                    val rest = if (track.playState == AudioTrack.PLAYSTATE_PLAYING) 10L else 40L
                     try { Thread.sleep(rest) } catch (_: InterruptedException) { return }
                 } else {
                     outputBytesWritten += written.toLong()
@@ -1609,7 +1619,7 @@ class PlaybackService : Service() {
                 }
             }
             if (track.playState == AudioTrack.PLAYSTATE_PAUSED) {
-                try { Thread.sleep(10) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(40) } catch (_: InterruptedException) { break }
                 continue
             }
             val active = session ?: break

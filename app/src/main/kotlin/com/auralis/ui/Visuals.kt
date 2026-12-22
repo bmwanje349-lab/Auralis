@@ -54,6 +54,8 @@ internal class SpectrumTap {
 
 /** A row of bars that move with the music. */
 internal class SpectrumView(context: Context, private val source: () -> PlaybackService?) : View(context) {
+    // About 30 pictures a second: smooth to the eye at a fraction of the work of every screen refresh.
+    private val FRAME_MS = 33L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val samples = FloatArray(FFT)
     private val re = FloatArray(FFT)
@@ -91,7 +93,7 @@ internal class SpectrumView(context: Context, private val source: () -> Playback
         val half = paint.strokeWidth / 2f
         for (i in 0 until BARS) {
             if (!live) {
-                levels[i] *= 0.82f
+                levels[i] *= 0.67f
                 if (levels[i] > 0.01f) moving = true
             }
             val h = (height - half * 2) * levels[i]
@@ -99,7 +101,7 @@ internal class SpectrumView(context: Context, private val source: () -> Playback
             paint.color = alpha(color, 90 + (levels[i] * 165).toInt().coerceIn(0, 165))
             canvas.drawLine(x, height - half, x, height - half - h, paint)
         }
-        if (running && (moving || service?.isPlaying() == true) && isShown) postInvalidateOnAnimation()
+        if (running && (moving || service?.isPlaying() == true) && isShown) postInvalidateDelayed(FRAME_MS)
         else if (running) postInvalidateDelayed(250L)
     }
 
@@ -125,7 +127,7 @@ internal class SpectrumView(context: Context, private val source: () -> Playback
             // Decibels, tilted so quiet high notes still show.
             val db = (10.0 * ln(peak / (FFT * FFT / 16.0) + 1e-12) / ln(10.0)).toFloat() + b * 0.55f
             val target = ((db + 52f) / 46f).coerceIn(0f, 1f)
-            levels[b] = if (target > levels[b]) levels[b] + (target - levels[b]) * 0.65f else levels[b] + (target - levels[b]) * 0.18f
+            levels[b] = if (target > levels[b]) levels[b] + (target - levels[b]) * 0.88f else levels[b] + (target - levels[b]) * 0.33f
         }
     }
 

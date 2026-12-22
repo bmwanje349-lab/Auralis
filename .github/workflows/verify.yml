@@ -62,7 +62,7 @@ jobs:
       - name: Assemble Android player
         run: |
           java -version
-          /tmp/gradle-8.7/bin/gradle --no-daemon -p auralis assembleDebug assembleRelease testDebugUnitTest
+          /tmp/gradle-8.7/bin/gradle --no-daemon -p auralis assembleDebug assembleRelease assembleFast testDebugUnitTest
       - name: Verify APK and record build identity
         shell: bash
         run: |
@@ -71,6 +71,7 @@ jobs:
           RELEASE=auralis/app/build/outputs/apk/release/app-release-unsigned.apk
           test -s "$APK"
           test -s "$RELEASE"
+          test -s auralis/app/build/outputs/apk/fast/app-fast.apk
           sha256sum "$APK" "$RELEASE" | tee auralis/AURALIS-SHA256SUMS.txt
           cat > auralis/AURALIS-BUILD-INFO.txt <<INFO
           Auralis 2.1.0 with the online Music page
@@ -90,6 +91,7 @@ jobs:
           gh release create "$TAG" \
             auralis/app/build/outputs/apk/debug/app-debug.apk \
             auralis/app/build/outputs/apk/release/app-release-unsigned.apk \
+            auralis/app/build/outputs/apk/fast/app-fast.apk \
             auralis/AURALIS-BUILD-INFO.txt \
             auralis/AURALIS-SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \

@@ -51,6 +51,15 @@ android {
         }
     }
 
+    buildTypes {
+        // The build to use day to day: optimised like a release (not debuggable), signed like the debug build.
+        fast {
+            initWith release
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
