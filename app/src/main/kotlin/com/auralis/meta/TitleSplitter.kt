@@ -58,6 +58,40 @@ internal object TitleSplitter {
 
     private fun usable(text: String): Boolean = text.any { it.isLetterOrDigit() } && !LyricsMatch.isUnknown(text)
 
+    /** A name with no dash, such as "Artist_Title_official_video", as clean words. */
+    fun whole(title: String, fileName: String): String = tidy(prepare(title.ifBlank { fileName }))
+
+    private fun holds(words: List<String>, part: List<String>): Int =
+        if (part.isEmpty()) -1 else (0..words.size - part.size).firstOrNull { words.subList(it, it + part.size) == part } ?: -1
+
+    /** True when the name has both the hit's title and one of its artists, in separate words. */
+    fun names(text: String, hitTitle: String, hitArtist: String): Boolean {
+        val words = LyricsMatch.fold(text).split(' ')
+        val title = LyricsMatch.cleanTitle(hitTitle).base.split(' ').filter { it.isNotEmpty() }
+        val at = holds(words, title)
+        if (at < 0) return false
+        val rest = words.subList(0, at) + "|" + words.subList(at + title.size, words.size)
+        return LyricsMatch.artistNames(hitArtist).any { holds(rest, it.split(' ')) >= 0 }
+    }
+
+    /** Splits a dashless name where it starts or ends with an artist the library already has. */
+    fun byKnownArtist(title: String, fileName: String, artists: Collection<String>): Identity? {
+        val words = whole(title, fileName).split(' ').filter { it.isNotEmpty() }
+        for (artist in artists.sortedByDescending { it.length }) {
+            val wanted = LyricsMatch.fold(artist)
+            if (wanted.length < 4) continue
+            for (n in 1 until words.size) {
+                if (LyricsMatch.fold(words.take(n).joinToString(" ")) == wanted) {
+                    return Identity(words.drop(n).joinToString(" "), artist)
+                }
+                if (LyricsMatch.fold(words.takeLast(n).joinToString(" ")) == wanted) {
+                    return Identity(words.dropLast(n).joinToString(" "), artist)
+                }
+            }
+        }
+        return null
+    }
+
     /**
      * Readings of [title], or of [fileName] when the title has no dash, as "Artist - Title". The usual order
      * comes first; the reversed one ("Title - Artist") is second, so a lookup can tell which is right.

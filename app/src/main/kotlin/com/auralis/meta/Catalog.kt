@@ -60,6 +60,10 @@ internal class DeezerCatalog(private val http: HttpFetcher, private val base: St
     override val name = "Deezer"
 
     override fun search(artist: String, title: String): CatalogAnswer {
+        if (artist.isBlank()) {
+            val answer = http.get("$base/search?" + Urls.query("q" to plain(title), "limit" to "10"))
+            return if (answer.code == 200) parse(answer.body) else CatalogAnswer(emptyList(), true)
+        }
         val exact = http.get("$base/search?" + Urls.query("q" to "artist:\"${plain(artist)}\" track:\"${plain(title)}\"", "limit" to "10"))
         if (exact.code != 200) return CatalogAnswer(emptyList(), true)
         val first = parse(exact.body)

@@ -38,7 +38,7 @@ internal class MetaResolver(private val providers: List<CatalogProvider>, privat
     fun resolve(r: ResolveRequest): Resolution {
         val unknown = Names.isUnknownArtist(r.artist)
         val pairs = if (unknown) TitleSplitter.guesses(r.rawTitle, r.fileName) else listOf(SplitGuess(r.artist, r.rawTitle))
-        if (pairs.isEmpty()) return Resolution(null, null, false)
+        if (pairs.isEmpty()) return if (unknown) whole(r) else Resolution(null, null, false)
         var failed = false
         var answered = false
         // The lead artist alone is a second try, for songs credited to several people.
@@ -52,6 +52,36 @@ internal class MetaResolver(private val providers: List<CatalogProvider>, privat
                 val identity = if (unknown) identityOf(pair, found.hit) else null
                 // A song that matched but whose picture could not be fetched is retried later, not marked as having none.
                 return Resolution(identity, found.art, failed)
+            }
+        }
+        return Resolution(null, null, failed, failed && !answered)
+    }
+
+    /**
+     * No dash says where the artist ends, so the words are searched as they are. A result counts only if
+     * the name holds both its artist and its title and the length agrees.
+     */
+    private fun whole(r: ResolveRequest): Resolution {
+        val text = TitleSplitter.whole(r.rawTitle, r.fileName)
+        val words = text.split(' ').filter { it.isNotEmpty() }
+        val seconds = (r.durationMs + 500L) / 1000L
+        if (words.size < 2 || r.durationMs <= 0L) return Resolution(null, null, false)
+        var failed = false
+        var answered = false
+        for (query in listOf(text, words.take(3).joinToString(" "), words.take(2).joinToString(" ")).distinct()) {
+            for (provider in providers) {
+                if (provider.name == "MusicBrainz") continue
+                val answer = provider.search("", query)
+                if (answer.failed) {
+                    failed = true
+                    continue
+                }
+                answered = true
+                val hit = answer.hits
+                    .filter { kotlin.math.abs(it.durationSec - seconds) <= 4 && TitleSplitter.names(text, it.title, it.artist) }
+                    .minByOrNull { kotlin.math.abs(it.durationSec - seconds) } ?: continue
+                val art = if (r.needArt) hit.artUrls.firstNotNullOfOrNull { url -> images.get(url)?.takeIf { Images.looksLikeImage(it) } } else null
+                return Resolution(Identity(hit.title, hit.artist), art, failed)
             }
         }
         return Resolution(null, null, failed, failed && !answered)

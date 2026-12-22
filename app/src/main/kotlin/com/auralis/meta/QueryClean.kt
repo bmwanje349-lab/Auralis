@@ -23,7 +23,7 @@ internal object QueryClean {
 
     // Phrases that say where a file came from or how good it is. Removed wherever they stand.
     private val phrases = listOf(
-        "(?:(?:video|audio|clip|v[i\\u00ED]deo)\\s+)?(?:official|offical|oficial|officail)(?:\\s+(?:music|lyrics?|lyrical|full|hd|hq|4k|uhd|new|dance|visual|audio|video|" +
+        "(?:(?:video|audio|clip|v[i\\u00ED]deo)\\s+)?(?:official|offical|oficial|officail)(?:\\s+(?:4music|music|lyrics?|lyrical|full|hd|hq|4k|uhd|new|dance|visual|audio|video|" +
             "visuali[sz]er|visualiser|mv|clip|song|version|performance|channel|youtube|page))*",
         "(?:music|lyrics?|lyrical|hd|full)\\s+(?:video|clip)",
         "(?:video|audio|clip|v[i\\u00ED]deo)\\s+(?:oficial|officiel|ufficiale)",

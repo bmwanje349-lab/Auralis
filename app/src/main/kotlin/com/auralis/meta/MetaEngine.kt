@@ -124,11 +124,13 @@ internal object MetaEngine {
     /** The tracks as the listener should see them: an artist read from the title where the tags have none. */
     fun apply(context: Context, tracks: List<MusicTrack>): List<MusicTrack> {
         val s = storeOf(context.applicationContext)
+        val known = tracks.filterNot { Names.isUnknownArtist(it.artist) }.map { it.artist }.distinct()
         return tracks.map { t ->
             if (!Names.isUnknownArtist(t.artist)) {
                 t
             } else {
                 val patch = MetaRules.patch(t.title, t.artist, fileNameOf(t), s.get(keyOf(t)))
+                    ?: TitleSplitter.byKnownArtist(t.title, fileNameOf(t), known)
                 if (patch == null) t else t.copy(title = patch.title, artist = patch.artist)
             }
         }
@@ -166,7 +168,6 @@ internal object MetaEngine {
                 val key = keyOf(t)
                 if (key in queued) continue
                 if (!MetaRules.needsIdentity(t.artist, s.get(key), now, ID_RETRY_MS)) continue
-                if (TitleSplitter.guesses(t.title, fileNameOf(t)).isEmpty()) continue
                 background.addLast(Job(key, t, false))
                 queued.add(key)
                 added = true
