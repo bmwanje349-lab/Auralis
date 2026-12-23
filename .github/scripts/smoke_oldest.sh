@@ -4,6 +4,7 @@ set -euo pipefail
 SDK="${ANDROID_HOME}"
 TOOLS="$SDK/cmdline-tools/latest/bin"
 IMAGE="system-images;android-26;google_apis;x86"
+PKG="com.auralis.player"
 set +o pipefail
 yes | "$TOOLS/sdkmanager" --licenses >/dev/null
 set -o pipefail
@@ -20,15 +21,24 @@ for _ in $(seq 1 180); do
 done
 sleep 20
 adb install -r "$1"
-adb logcat -c
-adb shell am start -W -n com.auralis.player/com.auralis.MainActivity
+# The Android 8 emulator sometimes refuses this ("failed to clear the 'main' log").
+# Old lines do no harm: the app was not installed before now, so it cannot have crashed earlier.
+adb logcat -c || echo "Could not clear the old log, continuing"
+adb shell am start -W -n "$PKG/com.auralis.MainActivity" | tr -d '\r' | tee start.txt
 sleep 10
+pid="$(adb shell pidof "$PKG" | tr -d '\r')" || pid=""
 adb shell input keyevent KEYCODE_BACK
 sleep 5
 adb logcat -d > logcat.txt
 adb emu kill || true
-if grep -A20 "FATAL EXCEPTION\|Fatal signal" logcat.txt | grep -q com.auralis; then
-  grep -A30 "FATAL EXCEPTION\|Fatal signal" logcat.txt
+crash="$(grep -A30 "FATAL EXCEPTION\|Fatal signal" logcat.txt || true)"
+if grep -q "com\.auralis" <<<"$crash"; then
+  echo "$crash"
+  exit 1
+fi
+if grep -q "^Error" start.txt || [ -z "$pid" ]; then
+  echo "The app did not stay open on Android 8.0"
+  tail -n 100 logcat.txt
   exit 1
 fi
 echo "Opened on Android 8.0 with no crash"
