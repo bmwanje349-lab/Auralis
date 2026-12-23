@@ -13,8 +13,8 @@ namespace auralis {
  *
  * Muso's slider (0.0 to 1.0) scales a ten-band gain list, +5, +12, +9 and +3 dB at 31, 63, 125 and 250 Hz and
  * nothing above. Those ten numbers are not ten filters. Muso draws one curve from them: every frequency takes
- * the bands within one octave of it, weighted by a narrow Gaussian (sigma 0.32 octave), and the weighted
- * decibels are added. The curve becomes one linear-phase FIR filter of 4096 taps (8192 or 16384 at high sample
+ * the bands within one octave of it, weighted by a narrow Gaussian (sigma 0.40 octave), and the weighted
+ * decibels are added. The curve becomes one FIR filter with linear phase and a quarter-turn (-90 degree) shift, of 4096 taps (8192 or 16384 at high sample
  * rates, to keep the same resolution in hertz). This class builds that filter and runs it.
  *
  * A linear-phase filter is late by half its length. That delay is taken out here: output frame n is always
@@ -28,7 +28,7 @@ class BassTone {
 public:
     static constexpr std::size_t kBandCount = 10;
     static constexpr std::array<double, kBandCount> kBandMaxDb{5.0, 12.0, 9.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    static constexpr double kSigma = 0.32;
+    static constexpr double kSigma = 0.40;
     static constexpr double kMaxBandDb = 15.0;
     static constexpr std::size_t kBlock = 512;
     // Length of the blend between plain and filtered sound when the knob leaves or reaches zero.

@@ -10,6 +10,8 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 // Below this the slider counts as zero: nothing is audible and the stage can be skipped entirely.
 constexpr double kSilentAmount = 0.001;
+// The bin spacing of Muso's filter, which runs at 48 kHz with 4096 bins.
+constexpr double kMusoBinHz = 48000.0 / 4096.0;
 constexpr std::size_t kFftSize = 2 * BassTone::kBlock;
 // Frames remembered by the stage. More than the longest filter, its delay and a few chunks together.
 constexpr std::size_t kRing = 1u << 16;
@@ -99,14 +101,16 @@ void BassTone::fft(Complex* a, std::size_t n, bool inverse) const noexcept {
     }
 }
 
-// Muso's recipe: magnitude from the curve at every bin, a linear phase of -pi k (N-1)/N, inverse FFT.
+// Muso's recipe: each bin takes the mean of the curve's gain there and one Muso bin (48000 / 4096 Hz) higher,
+// with a phase of -pi k (N-1)/N - pi/2, then an inverse FFT.
 // The taps are then cut into blocks and each block is transformed, ready for the running convolution.
 void BassTone::design(std::vector<Complex>& spectra) noexcept {
     const std::size_t n = taps_;
     for (std::size_t k = 0; k <= n / 2; ++k) {
         const double f = static_cast<double>(k) * sampleRate_ / static_cast<double>(n);
-        const double magnitude = std::pow(10.0, curveDb(f, amount_) / 20.0);
-        const double phase = -kPi * static_cast<double>(k) * static_cast<double>(n - 1) / static_cast<double>(n);
+        const double magnitude = 0.5 * (std::pow(10.0, curveDb(f, amount_) / 20.0) +
+                                        std::pow(10.0, curveDb(f + kMusoBinHz, amount_) / 20.0));
+        const double phase = -kPi * static_cast<double>(k) * static_cast<double>(n - 1) / static_cast<double>(n) - kPi / 2.0;
         design_[k] = Complex(magnitude * std::cos(phase), magnitude * std::sin(phase));
     }
     design_[n / 2] = Complex(design_[n / 2].real(), 0.0);

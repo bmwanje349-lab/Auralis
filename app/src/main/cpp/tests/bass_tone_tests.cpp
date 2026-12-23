@@ -1,5 +1,5 @@
 // The Bass knob of the equalizer page is Muso's Bass Booster. These checks state what that means: Muso's curve,
-// its linear-phase FIR filter (compared with a plain sample-by-sample version of the same formulas), no shift in
+// its FIR filter (compared with a plain sample-by-sample version of the same formulas), no shift in
 // time, an exact pass-through at zero, and Muso's limiter behind it.
 #include "audio_engine.h"
 #include "bass_tone.h"
@@ -76,17 +76,20 @@ std::vector<float> stream(int rate, double amount, const std::vector<float>& x, 
 // Muso's taps written out directly from the formulas.
 std::vector<double> referenceTaps(int rate, double amount) {
     const std::size_t n = 4096;
-    std::vector<double> a(n / 2), h(n), cosine(2 * n);
-    for (std::size_t k = 0; k < n / 2; ++k)
-        a[k] = std::pow(10.0, BassTone::curveDb(static_cast<double>(k) * rate / n, amount) / 20.0);
-    // cos(2 pi k (i - (n - 1) / 2) / n) = cos(pi k (2i - n + 1) / n), and that repeats every 2n.
-    for (std::size_t j = 0; j < 2 * n; ++j) cosine[j] = std::cos(kPi * static_cast<double>(j) / n);
+    std::vector<double> a(n / 2 + 1), h(n), sine2n(2 * n);
+    const auto gain = [&](double hz) { return std::pow(10.0, BassTone::curveDb(hz, amount) / 20.0); };
+    for (std::size_t k = 0; k <= n / 2; ++k) {
+        const double f = static_cast<double>(k) * rate / n;
+        a[k] = 0.5 * (gain(f) + gain(f + 48000.0 / 4096.0));
+    }
+    // A quarter turn makes each cosine a sine: sin(pi k (2i - n + 1) / n), which repeats every 2n.
+    for (std::size_t j = 0; j < 2 * n; ++j) sine2n[j] = std::sin(kPi * static_cast<double>(j) / n);
     for (std::size_t i = 0; i < n; ++i) {
-        double sum = a[0];
+        double sum = (i % 2 == 0) ? a[n / 2] : -a[n / 2];
         for (std::size_t k = 1; k < n / 2; ++k) {
             const long long turns = static_cast<long long>(k) * (2 * static_cast<long long>(i) - static_cast<long long>(n) + 1);
             const long long m = static_cast<long long>(2 * n);
-            sum += 2.0 * a[k] * cosine[static_cast<std::size_t>(((turns % m) + m) % m)];
+            sum += 2.0 * a[k] * sine2n[static_cast<std::size_t>(((turns % m) + m) % m)];
         }
         h[i] = sum / n;
     }
@@ -150,20 +153,20 @@ int main() {
     // Muso's curve.
     {
         const double hz[4] = {32.0, 64.0, 128.0, 256.0}, db[4] = {5.0, 12.0, 9.0, 3.0};
-        const double edge = std::exp(-1.0 / (2.0 * 0.32 * 0.32));
+        const double edge = std::exp(-1.0 / (2.0 * 0.40 * 0.40));
         const double side[4] = {edge * 12.0, edge * 14.0, edge * 15.0, edge * 9.0};
         for (int i = 0; i < 4; ++i)
             check(std::fabs(BassTone::curveDb(hz[i], 1.0) - db[i] - side[i]) < 1.0e-6, "band gain at its centre", BassTone::curveDb(hz[i], 1.0));
         check(std::fabs(BassTone::curveDb(64.0, 0.5) - 0.5 * BassTone::curveDb(64.0, 1.0)) < 1.0e-9, "the knob scales the curve in dB");
-        const double between = std::exp(-0.25 / (2.0 * 0.32 * 0.32)) * 17.0;
+        const double between = std::exp(-0.25 / (2.0 * 0.40 * 0.40)) * 17.0;
         check(std::fabs(BassTone::curveDb(32.0 * std::sqrt(2.0), 1.0) - between) < 1.0e-6, "Muso's dip between 32 and 64 Hz", between);
         check(BassTone::curveDb(1000.0, 1.0) == 0.0 && BassTone::curveDb(8000.0, 1.0) == 0.0, "nothing from 1 kHz up");
     }
 
     const std::vector<double> taps = referenceTaps(48000, 1.0);
     {
-        const double hz[5] = {31.0, 63.0, 90.0, 125.0, 1000.0}, want[5] = {5.07, 12.04, 6.34, 8.95, 0.03};
-        for (int i = 0; i < 5; ++i)
+        const double hz[7] = {31.0, 45.0, 63.0, 90.0, 125.0, 180.0, 1000.0}, want[7] = {6.24, 9.82, 12.04, 9.51, 9.11, 5.22, 0.0};
+        for (int i = 0; i < 7; ++i)
             check(std::fabs(responseDb(taps, hz[i], 48000) - want[i]) < 0.05, "filter response in dB", responseDb(taps, hz[i], 48000));
     }
 
@@ -206,9 +209,10 @@ int main() {
         check(largestStep(y) < 0.01, "no click anywhere", largestStep(y));
         const double up = 20.0 * std::log10(rms(y, 32000, 38000) / rms(x, 32000, 38000));
         check(std::fabs(up - 12.04) < 0.1, "turned up mid-song: the full lift arrives", up);
-        double worst = 0.0;  // a filtered steady tone stays in phase with the plain one: no shift in time
-        for (std::size_t i = 32000; i < 38000; ++i) worst = std::max(worst, std::fabs(y[2 * i] - x[2 * i] * std::pow(10.0, up / 20.0)));
-        check(worst < 0.01, "and stays in time with the plain sound", worst);
+        double worst = 0.0;  // Muso's quarter turn (and half a sample), but no shift in time otherwise
+        for (std::size_t i = 32000; i < 38000; ++i) worst = std::max(worst, std::fabs(y[2 * i] - 0.1 * std::pow(10.0, up / 20.0) *
+                             std::sin(2.0 * kPi * 63.0 * (static_cast<double>(i) - 0.5) / 48000.0 - kPi / 2.0)));
+        check(worst < 0.01, "and keeps its timing, a quarter turn behind", worst);
     }
 
     // Muso's limiter.
