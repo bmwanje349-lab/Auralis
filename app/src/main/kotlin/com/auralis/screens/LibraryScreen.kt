@@ -96,7 +96,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private val searchTop by lazy { app.column { layoutParams = AbsListView.LayoutParams(MATCH, WRAP) } }
     private val found: TrackAdapter by lazy {
         TrackAdapter(app, onClick = { i ->
-            app.sheets.hideKeyboard(field)
+            app.stopTyping()
             rememberSearch(field.text.toString())
             app.play(found.tracks, i)
         },
@@ -488,7 +488,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             }
         })
         field.setOnEditorActionListener { _, _, _ ->
-            app.sheets.hideKeyboard(field)
+            app.stopTyping()
             rememberSearch(field.text.toString())
             true
         }
@@ -567,7 +567,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         found.submit(songs)
         if (songs.isEmpty()) searchTop.add(searchNote("No song on your phone matches that."))
         else searchTop.add(app.sectionTitle("Songs · ${songs.size}", "Play all") {
-            app.sheets.hideKeyboard(field)
+            app.stopTyping()
             app.play(songs, 0, false)
         })
     }

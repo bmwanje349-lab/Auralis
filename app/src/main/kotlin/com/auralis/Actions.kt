@@ -72,12 +72,12 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
         playlists.removeFromPlaylist(inPlaylist, track.id)
         listsChanged()
     })
-    items.add(MenuItem(R.drawable.ic_album, "Go to album") {
-        Library.data.albums.firstOrNull { g -> g.tracks.any { it.id == track.id } }?.let {
+    Library.data.albums.firstOrNull { g -> g.tracks.any { it.id == track.id } }?.let {
+        items.add(MenuItem(R.drawable.ic_album, "Go to album") {
             if (fromPlayer) closePlayer()
             openGroup(it, GroupKind.ALBUM)
-        }
-    })
+        })
+    }
     items.add(MenuItem(R.drawable.ic_artist, "Go to artist") {
         Library.data.artists.firstOrNull { it.key == track.artist }?.let {
             if (fromPlayer) closePlayer()
@@ -89,7 +89,7 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
     items.add(MenuItem(R.drawable.ic_bell, "Set as ringtone") { setRingtone(track) })
     items.add(MenuItem(R.drawable.ic_info, "Song details") { songDetails(track) })
     items.add(MenuItem(R.drawable.ic_delete, "Delete from phone", danger = true) { deleteTracks(listOf(track)) })
-    sheets.menu(track.title, "${track.artist} · ${track.album}", cover(track, 52, 12), items)
+    sheets.menu(track.title, artistAndAlbum(track.artist, track.album), cover(track, 52, 12), items)
 }
 
 internal fun MainActivity.groupMenu(group: TrackGroup, kind: GroupKind) {

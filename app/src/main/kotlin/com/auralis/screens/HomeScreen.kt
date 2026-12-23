@@ -143,12 +143,14 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         }
 
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
-        body.add(app.sectionTitle("Albums", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
-        body.add(app.strip(20, 14, albums.map { g ->
-            app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.ALBUM) }) {
-                app.openGroup(g, GroupKind.ALBUM)
-            }
-        }))
+        if (albums.isNotEmpty()) {
+            body.add(app.sectionTitle("Albums", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
+            body.add(app.strip(20, 14, albums.map { g ->
+                app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.ALBUM) }) {
+                    app.openGroup(g, GroupKind.ALBUM)
+                }
+            }))
+        }
 
         val artists = data.artists.sortedByDescending { it.tracks.size }.take(12)
         body.add(app.sectionTitle("Your artists", "All artists") { app.openLibrary(LibraryScreen.ARTISTS) })

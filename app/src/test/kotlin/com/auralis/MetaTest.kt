@@ -117,6 +117,15 @@ class MetaTest {
 
     // Which pictures belong to a song ------------------------------------------------------
 
+    @Test
+    fun appAndFolderNamesAreNeverAlbums() {
+        assertFalse(ArtRules.mayBeAlbum("WhatsApp Audio"))
+        assertFalse(ArtRules.mayBeAlbum("SnapTube Audio"))
+        assertFalse(ArtRules.mayBeAlbum("Unknown album"))
+        // A real album may sit in a folder of the same name.
+        assertTrue(ArtRules.mayBeAlbum("Made in Lagos"))
+    }
+
     @Test fun anAlbumNamedAfterTheFolderIsNotARealAlbum() {
         assertFalse(ArtRules.isRealAlbum("Download", "Download"))
         assertFalse(ArtRules.isRealAlbum("Downloads", "Songs"))

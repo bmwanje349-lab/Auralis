@@ -46,11 +46,8 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             onMore = { menuFor(it) }, onLong = { menuFor(it) })
     }
     private var headerSignature = ""
-    /** Set on coming back to a playlist that was left open; cleared once the list is on the playing song. */
+    /** Set on coming back to a page that was left open; cleared once the list is on the playing song. */
     private var seekPlaying = false
-
-    /** Playlists, the automatic ones included, stay open while the other tabs are visited. */
-    val isPlaylist get() = source is DetailSource.Playlist || source is DetailSource.Smart
 
     fun showPlayingSong() {
         seekPlaying = true

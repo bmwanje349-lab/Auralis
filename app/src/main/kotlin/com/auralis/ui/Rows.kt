@@ -147,7 +147,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         words.visibility = if (LyricsStore.has(context, track)) VISIBLE else GONE
         title.text = track.title
         title.setTextColor(if (current) Theme.c.accent else Theme.c.text)
-        subtitle.text = if (numbered) track.artist else "${track.artist} · ${track.album}"
+        subtitle.text = if (numbered) track.artist else artistAndAlbum(track.artist, track.album)
         time.text = if (track.durationMs > 0) formatTime(track.durationMs) else ""
         more.visibility = if (selected == null) VISIBLE else INVISIBLE
     }

@@ -40,7 +40,7 @@ class MainActivity : Activity() {
         const val TAB_DISCOVER = 3
         const val TAB_SOUND = 2
         private const val STATE_TAB = "tab"
-        private const val STATE_PLAYLIST = "playlist"
+        private const val STATE_OPEN = "open_pages"
         private const val STATE_SETTINGS = "settings"
         /** The first run looks at the icon this long before the permission is asked. */
         private const val SPLASH_FIRST_MS = 1_300L
@@ -95,8 +95,11 @@ class MainActivity : Activity() {
     /** Pages that are fading out; each one is taken off the screen when it is gone. */
     private val leaving = ArrayList<View>()
     private val stack = ArrayList<Screen>()
-    /** The playlist left open in the library while another tab is on show; null once it has been closed. */
-    private var keptPlaylist: DetailScreen? = null
+    /**
+     * The albums, artists, folders and playlists left open while another tab is on show, the one on top last.
+     * Library goes back to them; empty once they have been closed.
+     */
+    private var kept: List<DetailScreen> = emptyList()
     private val pending = ArrayList<(PlaybackService) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private var bound = false
@@ -195,9 +198,9 @@ class MainActivity : Activity() {
         val returning = prefs.welcomed
         if (hasAudioPermission()) prefs.welcomed = true
         tab = savedInstanceState?.getInt(STATE_TAB) ?: if (returning) TAB_LIBRARY else TAB_HOME
-        keptPlaylist = savedInstanceState?.getString(STATE_PLAYLIST)?.let { restoredPlaylist(it) }
-        // Closing a restored playlist lands on the list of playlists, as it did before.
-        if (keptPlaylist != null) (screenFor(TAB_LIBRARY) as LibraryScreen).showTab(LibraryScreen.PLAYLISTS)
+        kept = savedInstanceState?.getStringArrayList(STATE_OPEN).orEmpty().mapNotNull { restoredPage(it) }
+        // Closing a restored page lands on the part of the library it belongs to.
+        kept.firstOrNull()?.let { (screenFor(TAB_LIBRARY) as LibraryScreen).showTab(sectionOf(it)) }
         selectTab(tab)
         if (savedInstanceState?.getBoolean(STATE_SETTINGS) == true) openSettings()
         if (savedInstanceState == null) handleIntent(intent)
@@ -208,7 +211,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildWindow() {
-        root = FrameLayout(this).apply { setBackgroundColor(Theme.c.bg) }
+        root = FrameLayout(this).apply {
+            setBackgroundColor(Theme.c.bg)
+            // Somewhere for the focus to go when typing is over, see stopTyping().
+            isFocusableInTouchMode = true
+        }
         content = FrameLayout(this)
         mini = MiniPlayer(this)
         previewBar = PreviewBar(this)
@@ -422,9 +429,14 @@ class MainActivity : Activity() {
 
     internal fun selectTab(index: Int) {
         val from = tab
-        // Leaving the library keeps the playlist that is open there. Tapping Library while inside it closes it.
-        if (tab == TAB_LIBRARY && index != TAB_LIBRARY) keptPlaylist = openedPlaylist()
-        else if (tab == TAB_LIBRARY && stack.isNotEmpty()) keptPlaylist = null
+        // Leaving a tab keeps the pages open on it. Tapping Library while inside the library closes them.
+        val open = stack.filterIsInstance<DetailScreen>()
+        if (from == TAB_LIBRARY && index == TAB_LIBRARY) {
+            if (stack.isNotEmpty()) kept = emptyList()
+        } else if (index != from) {
+            if (open.isNotEmpty()) kept = open
+            else if (from == TAB_LIBRARY) kept = emptyList()
+        }
         tab = index
         stack.clear()
         styleNavigation()
@@ -433,15 +445,15 @@ class MainActivity : Activity() {
         if (index == TAB_SOUND && from != TAB_SOUND && service?.currentEntry() != null) {
             (screen as? SoundScreen)?.showTab(SOUND_EFFECTS)
         }
-        val kept = keptPlaylist
-        if (index == TAB_LIBRARY && kept != null) {
-            keptPlaylist = null
-            stack.add(kept)
-            kept.showPlayingSong()
-            present(kept, true)
+        if (index == TAB_LIBRARY && kept.isNotEmpty()) {
+            stack.addAll(kept)
+            kept = emptyList()
+            val top = stack.last() as DetailScreen
+            top.showPlayingSong()
+            present(top, true)
             return
         }
-        // With no playlist left open, the library opens on Songs, whatever was showing when it was left.
+        // With nothing left open, the library opens on Songs, whatever was showing when it was left.
         (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)
         present(screen, true)
     }
@@ -452,9 +464,6 @@ class MainActivity : Activity() {
         selectTab(TAB_SOUND)
     }
 
-    /** The playlist among the open pages; pages opened on top of it, such as an artist, are not kept. */
-    private fun openedPlaylist(): DetailScreen? = stack.filterIsInstance<DetailScreen>().lastOrNull { it.isPlaylist }
-
     internal fun push(screen: Screen) {
         stack.add(screen)
         present(screen, true)
@@ -462,7 +471,9 @@ class MainActivity : Activity() {
 
     internal fun pop() {
         if (stack.isEmpty()) return
-        stack.removeAt(stack.lastIndex)
+        val closed = stack.removeAt(stack.lastIndex)
+        // Closing the last open page leaves nothing for Library to go back to.
+        if (closed is DetailScreen && stack.none { it is DetailScreen }) kept = emptyList()
         present(stack.lastOrNull() ?: screenFor(tab), true)
     }
 
@@ -482,20 +493,31 @@ class MainActivity : Activity() {
     }
 
     internal fun openLibrary(section: Int) {
-        // Asking for one part of the library by name goes there, not back into a playlist.
-        keptPlaylist = null
+        // Asking for one part of the library by name goes there, not back into an open page.
+        stack.clear()
+        kept = emptyList()
         selectTab(TAB_LIBRARY)
         (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.showTab(section)
     }
 
     internal fun openLibrarySearch() {
-        keptPlaylist = null
+        stack.clear()
+        kept = emptyList()
         selectTab(TAB_LIBRARY)
         (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.openSearch()
     }
 
-    internal fun openNowPlaying() {
+    /**
+     * Puts the keyboard away and takes the focus off the search box. A box that keeps the focus gets its
+     * keyboard back when the app is reopened, even with the player on top of it.
+     */
+    internal fun stopTyping() {
         sheets.hideKeyboard(content)
+        if (currentFocus is android.widget.EditText) root.requestFocus()
+    }
+
+    internal fun openNowPlaying() {
+        stopTyping()
         nowPlaying.open()
         applyScreenOn()
     }
@@ -911,7 +933,8 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, tab)
-        outState.putString(STATE_PLAYLIST, (if (tab == TAB_LIBRARY) openedPlaylist() else keptPlaylist)?.let { playlistKey(it) })
+        val open = stack.filterIsInstance<DetailScreen>().ifEmpty { kept }
+        outState.putStringArrayList(STATE_OPEN, ArrayList(open.map { pageKey(it) }))
         outState.putBoolean(STATE_SETTINGS, stack.lastOrNull() is SettingsScreen)
     }
 
@@ -928,17 +951,30 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun playlistKey(screen: DetailScreen): String? = when (val s = screen.source) {
+    private fun pageKey(screen: DetailScreen): String = when (val s = screen.source) {
         is DetailSource.Playlist -> "P:" + s.name
         is DetailSource.Smart -> "S:" + s.list.name
-        is DetailSource.Group -> null
+        is DetailSource.Group -> "G:" + s.kind.name + ":" + s.key
     }
 
-    private fun restoredPlaylist(key: String): DetailScreen? {
-        val name = key.substring(2)
-        val source = if (key.startsWith("S:")) SmartList.values().firstOrNull { it.name == name }?.let { DetailSource.Smart(it) }
-        else name.takeIf { it in playlists.playlists() }?.let { DetailSource.Playlist(it) }
+    private fun restoredPage(saved: String): DetailScreen? {
+        val name = saved.substring(2)
+        val source = when (saved.first()) {
+            'S' -> SmartList.values().firstOrNull { it.name == name }?.let { DetailSource.Smart(it) }
+            'G' -> GroupKind.values().firstOrNull { it.name == name.substringBefore(':') }
+                ?.let { DetailSource.Group(it, name.substringAfter(':')) }
+            else -> name.takeIf { it in playlists.playlists() }?.let { DetailSource.Playlist(it) }
+        }
         return source?.let { DetailScreen(this, it) }
+    }
+
+    private fun sectionOf(screen: DetailScreen): Int = when (val s = screen.source) {
+        is DetailSource.Group -> when (s.kind) {
+            GroupKind.ALBUM -> LibraryScreen.ALBUMS
+            GroupKind.ARTIST -> LibraryScreen.ARTISTS
+            GroupKind.FOLDER -> LibraryScreen.FOLDERS
+        }
+        else -> LibraryScreen.PLAYLISTS
     }
 
     /** Android 12 and older. Newer phones use the callback registered in onCreate. */

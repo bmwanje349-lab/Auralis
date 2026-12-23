@@ -54,7 +54,8 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
     val byUri: Map<Uri, MusicTrack> = all.associateBy { it.uri }
 
     val albums: List<TrackGroup> by lazy {
-        tracks.groupBy { if (it.albumId > 0) "${it.albumId}" else it.album }.map { (key, list) ->
+        tracks.filterNot { Names.isUnknownAlbum(it.album) }
+            .groupBy { if (it.albumId > 0) "${it.albumId}" else it.album }.map { (key, list) ->
             val sorted = list.sortedWith(compareBy({ it.trackNumber }, { it.title.lowercase() }))
             val artists = list.map { it.artist }.distinct()
             TrackGroup(key, list[0].album, if (artists.size == 1) artists[0] else "Various artists", sorted)
@@ -62,8 +63,9 @@ internal class LibraryData(val all: List<MusicTrack>, val tracks: List<MusicTrac
     }
     val artists: List<TrackGroup> by lazy {
         tracks.groupBy { it.artist }.map { (name, list) ->
-            val albums = list.map { it.album }.distinct().size
-            TrackGroup(name, name, "${songCount(list.size)} · $albums ${if (albums == 1) "album" else "albums"}",
+            val albums = list.map { it.album }.filterNot { Names.isUnknownAlbum(it) }.distinct().size
+            val count = if (albums == 0) "" else " · $albums ${if (albums == 1) "album" else "albums"}"
+            TrackGroup(name, name, songCount(list.size) + count,
                 list.sortedWith(compareBy({ it.album.lowercase() }, { it.trackNumber }, { it.title.lowercase() })))
         }.sortedBy { nameKey(it.name) }
     }
@@ -231,7 +233,7 @@ internal object MediaLibraryRepository {
                     uri = ContentUris.withAppendedId(collection, key),
                     title = text(title).ifBlank { text(data).substringAfterLast('/').ifBlank { "Unknown title" } },
                     artist = text(artist).ifBlank { "Unknown artist" },
-                    album = text(album).ifBlank { "Unknown album" },
+                    album = text(album).ifBlank { UNKNOWN_ALBUM },
                     albumId = c.getLong(albumId),
                     durationMs = c.getLong(duration).coerceAtLeast(0L),
                     dateAddedSeconds = c.getLong(added).coerceAtLeast(0L),
@@ -244,7 +246,7 @@ internal object MediaLibraryRepository {
                 ))
             }
         } ?: throw IllegalStateException("The media library is unavailable")
-        return result
+        return AlbumNames.clean(context, result)
     }
 
     private fun legacyGenres(context: Context): Map<Long, String> = runCatching {
