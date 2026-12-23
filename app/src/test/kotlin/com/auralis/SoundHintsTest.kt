@@ -15,9 +15,9 @@ class SoundHintsTest {
         assertFalse(SoundHints.buttonBlinks(buttonTapped = true, widenerTouched = true))
     }
 
-    @Test fun theSoundButtonStaysLightGreenOnceTheWidenerHasBeenTouched() {
-        assertTrue(SoundHints.buttonStaysGreen(widenerTouched = true))
-        assertFalse(SoundHints.buttonStaysGreen(widenerTouched = false))
+    @Test fun bassBoostBlinksUntilItHasBeenTouched() {
+        assertTrue(SoundHints.bassBlinks(bassTouched = false))
+        assertFalse(SoundHints.bassBlinks(bassTouched = true))
     }
 
     @Test fun theStereoWidenerBlinksUntilItHasBeenTouchedWhateverTheSoundButtonDid() {

@@ -102,16 +102,13 @@ internal class NowPlaying(private val app: MainActivity) {
     }
 
     /**
-     * The sound button blinks light green until it has been tapped or the stereo widener has been touched. After the
-     * widener has been touched it stops blinking but stays light green; before that it rests in its usual colour.
+     * The sound button blinks light green until it has been tapped or the stereo widener has been touched, and then
+     * rests in the same colour as the buttons beside it.
      */
     private fun applySoundHint() {
         if (SoundHints.buttonBlinks(app.prefs.soundButtonTapped, app.prefs.wideHintDone)) soundBlink?.start()
         else soundBlink?.stop()
     }
-
-    private fun soundRestColor(): Int =
-        if (SoundHints.buttonStaysGreen(app.prefs.wideHintDone)) HINT_GREEN else Theme.c.muted
 
     fun close() {
         if (!isOpen) return
@@ -352,7 +349,7 @@ internal class NowPlaying(private val app: MainActivity) {
             halo.scaleY = halo.scaleX
             equalizer.scaleX = 1f + 0.1f * t
             equalizer.scaleY = equalizer.scaleX
-            equalizer.tint(if (t == 0f) soundRestColor() else blend(Theme.c.muted, HINT_GREEN, t))
+            equalizer.tint(if (t == 0f) Theme.c.muted else blend(Theme.c.muted, HINT_GREEN, t))
         }
         val queue = app.iconButton(R.drawable.ic_queue, "Queue", Theme.c.muted, 48, 23) { app.queueSheet() }
         val timerBox = FrameLayout(app).apply {

@@ -30,6 +30,10 @@ internal class Prefs(context: Context) {
     var soundButtonTapped: Boolean
         get() = flag("sound_button_tapped", false)
         set(v) = put("sound_button_tapped", v)
+    /** True once bass boost has been touched; until then it blinks light green on the Effects page. */
+    var bassHintDone: Boolean
+        get() = flag("bass_hint_done", false)
+        set(v) = put("bass_hint_done", v)
     /** True once the stereo widener has been touched; until then it blinks light green on the Effects page. */
     var wideHintDone: Boolean
         get() = flag("wide_hint_done", false)

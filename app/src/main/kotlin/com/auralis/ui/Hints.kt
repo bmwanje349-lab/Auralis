@@ -10,7 +10,8 @@ import android.widget.LinearLayout
 /** The light green that points at something the listener has not tried yet. */
 internal const val HINT_GREEN = 0xFF7DF5A8.toInt()
 
-/** When the two light-green hints blink: the sound button on the playback page, and the stereo widener on the Effects page. */
+/** When the light-green hints blink: the sound button on the playback page, and bass boost and the stereo widener on the
+ * Effects page. */
 internal object SoundHints {
     /**
      * The sound button blinks until it has been tapped once, and it also stops once the stereo widener has been touched,
@@ -18,8 +19,8 @@ internal object SoundHints {
      */
     fun buttonBlinks(buttonTapped: Boolean, widenerTouched: Boolean): Boolean = !buttonTapped && !widenerTouched
 
-    /** Once the stereo widener has been touched, the sound button no longer blinks but stays plain light green. */
-    fun buttonStaysGreen(widenerTouched: Boolean): Boolean = widenerTouched
+    /** Bass boost blinks until it has been touched once, the same as the stereo widener; each stops on its own. */
+    fun bassBlinks(bassTouched: Boolean): Boolean = !bassTouched
 
     /** The stereo widener blinks until it has been touched once, however the listener came to the Effects page. */
     fun widenerBlinks(widenerTouched: Boolean): Boolean = !widenerTouched

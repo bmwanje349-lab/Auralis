@@ -315,7 +315,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         val s = service.sound
 
         fun dial(title: String, on: Boolean, amount: Int, setOn: (Boolean) -> Unit, setAmount: (Int) -> Unit,
-                 part: SoundPart, blinks: Boolean = false): LinearLayout {
+                 part: SoundPart, blinks: Boolean = false, touched: () -> Unit = {}): LinearLayout {
             lateinit var knob: KnobView
             lateinit var toggle: ToggleView
             toggle = ToggleView(app, on) { value ->
@@ -345,10 +345,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             val shape = app.box(Theme.c.surface, 24, Theme.c.line)
             lateinit var blink: Blink
             val watched = TouchWatch(app) {
-                app.prefs.wideHintDone = true
                 blink.stop()
-                // The first touch of the blinking widener says what suits it; the message goes away by itself.
-                app.toast("Headphones recommended")
+                touched()
             }.apply {
                 orientation = LinearLayout.VERTICAL
                 background = shape
@@ -374,10 +372,15 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         }
         body.add(app.row {
             gravity = Gravity.TOP
-            add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS),
+            add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
+                blinks = SoundHints.bassBlinks(app.prefs.bassHintDone), touched = { app.prefs.bassHintDone = true }),
                 0, WRAP, 1f, right = 6)
             add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE,
-                blinks = SoundHints.widenerBlinks(app.prefs.wideHintDone)),
+                blinks = SoundHints.widenerBlinks(app.prefs.wideHintDone), touched = {
+                    app.prefs.wideHintDone = true
+                    // The first touch of the blinking widener says what suits it; the message goes away by itself.
+                    app.toast("Headphones recommended")
+                }),
                 0, WRAP, 1f, left = 6)
         })
 
