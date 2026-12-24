@@ -13,7 +13,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     private val body by lazy { app.column { setPadding(0, 0, 0, dp(20)) } }
     private var signature = ""
 
-    /** The covers on the shuffle card; they swing while music plays. */
+    /** The covers on the shuffle card; they are dealt while music plays. */
     private val swing = CoverSwing { app.isPlaying() && !app.nowPlayingOpen() }
 
     /** The search box in the page itself; null while the page has nothing to search. */
@@ -179,20 +179,20 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         }
         addView(View(app).apply { background = app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
-        // A little fan of covers from the listener's own music.
+        // A little fan of covers from the listener's own music, on a layer of its own under the words.
         swing.clear()
+        val deck = FrameLayout(app)
         covers.reversed().forEachIndexed { i, track ->
             val place = covers.size - 1 - i
-            val cover = app.cover(track, 92, 16).apply {
-                rotation = -8f + place * 11f
-                alpha = 1f - place * 0.18f
-            }
-            swing.add(cover, place, app.dpf(92f))
-            addView(cover, FrameLayout.LayoutParams(app.dp(92), app.dp(92), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = app.dp(22 + place * 30)
-                topMargin = app.dp(place * 4)
+            val cover = app.cover(track, 92, 16)
+            swing.add(cover, place)
+            // All laid out in the front place; the swing moves each one to its own.
+            deck.addView(cover, FrameLayout.LayoutParams(app.dp(92), app.dp(92), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = app.dp(22)
             })
         }
+        swing.apply()
+        addView(deck, FrameLayout.LayoutParams(MATCH, MATCH))
         addView(app.column {
             setPadding(dp(20), dp(18), dp(20), dp(18))
             add(app.text("Shuffle my music", 20f, Color.WHITE, 780, 2), dp(160), WRAP)
