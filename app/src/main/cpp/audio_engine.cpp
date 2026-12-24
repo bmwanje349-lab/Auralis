@@ -296,7 +296,7 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
             if (band.channel != 1) x[2 * i + 1] = static_cast<float>(band.right.process(x[2 * i + 1], band.coefficients));
         }
     }
-    // As in Muso, the limiter comes right after the equalizer and its bass curve. It does nothing while the Bass
+    // As in MBS, the limiter comes right after the equalizer and its bass curve. It does nothing while the Bass
     // knob is at zero.
     bassLimiter_.process(x, frames);
     // Bass Boost stays where it always was: after the equalizer, hearing the equalized signal. Its level-aware
