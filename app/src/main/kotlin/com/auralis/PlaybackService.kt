@@ -83,6 +83,11 @@ class PlaybackService : Service() {
     @Volatile private var speedClock: Pair<AudioTrack, SpeedClock>? = null
     // Added to the output buffer when the phone has run dry; kept for as long as the app lives.
     @Volatile private var extraBufferFrames = 0
+    private val budgetPhone by lazy {
+        val manager = getSystemService(android.app.ActivityManager::class.java)
+        val memory = android.app.ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        OutputRules.isBudgetPhone(manager.isLowRamDevice, memory.totalMem)
+    }
     @Volatile private var stopAtTrackEnd = false
     @Volatile private var failuresInRow = 0
     @Volatile private var inForeground = false
@@ -1000,7 +1005,7 @@ class PlaybackService : Service() {
     private fun resizeOutput(track: AudioTrack) {
         runCatching {
             val minBytes = AudioTrack.getMinBufferSize(track.sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
-            val frames = OutputRules.bufferFrames(track.sampleRate, minBytes, speed) + extraBufferFrames
+            val frames = OutputRules.bufferFrames(track.sampleRate, minBytes, speed, budgetPhone) + extraBufferFrames
             val set = track.setBufferSizeInFrames(frames)
             // Newer phones wait for this much before the first sound; it must not be more than the buffer holds.
             if (Build.VERSION.SDK_INT >= 31 && set > 0) track.setStartThresholdInFrames(set)

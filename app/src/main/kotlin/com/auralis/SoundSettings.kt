@@ -97,7 +97,21 @@ internal object GraphicEq {
     }
 
     /** Least squares over all the points at once (Gauss-Newton), the sliders themselves counting three times. */
-    fun fit(sliders: FloatArray, sampleRate: Int): DoubleArray {
+    // The same sliders are asked for again and again (each engine, each redraw), so the last answer is kept.
+    private var lastSliders = FloatArray(0)
+    private var lastRate = 0
+    private var lastGains = DoubleArray(0)
+
+    @Synchronized fun fit(sliders: FloatArray, sampleRate: Int): DoubleArray {
+        if (sampleRate != lastRate || !sliders.contentEquals(lastSliders)) {
+            lastGains = solve(sliders, sampleRate)
+            lastSliders = sliders.copyOf()
+            lastRate = sampleRate
+        }
+        return lastGains.copyOf()
+    }
+
+    private fun solve(sliders: FloatArray, sampleRate: Int): DoubleArray {
         val bands = SoundPresets.BAND_COUNT
         val gains = DoubleArray(bands) { sliders[it].toDouble() }
         if (sliders.all { it == 0f }) return gains

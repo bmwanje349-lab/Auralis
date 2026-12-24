@@ -92,6 +92,13 @@ class OutputRulesTest {
         assertEquals(3.0f, b.getFloat(24), 0.0f)
     }
 
+    @Test fun aBudgetPhoneKeepsMoreSoundReady() {
+        assertEquals(9_600, OutputRules.bufferFrames(48_000, 7_680, 1.0f, budgetPhone = true))
+        assertTrue(OutputRules.isBudgetPhone(false, 3_800_000_000L))
+        assertTrue(OutputRules.isBudgetPhone(true, 8_000_000_000L))
+        assertTrue(!OutputRules.isBudgetPhone(false, 5_700_000_000L))
+    }
+
     @Test fun theOutputBufferIsShortButNeverUnderWhatThePhoneNeeds() {
         assertEquals(3_840, OutputRules.bufferFrames(48_000, 7_680, 1.0f))
         assertEquals(7_680, OutputRules.bufferFrames(48_000, 7_680, 2.0f))

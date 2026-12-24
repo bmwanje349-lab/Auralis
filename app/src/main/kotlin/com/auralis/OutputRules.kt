@@ -21,11 +21,15 @@ internal object OutputRules {
     /**
      * How much of the output buffer is filled, in frames. What is in it already has its effects, so it is kept short:
      * 80 ms, or what the phone needs at least. Faster speeds use it up faster and get proportionally more.
+     * A budget phone gets 200 ms from the start: it can be busy for longer than 80 ms, which is heard as a stutter.
      */
-    fun bufferFrames(sampleRate: Int, minBytes: Int, speed: Float): Int {
-        val least = max((if (minBytes > 0) minBytes else 16_384) / BYTES_PER_FRAME, sampleRate * 2 / 25)
+    fun bufferFrames(sampleRate: Int, minBytes: Int, speed: Float, budgetPhone: Boolean = false): Int {
+        val least = max((if (minBytes > 0) minBytes else 16_384) / BYTES_PER_FRAME, if (budgetPhone) sampleRate / 5 else sampleRate * 2 / 25)
         return (least * max(1.0f, speed)).toInt()
     }
+
+    /** 4 GB of memory or less (which the system reports as a little under), or marked low-memory by its maker. */
+    fun isBudgetPhone(lowRam: Boolean, totalBytes: Long): Boolean = lowRam || totalBytes in 1..4_300_000_000L
 
     /** The rate to open the output at for a song decoded at [sourceRate]. */
     fun playableRate(sourceRate: Int): Int {
