@@ -143,6 +143,8 @@ internal class SoundState {
     var bassAmount = 65
     var wideOn = false
     var wideAmount = 50
+    var crossfeedOn = false
+    var crossfeedAmount = 60
     var boostDb = 0f
     var noDvcMb = -600          // MBS's default headroom
     var room = 0
@@ -158,6 +160,7 @@ internal class SoundState {
         .put("bassTone", bassTone.toDouble()).put("trebleTone", trebleTone.toDouble())
         .put("bassOn", bassOn).put("bassAmount", bassAmount)
         .put("stereoOn", wideOn).put("stereoWidth", wideAmount)
+        .put("crossfeedOn", crossfeedOn).put("crossfeedAmount", crossfeedAmount)
         .put("boostDb", boostDb.toDouble()).put("noDvcMb", noDvcMb).put("room", room).put("roomAmount", roomAmount)
         .put("balanceValue", balance).put("mono", mono).put("levelling", levelling)
         .put("bands", JSONArray().also { a ->
@@ -184,6 +187,8 @@ internal class SoundState {
             bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
             wideOn = o.optBoolean("stereoOn", false)
             wideAmount = o.optInt("stereoWidth", 50).coerceIn(0, 100)
+            crossfeedOn = o.optBoolean("crossfeedOn", false)
+            crossfeedAmount = o.optInt("crossfeedAmount", 60).coerceIn(0, 100)
             boostDb = o.optDouble("boostDb", 0.0).toFloat().coerceIn(0f, SoundPresets.MAX_BOOST_DB)
             noDvcMb = o.optInt("noDvcMb", -600).coerceIn(-1000, 0)
             room = o.optInt("room", 0).coerceIn(0, RoomPresets.names.lastIndex)
@@ -248,7 +253,10 @@ internal class SoundApplier {
         val all = part == SoundPart.ALL
         if (all || part == SoundPart.EQ) applyEq(engine, s)
         if (all || part == SoundPart.BASS) engine.setBassBoost(s.bassOn, s.bassAmount / 100.0)
-        if (all || part == SoundPart.WIDE) engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
+        if (all || part == SoundPart.WIDE) {
+            engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
+            engine.setCrossfeed(s.crossfeedOn, s.crossfeedAmount.toDouble())
+        }
         if (all || part == SoundPart.OUTPUT) {
             engine.setBalance(s.balance != 0, s.balance / 100.0)
             engine.setMono(s.mono)

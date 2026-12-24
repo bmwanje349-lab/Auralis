@@ -48,6 +48,11 @@ Java_com_auralis_NativeAudioEngine_nativeSetStereoWide(JNIEnv*, jclass, jlong ha
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
     if (p) p->setStereoWide(enabled == JNI_TRUE, percent);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeAudioEngine_nativeSetCrossfeed(JNIEnv*, jclass, jlong handle, jboolean enabled, jdouble percent) {
+    auto* p = reinterpret_cast<AudioPipeline*>(handle);
+    if (p) p->setCrossfeed(enabled == JNI_TRUE, percent);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_auralis_NativeAudioEngine_nativeSetEqBand(JNIEnv*, jclass, jlong handle, jint index, jboolean enabled,
                                                     jint type, jint frequency, jdouble q, jdouble gain, jint channel) {

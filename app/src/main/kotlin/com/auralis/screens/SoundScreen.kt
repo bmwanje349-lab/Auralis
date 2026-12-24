@@ -384,6 +384,31 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 0, WRAP, 1f, left = 6)
         })
 
+        // Crossfeed, for headphones
+        body.add(card {
+            val label = app.text("Amount ${s.crossfeedAmount}%", 13f, Theme.c.muted, 600)
+            val toggle = ToggleView(app, s.crossfeedOn) {
+                s.crossfeedOn = it
+                service.soundChanged(SoundPart.WIDE)
+            }
+            add(app.row {
+                add(app.text("Headphone crossfeed", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(toggle, WRAP, WRAP)
+            })
+            add(app.text("Lets each ear hear a little of the other side's low notes, like speakers do. " +
+                "Easier on the ears over long listening.", 12.5f, Theme.c.muted), top = 6)
+            add(label, top = 12)
+            add(SliderView(app, 0, 100, s.crossfeedAmount, { v ->
+                s.crossfeedAmount = v
+                label.text = "Amount $v%"
+                if (!toggle.checked) {
+                    toggle.set(true)
+                    s.crossfeedOn = true
+                }
+                service.soundChanged(SoundPart.WIDE)
+            }), top = 2)
+        }, top = 12)
+
         // No-DVC headroom: 0.5 dB steps from -10 dB to 0 dB
         val headLabel = app.text("", 14f, Theme.c.accent, 700)
         fun headText() { headLabel.text = "%.1f dB".format(s.noDvcMb / 100f) }

@@ -170,12 +170,14 @@ private:
 };
 
 // ---------------------------------------------------------------- the assembled engine
-// Order: track gain -> EQ -> plugins -> master -> StereoWide -> Mono -> Balance -> Limiter.
+// Order: track gain -> EQ -> plugins -> master -> StereoWide -> Crossfeed -> Mono -> Balance -> Limiter.
 // Plugins -> master -> DSPI stages is recovered; where track gain and EQ sit is a [CHOICE].
 // Not thread safe: change settings between process() calls.
 class Engine {
 public:
-    explicit Engine(int sampleRate) noexcept : eq_(sampleRate) { refreshBorder(); }
+    explicit Engine(int sampleRate) noexcept : eq_(sampleRate), sampleRate_(sampleRate > 0 ? sampleRate : 44100) {
+        refreshBorder();
+    }
 
     void setReplayGain(int type, int source, int defaultGainMb, int preampMb) noexcept;
     void setTrackTags(int slot, const auralis::ReplayGainMetadata& tags, bool instant) noexcept;
@@ -189,6 +191,7 @@ public:
     void setLimiterMode(LimiterMode mode) noexcept { limiterMode_ = mode; }
 
     auralis::StereoWide& stereoWide() noexcept { return wide_; }
+    auralis::Crossfeed& crossfeed() noexcept { return feed_; }
     auralis::Mono& mono() noexcept { return mono_; }
     auralis::Balance& balance() noexcept { return balance_; }
     PluginGraph& plugins() noexcept { return plugins_; }
@@ -203,9 +206,16 @@ public:
 private:
     void refreshBorder() noexcept;
     void applySpatial(float* audio, std::size_t frames) noexcept;
+    // Filter memory of the widener and the crossfeed, both of which work on the difference between the channels.
+    struct SideState {
+        float shelf1 = 0.0f, shelf2 = 0.0f, feed = 0.0f;
+    };
+    void widen(const auralis::StereoWide& wide, SideState& state, float* audio, std::size_t frames) const noexcept;
+    void crossfeed(const auralis::Crossfeed& feed, SideState& state, float* audio, std::size_t frames) const noexcept;
     // The width, mono and balance settings the last block was heard with, and room to blend to new ones.
     static constexpr std::size_t kBlendFrames = 1024;
     auralis::StereoWide heardWide_{};
+    auralis::Crossfeed heardFeed_{};
     auralis::Mono heardMono_{};
     auralis::Balance heardBalance_{};
     std::array<float, kBlendFrames * 2> blend_{};
@@ -216,6 +226,9 @@ private:
     PluginGraph plugins_{};
     auralis::ReplayGain replayGain_{};  // [VERIFIED] applied-millibel policy
     auralis::StereoWide wide_{};
+    auralis::Crossfeed feed_{};
+    SideState side_{};
+    int sampleRate_;
     auralis::Mono mono_{};
     auralis::Balance balance_{};
     Limiter limiter_{};

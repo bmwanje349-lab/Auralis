@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -244,7 +245,54 @@ static void wholeEngine() {
     CHECK(x == ref);
 }
 
+// A steady tone on the left and `rightShare` of it on the right; returns each channel's level once settled.
+std::pair<double, double> levels(Engine& e, double hz, double rightShare) {
+    std::vector<float> x(2 * 1024);
+    double left = 0.0, right = 0.0;
+    for (int block = 0; block < 40; ++block) {
+        for (int i = 0; i < 1024; ++i) {
+            const double v = 0.25 * std::sin(2.0 * 3.14159265358979 * hz * (block * 1024 + i) / 48000.0);
+            x[2 * i] = static_cast<float>(v);
+            x[2 * i + 1] = static_cast<float>(v * rightShare);
+        }
+        e.process(x.data(), 1024);
+        if (block < 20) continue;
+        for (int i = 0; i < 1024; ++i) {
+            left = std::max(left, static_cast<double>(std::fabs(x[2 * i])));
+            right = std::max(right, static_cast<double>(std::fabs(x[2 * i + 1])));
+        }
+    }
+    return {left / 0.25, right / 0.25};
+}
+
+void widenerAndCrossfeed() {
+    auto engine = [](bool wide, bool feed) {
+        Engine e(48000);
+        e.setNoDvcMb(0);
+        e.stereoWide().configure(wide, 100);
+        e.crossfeed().configure(feed, 100);
+        return e;
+    };
+    // Full width is 3x the difference between the channels: -L/+L measures it directly.
+    Engine low = engine(true, false), mid = engine(true, false), high = engine(true, false);
+    const double at40 = levels(low, 40, -1).first, at200 = levels(mid, 200, -1).first, at2k = levels(high, 2000, -1).first;
+    std::printf("widener side gain: 40 Hz %.3f, 200 Hz %.3f, 2 kHz %.3f\n", at40, at200, at2k);
+    CHECK(at40 < 1.06);
+    CHECK(at200 > 1.5 && at200 < 2.0);
+    CHECK(at2k > 2.95 && at2k < 3.05);
+    Engine centre = engine(true, true);
+    CHECK(std::fabs(levels(centre, 60, 1).first - 1.0) < 1e-5);  // the centre passes unchanged
+
+    Engine bass = engine(false, true), treble = engine(false, true);
+    const auto lowPair = levels(bass, 60, 0), highPair = levels(treble, 7300, 0);
+    std::printf("crossfeed, left only: 60 Hz L %.3f R %.3f, 7.3 kHz L %.3f R %.3f\n", lowPair.first, lowPair.second,
+                highPair.first, highPair.second);
+    CHECK(lowPair.second > 0.33 && lowPair.second < 0.37 && lowPair.first > 0.63 && lowPair.first < 0.67);
+    CHECK(highPair.second < 0.05 && highPair.first > 0.95);
+}
+
 int main() {
+    widenerAndCrossfeed();
     constants();
     master();
     ramp();

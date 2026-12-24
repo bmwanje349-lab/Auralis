@@ -32,6 +32,7 @@ internal class NativeAudioEngine(val sampleRate: Int) : AutoCloseable {
     // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
     @Synchronized fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
     @Synchronized fun setStereoWide(enabled: Boolean, sliderPercent: Double) = nativeSetStereoWide(handle, enabled, sliderPercent)
+    @Synchronized fun setCrossfeed(enabled: Boolean, sliderPercent: Double) = nativeSetCrossfeed(handle, enabled, sliderPercent)
     @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
     @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
     @Synchronized fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
@@ -80,6 +81,7 @@ internal class NativeAudioEngine(val sampleRate: Int) : AutoCloseable {
         @JvmStatic private external fun nativeFlushTail(handle: Long): Int
         @JvmStatic private external fun nativeDequeueOutput(handle: Long, buffer: ByteBuffer, capacityFrames: Int): Int
         @JvmStatic private external fun nativeSetStereoWide(handle: Long, enabled: Boolean, sliderPercent: Double)
+        @JvmStatic private external fun nativeSetCrossfeed(handle: Long, enabled: Boolean, sliderPercent: Double)
         @JvmStatic private external fun nativeSetBalance(handle: Long, enabled: Boolean, normalized: Double)
         @JvmStatic private external fun nativeSetBassBoost(handle: Long, enabled: Boolean, amount: Double)
         @JvmStatic private external fun nativeSetBassTone(handle: Long, enabled: Boolean, amount: Double)

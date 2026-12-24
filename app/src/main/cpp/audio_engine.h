@@ -97,6 +97,7 @@ public:
     // MBS stores the normalized width gain in its native Float32 context.
     // Return double for the public diagnostic API without changing that storage precision.
     double sideGain() const noexcept { return static_cast<double>(sideGain_); }
+    bool active() const noexcept { return enabled_ && widthActive_; }
     bool sameAs(const StereoWide& o) const noexcept {
         const bool on = enabled_ && widthActive_, otherOn = o.enabled_ && o.widthActive_;
         return on == otherOn && (!on || sideGain_ == o.sideGain_);
@@ -107,6 +108,18 @@ private:
     // normalized width is not exactly zero, even if g = fma(2,p,1) rounds to 1.0f.
     bool widthActive_ = false;
     float sideGain_ = 1.0f;
+};
+
+// Headphone crossfeed: a little of each side's low notes reaches the other ear, as with speakers in a room.
+// Only the difference between the channels is touched, so anything in the centre passes unchanged.
+class Crossfeed {
+public:
+    void configure(bool enabled, double sliderPercent) noexcept;
+    bool active() const noexcept { return amount_ > 0.0f; }
+    float amount() const noexcept { return amount_; }
+    bool sameAs(const Crossfeed& o) const noexcept { return amount_ == o.amount_; }
+private:
+    float amount_ = 0.0f;  // share of the opposite channel's low notes, 0 when off
 };
 
 // Native DSPI Balance: positive values attenuate left, negative values attenuate right.
@@ -146,6 +159,7 @@ public:
     void setNoDvcMb(int millibels) noexcept;
     void setLimiter(bool enabled) noexcept;
     void setStereoWide(bool enabled, double sliderPercent) noexcept;
+    void setCrossfeed(bool enabled, double sliderPercent) noexcept;
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
@@ -246,6 +260,7 @@ public:
     bool inputEmpty() const noexcept { return input_.empty(); }
     // UI/configuration thread publishes commands; the DSP thread applies them between blocks.
     void setStereoWide(bool enabled, double percent) noexcept;
+    void setCrossfeed(bool enabled, double percent) noexcept;
     void setBalance(bool enabled, double normalized) noexcept;
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;

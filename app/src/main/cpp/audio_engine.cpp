@@ -95,6 +95,12 @@ void StereoWide::configure(bool enabled, double sliderPercent) noexcept {
     sideGain_ = std::fma(2.0f, normalized, 1.0f);
     widthActive_ = normalized != 0.0f;
 }
+void Crossfeed::configure(bool enabled, double sliderPercent) noexcept {
+    const float percent = static_cast<float>(sliderPercent);
+    const float normalized = std::isnan(percent) ? 0.0f : std::max(0.0f, std::min(percent / 100.0f, 1.0f));
+    amount_ = enabled ? 0.36f * normalized : 0.0f;
+}
+
 void StereoWide::process(float* x, std::size_t frames) const noexcept {
     if (!enabled_ || !widthActive_ || x == nullptr) return;
     const float g = sideGain_;
@@ -176,6 +182,7 @@ void AuralisDsp::setBassTone(bool enabled, double amount) noexcept {
     eqMatchDirty_ = true;
 }
 void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
+void AuralisDsp::setCrossfeed(bool enabled, double percent) noexcept { engine_->crossfeed().configure(enabled, percent); }
 void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
 void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
 void AuralisDsp::setReverbEnabled(bool enabled) noexcept { reverb_.setEnabled(enabled); }
@@ -406,6 +413,9 @@ bool AudioPipeline::publish(const ControlCommand& c) noexcept {
 void AudioPipeline::setStereoWide(bool enabled, double percent) noexcept {
     ControlCommand c{}; c.kind = 1; c.b0 = enabled; c.d0 = percent; (void)publish(c);
 }
+void AudioPipeline::setCrossfeed(bool enabled, double percent) noexcept {
+    ControlCommand c{}; c.kind = 16; c.b0 = enabled; c.d0 = percent; (void)publish(c);
+}
 void AudioPipeline::setBalance(bool enabled, double normalized) noexcept {
     ControlCommand c{}; c.kind = 3; c.b0 = enabled; c.d0 = normalized; (void)publish(c);
 }
@@ -464,6 +474,7 @@ void AudioPipeline::applyPendingControls() noexcept {
         controlTail_.store(tail + 1, std::memory_order_release);
         if (c.kind == 1) dsp_.setStereoWide(c.b0, c.d0);
         else if (c.kind == 2) (void)dsp_.setEqBand(c.i0, c.b0, c.i1, c.i2, c.d0, c.d1, c.i3);
+        else if (c.kind == 16) dsp_.setCrossfeed(c.b0, c.d0);
         else if (c.kind == 3) dsp_.setBalance(c.b0, c.d0);
         else if (c.kind == 4) dsp_.setMono(c.b0);
         else if (c.kind == 6) dsp_.setReverbEnabled(c.b0);
