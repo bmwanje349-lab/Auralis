@@ -40,6 +40,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var topBar: LinearLayout
     private lateinit var fade: View
     private lateinit var scroller: FastScroller
+    private lateinit var pull: PullRefresh
+    private lateinit var actions: LinearLayout
+    /** What the line under the buttons says while a pull-down scan runs and just after; null shows the song count. */
+    private var scanNote: String? = null
+    private val clearNote = Runnable {
+        scanNote = null
+        if (tab == SONGS && !searching) refresh()
+    }
     private var edgeOn = false
     /** The page on show. Kept here because the scroll listener fires the moment it is attached, while the page is still being built. */
     private var shownPage: View? = null
@@ -153,12 +161,82 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             // Once the handle is used, the list is the listener's and is not moved for them.
             onGrab = { seekPlaying = false }
         }
-        add(FrameLayout(app).apply {
+        pull = PullRefresh(app).apply {
             addView(content, FrameLayout.LayoutParams(MATCH, MATCH))
+            canPull = { atTop() }
+            onPull = { p -> if (tab == SONGS) dimActions(p) }
+            onRefresh = { pulled() }
+        }
+        add(FrameLayout(app).apply {
+            addView(pull, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
             addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
         }, MATCH, 0, 1f)
         showTab(tab)
+    }
+
+    private fun atTop(): Boolean {
+        if (searching || selectionBar.visibility == View.VISIBLE || !app.hasAudioPermission() || !Library.scanned) return false
+        return when (val page = shownPage) {
+            null -> false
+            is AbsListView -> !page.canScrollList(-1)
+            else -> !page.canScrollVertically(-1)
+        }
+    }
+
+    private fun dimActions(progress: Float) {
+        if (!::actions.isInitialized) return
+        actions.alpha = 1f - progress
+        actions.scaleX = 1f - 0.08f * progress
+        actions.scaleY = actions.scaleX
+    }
+
+    private fun pulled() {
+        val started = android.os.SystemClock.uptimeMillis()
+        if (::actions.isInitialized) {
+            // Invisible, not gone: the list keeps its place, and a hidden button cannot be pressed.
+            actions.animate().cancel()
+            actions.animate().alpha(0f).setDuration(120).withEndAction { actions.visibility = View.INVISIBLE }.start()
+        }
+        note("Looking for new songs…")
+        app.pullScan { added ->
+            // A quick scan still turns long enough to be seen.
+            val wait = (900L - (android.os.SystemClock.uptimeMillis() - started)).coerceAtLeast(0L)
+            pull.postDelayed({
+                pull.finish { showActions() }
+                note(when (added) {
+                    0 -> "You're up to date"
+                    1 -> "1 new song added"
+                    else -> "$added new songs added"
+                })
+                pull.postDelayed(clearNote, 2_500L)
+            }, wait)
+        }
+    }
+
+    private fun note(text: String) {
+        pull.removeCallbacks(clearNote)
+        scanNote = text
+        if (::songCountLabel.isInitialized) songCountLabel.text = text
+    }
+
+    /** Play all and Shuffle come back one after the other. */
+    private fun showActions() {
+        if (!::actions.isInitialized) return
+        actions.animate().cancel()
+        actions.visibility = View.VISIBLE
+        actions.alpha = 1f
+        actions.scaleX = 1f
+        actions.scaleY = 1f
+        for (i in 0 until actions.childCount) {
+            val button = actions.getChildAt(i)
+            button.animate().cancel()
+            button.alpha = 0f
+            button.scaleX = 0.8f
+            button.scaleY = 0.8f
+            button.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(i * 70L).setDuration(260)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
+        }
     }
 
     private val edgeListener = object : AbsListView.OnScrollListener {
@@ -375,7 +453,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                     })
                 } else songs.notifyDataSetChanged()
                 songList
-                songCountLabel.text = if (data.tracks.isEmpty()) emptyText() else songCount(data.tracks.size)
+                songCountLabel.text = scanNote ?: if (data.tracks.isEmpty()) emptyText() else songCount(data.tracks.size)
                 sortLabel.text = SORTS[sort]
                 showPlaying()
             }
@@ -437,12 +515,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         sortLabel = app.text("", 13f, Theme.c.text, 600, 1)
         val bar = app.column {
             layoutParams = AbsListView.LayoutParams(MATCH, WRAP)
-            add(app.row {
+            actions = app.row {
                 add(app.pillButton("Play all", R.drawable.ic_play, false) {
                     if (songs.tracks.isNotEmpty()) app.play(songs.tracks, 0, false)
                 }, 0, WRAP, 1f, right = 5)
                 add(app.pillButton("Shuffle", R.drawable.ic_shuffle, true) { app.shuffle(songs.tracks) }, 0, WRAP, 1f, left = 5)
-            }, left = 20, right = 20, top = 4)
+            }
+            add(actions, left = 20, right = 20, top = 4)
             add(app.row {
                 add(songCountLabel, 0, WRAP, 1f)
                 add(app.row {

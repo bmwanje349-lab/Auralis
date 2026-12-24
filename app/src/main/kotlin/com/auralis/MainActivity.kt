@@ -750,7 +750,7 @@ class MainActivity : Activity() {
             if (byListener) requestAudioPermission()
             return
         }
-        if (byListener) SongFinder.look(this, true, asked = true)
+        if (byListener) SongFinder.look(this, true, byHand = true)
         val first = !Library.scanned
         Library.refresh(this) { changed ->
             if (isDestroyed) return@refresh
@@ -763,6 +763,26 @@ class MainActivity : Activity() {
             if (byListener) toast("${songCount(Library.data.tracks.size)} in your library")
             runDemo()
         }
+    }
+
+    /** The pull-down scan: looks for new files first, then reads the library. [done] gets the number of new songs. */
+    internal fun pullScan(done: (Int) -> Unit) {
+        val before = Library.data.tracks.mapTo(HashSet()) { it.id }
+        var read = false
+        val reload = Runnable {
+            if (read || isDestroyed) return@Runnable
+            read = true
+            Library.refresh(this) { changed ->
+                if (isDestroyed) return@refresh
+                if (changed) {
+                    listsChanged()
+                    mini.update()
+                }
+                done(Library.data.tracks.count { it.id !in before })
+            }
+        }
+        SongFinder.look(this, true, byHand = true) { main.post(reload) }
+        main.postDelayed(reload, 8_000L)  // a very long system scan finishes in the background
     }
 
     internal fun openFile() = pickDocument("audio/*", REQUEST_OPEN)

@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Finds songs that are on the phone but not yet in its media library (some downloaders, Bluetooth and file
@@ -40,25 +41,38 @@ internal object SongFinder {
     }
 
     /** [fresh] is for coming back to the app, when folders are more likely to have changed. */
-    fun look(context: Context, fresh: Boolean, asked: Boolean = false) {
+    fun look(context: Context, fresh: Boolean, byHand: Boolean = false, done: () -> Unit = {}) {
         val app = context.applicationContext
-        if (!queued.compareAndSet(false, true)) return
+        // A scan the listener asked for always runs, after any that is already going.
+        if (!byHand && !queued.compareAndSet(false, true)) return
         executor.execute {
             try {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= 30) askSystem(app, fresh, asked) else search(app, fresh)
-                }
+                val scanning = runCatching {
+                    if (Build.VERSION.SDK_INT >= 30) askSystem(app, fresh, byHand, done)
+                    else search(app, fresh, byHand, done)
+                }.getOrDefault(false)
+                if (!scanning) done()
             } finally {
-                queued.set(false)
+                if (!byHand) queued.set(false)
             }
         }
+    }
+
+    /** Has Android index [paths]; [done] runs when it has been through all of them. */
+    private fun scan(app: Context, paths: List<String>, done: () -> Unit): Boolean {
+        if (paths.isEmpty()) return false
+        val left = AtomicInteger(paths.size)
+        MediaScannerConnection.scanFile(app, paths.toTypedArray(), null) { _, _ ->
+            if (left.decrementAndGet() == 0) done()
+        }
+        return true
     }
 
     /**
      * All of shared storage on opening or coming back (at most once a minute), and in between only Music and
      * Download, where new songs usually land. [now] is the "Scan for new music" button.
      */
-    private fun askSystem(app: Context, fresh: Boolean, now: Boolean) {
+    private fun askSystem(app: Context, fresh: Boolean, now: Boolean, done: () -> Unit): Boolean {
         val time = SystemClock.elapsedRealtime()
         val folders = when {
             now || (fresh && (scannedAllAt == 0L || time - scannedAllAt > 60_000L)) -> {
@@ -71,9 +85,9 @@ internal object SongFinder {
                 listOf(Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS)
                     .map { Environment.getExternalStoragePublicDirectory(it) }
             }
-            else -> return
+            else -> return false
         }
-        MediaScannerConnection.scanFile(app, folders.map { it.path }.toTypedArray(), null, null)
+        return scan(app, folders.map { it.path }, done)
     }
 
     /** The phone's own storage and any SD card. */
@@ -84,10 +98,10 @@ internal object SongFinder {
         return (listOf(Environment.getExternalStorageDirectory()) + cards).distinct()
     }
 
-    private fun search(app: Context, fresh: Boolean) {
+    private fun search(app: Context, fresh: Boolean, byHand: Boolean, done: () -> Unit): Boolean {
         // Some SD cards do not change a folder's date when a file is added, so now and then list everything.
         val now = SystemClock.elapsedRealtime()
-        if (walkedAllAt == 0L || now - walkedAllAt > if (fresh) 30_000L else 120_000L) {
+        if (byHand || walkedAllAt == 0L || now - walkedAllAt > if (fresh) 30_000L else 120_000L) {
             folders.clear()
             walkedAllAt = now
         }
@@ -131,7 +145,7 @@ internal object SongFinder {
             if (settled) folders[dir.path] = Folder(modified, children) else folders.remove(dir.path)
             waiting.addAll(children)
         }
-        if (found.isNotEmpty()) MediaScannerConnection.scanFile(app, found.toTypedArray(), null, null)
+        return scan(app, found, done)
     }
 
     /** Path and size of every audio file Android already lists. */
