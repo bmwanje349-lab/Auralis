@@ -6,12 +6,20 @@ import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import java.util.Calendar
 
 internal class HomeScreen(app: MainActivity) : Screen(app) {
     private val body by lazy { app.column { setPadding(0, 0, 0, dp(20)) } }
     private var signature = ""
+
+    // The parts that change while the page stays: only they are touched, so the rest is not built again.
+    private var greetingLabel: TextView? = null
+    private var favouritesLabel: TextView? = null
+    private var recentBox: LinearLayout? = null
+    private var recentShown = ""
 
     /** The covers on the shuffle card; they are dealt while music plays. */
     private val swing = CoverSwing { app.isPlaying() && !app.nowPlayingOpen() }
@@ -98,18 +106,23 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
     override fun refresh() {
         val data = Library.data
-        val recent = PlayHistory.recentTracks(app, data).take(12)
-        val next = "${app.hasAudioPermission()}|${Library.scanned}|${System.identityHashCode(data)}|" +
-            "${recent.joinToString { it.id.toString() }}|${greeting()}"
-        if (next == signature) return
+        val next = "${app.hasAudioPermission()}|${Library.scanned}|${System.identityHashCode(data)}"
+        if (next == signature) {
+            update(data)
+            return
+        }
         signature = next
         body.removeAllViews()
         search = null
+        greetingLabel = null
+        favouritesLabel = null
+        recentBox = null
+        recentShown = ""
 
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
-                add(app.text(greeting(), 13f, Theme.c.muted, 600))
+                add(app.text(greeting(), 13f, Theme.c.muted, 600).also { greetingLabel = it })
                 add(app.text("MBS Player", 30f, Theme.c.text, 760), top = 4)
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
@@ -138,18 +151,18 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
         body.add(hero(data), MATCH, WRAP, left = 20, right = 20, top = 16)
 
-        val favourites = app.playlists.favourites().count { it in data.byId }
+        val favourites = favouriteCount(data)
         body.add(app.row {
-            add(tile(SmartList.FAVOURITES, "Favourites", songCount(favourites)), 0, app.dp(112), 1f, right = 5)
+            val liked = tile(SmartList.FAVOURITES, "Favourites", songCount(favourites))
+            favouritesLabel = liked.getChildAt(liked.childCount - 1) as TextView
+            add(liked, 0, app.dp(112), 1f, right = 5)
             add(tile(SmartList.MOST_PLAYED, "Most played", "Your top songs"), 0, app.dp(112), 1f, left = 5, right = 5)
             add(tile(SmartList.RECENTLY_ADDED, "Just added", "Newest first"), 0, app.dp(112), 1f, left = 5)
         }, left = 20, right = 20, top = 10)
 
-        if (recent.isNotEmpty()) {
-            body.add(app.sectionTitle("Jump back in", "See all") { app.openSmartList(SmartList.RECENTLY_PLAYED) })
-            body.add(app.strip(20, 12, recent.mapIndexed { i, t ->
-                app.coverCard(t, t.title, t.artist, 128, onLong = { app.trackMenu(t) }) { app.play(recent, i) }
-            }))
+        recentBox = app.column().also {
+            body.add(it)
+            fillRecent(PlayHistory.recentTracks(app, data).take(12))
         }
 
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
@@ -167,6 +180,32 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.strip(20, 14, artists.map { g ->
             app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true, songs = g.tracks) { app.openGroup(g, GroupKind.ARTIST) }
         }))
+    }
+
+    private fun favouriteCount(data: LibraryData) = app.playlists.favourites().count { it in data.byId }
+
+    /** Brings the changing parts up to date, leaving the page, its covers and its scroll places as they are. */
+    private fun update(data: LibraryData) {
+        greetingLabel?.text = greeting()
+        favouritesLabel?.text = songCount(favouriteCount(data))
+        if (recentBox != null) fillRecent(PlayHistory.recentTracks(app, data).take(12))
+    }
+
+    /** "Jump back in"; built again only when the songs in it change, and left where it was scrolled to. */
+    private fun fillRecent(recent: List<MusicTrack>) {
+        val box = recentBox ?: return
+        val shown = recent.joinToString { it.id.toString() }
+        if (shown == recentShown) return
+        recentShown = shown
+        val across = (box.getChildAt(1) as? HorizontalScrollView)?.scrollX ?: 0
+        box.removeAllViews()
+        if (recent.isEmpty()) return
+        box.add(app.sectionTitle("Jump back in", "See all") { app.openSmartList(SmartList.RECENTLY_PLAYED) })
+        val strip = app.strip(20, 12, recent.mapIndexed { i, t ->
+            app.coverCard(t, t.title, t.artist, 128, onLong = { app.trackMenu(t) }) { app.play(recent, i) }
+        })
+        box.add(strip)
+        if (across > 0) strip.post { strip.scrollTo(across, 0) }
     }
 
     /** The big "just play something" card. */
