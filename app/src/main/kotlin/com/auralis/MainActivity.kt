@@ -115,6 +115,7 @@ class MainActivity : Activity() {
     private var lastInsets: WindowInsets? = null
     private lateinit var divider: View
     internal lateinit var ads: Ads
+    internal lateinit var premium: Premium
     private var keyboardOpen = false
 
     private val listener: () -> Unit = { playbackChanged() }
@@ -221,6 +222,11 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         mini = MiniPlayer(this)
         previewBar = PreviewBar(this)
+        premium = Premium(this) {
+            ads.update()
+            val screen = current()
+            if (screen is GamePlayScreen) screen.premiumChanged() else screen?.refresh()
+        }
         ads = Ads(this)
         navigation = row {
             gravity = Gravity.TOP
@@ -259,6 +265,7 @@ class MainActivity : Activity() {
         }
         buildNavigation()
         ads.start()
+        premium.connect()
     }
 
     /** The banner is for the listener's own music only: not over typing, the game, the full player or Discover. */
@@ -962,6 +969,7 @@ class MainActivity : Activity() {
         GameQueue.onFinished = null
         preview.stop()
         ads.destroy()
+        premium.destroy()
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         main.removeCallbacksAndMessages(null)
         service?.removeListener(listener)

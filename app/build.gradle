@@ -22,6 +22,7 @@ android {
         // Google's public test ads. Only the release build takes real IDs, from the environment.
         manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
         buildConfigField 'String', 'ADMOB_BANNER', '"ca-app-pub-3940256099942544/9214589741"'
+        buildConfigField 'String', 'ADMOB_REWARDED', '"ca-app-pub-3940256099942544/5224354917"'
         if (!useTermuxPrebuiltNative) {
             externalNativeBuild {
                 cmake {
@@ -57,7 +58,9 @@ android {
             }
             def adApp = System.getenv('AURALIS_ADMOB_APP_ID')
             def adBanner = System.getenv('AURALIS_ADMOB_BANNER_ID')
-            if (adApp && adBanner) {
+            def adRewarded = System.getenv('AURALIS_ADMOB_REWARDED_ID')
+            if (adApp && adBanner && adRewarded) {
+                buildConfigField 'String', 'ADMOB_REWARDED', "\"${adRewarded}\""
                 manifestPlaceholders = [admobAppId: adApp]
                 buildConfigField 'String', 'ADMOB_BANNER', "\"${adBanner}\""
             }
@@ -73,6 +76,7 @@ android {
             // Never real ads on the everyday build: tapping your own can get the AdMob account suspended.
             manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
             buildConfigField 'String', 'ADMOB_BANNER', '"ca-app-pub-3940256099942544/9214589741"'
+            buildConfigField 'String', 'ADMOB_REWARDED', '"ca-app-pub-3940256099942544/5224354917"'
         }
     }
 
@@ -105,6 +109,7 @@ kotlin {
 
 dependencies {
     implementation 'com.google.android.gms:play-services-ads:25.6.0'
+    implementation 'com.android.billingclient:billing:9.2.1'
     implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
     testImplementation 'junit:junit:4.13.2'
     // Android's own org.json is only a stub in unit tests.

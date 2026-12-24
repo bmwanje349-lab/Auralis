@@ -225,6 +225,14 @@ internal class GameView(context: Context) : View(context) {
         reset()
     }
 
+    /** Forgives the tile that ended the round, so it can go on from there. */
+    fun revive() {
+        if (failIndex in 0 until count) state[failIndex] = 1
+        failIndex = -1
+        shake = 0f
+        missFlash = 0f
+    }
+
     /** Back to the first tile with a clean score. */
     fun reset() {
         state.fill(0)

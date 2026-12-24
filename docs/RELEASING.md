@@ -31,8 +31,14 @@ Every build shows Google's test ads unless a release is built with your own AdMo
 ```bash
 export AURALIS_ADMOB_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~NNNNNNNNNN
 export AURALIS_ADMOB_BANNER_ID=ca-app-pub-XXXXXXXXXXXXXXXX/NNNNNNNNNN
+export AURALIS_ADMOB_REWARDED_ID=ca-app-pub-XXXXXXXXXXXXXXXX/NNNNNNNNNN
 gradle bundleRelease
 ```
 
-Set both before uploading. Never tap your own live ads. Set up the consent message in AdMob under
+Set all three before uploading. Never tap your own live ads. Set up the consent message in AdMob under
 Privacy & messaging, and declare ads and the advertising ID in Play Console.
+
+## Premium
+
+In Play Console create a one-time product with the ID `premium`, set its price and activate it.
+Purchases only work in a build installed from a Play testing track.

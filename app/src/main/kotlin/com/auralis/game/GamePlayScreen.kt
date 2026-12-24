@@ -220,6 +220,18 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         game.postDelayed({ if (!closed && game.phase == GameView.FAILED) showResult(false, stats) }, 900L)
     }
 
+    private fun continueRound() {
+        if (closed || game.phase != GameView.FAILED) return
+        game.revive()
+        pauseButton.visibility = View.VISIBLE
+        resume()
+    }
+
+    /** Premium was bought from the page shown after a miss. */
+    fun premiumChanged() {
+        if (!closed && overlay != null && game.phase == GameView.FAILED) showResult(false, game.stats())
+    }
+
     private fun completed() {
         val stats = game.stats()
         val before = scores.best(chart.key, levelIndex)
@@ -393,9 +405,21 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                 }
                 add(collect, MATCH, app.dp(54), left = 8, right = 8)
             }
-            add(gameButton(if (won) "Play again" else "Try again", !won) { startRound() }, MATCH, app.dp(54),
-                left = 8, right = 8, top = if (won) 12 else 0)
-            add(gameButton("Back to songs", false) { leave() }, MATCH, app.dp(54), left = 8, right = 8, top = 12)
+            val tall = app.dp(if (won) 54 else 46)
+            val gap = if (won) 12 else 8
+            if (!won) {
+                if (app.premium.owned) add(gameButton("Continue", true) { continueRound() }, MATCH, tall, left = 8, right = 8)
+                else {
+                    app.ads.loadRewarded()
+                    add(gameButton("Watch an ad to continue", true) { app.ads.showRewarded { continueRound() } },
+                        MATCH, tall, left = 8, right = 8)
+                    add(gameButton("Go premium" + (app.premium.price?.let { " · $it" } ?: ""), false) { app.premium.buy() },
+                        MATCH, tall, left = 8, right = 8, top = gap)
+                }
+            }
+            add(gameButton(if (won) "Play again" else "Try again", false) { startRound() }, MATCH, tall,
+                left = 8, right = 8, top = gap)
+            add(gameButton("Back to songs", false) { leave() }, MATCH, tall, left = 8, right = 8, top = gap)
         }
     }
 

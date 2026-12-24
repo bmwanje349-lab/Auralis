@@ -149,6 +149,11 @@ internal object GameStore {
         return all.filter { keyOf(it) in have }.sortedBy { it.title.lowercase() }
     }
 
+    fun readyKeys(context: Context): Set<String> {
+        load(context)
+        return ready
+    }
+
     fun read(context: Context, track: MusicTrack): GameChart? {
         val key = keyOf(track)
         return runCatching {
@@ -185,7 +190,24 @@ internal object GameStore {
         temp.renameTo(File(folder, "$key.abc"))
         load(context)
         ready = ready + key
+        GameQuota.record(context, key)
     }
+}
+
+/** How many songs may become game levels without premium: [FREE], and one more for each rewarded ad. */
+internal object GameQuota {
+    const val FREE = 15
+    private fun saved(context: Context) = context.applicationContext.getSharedPreferences("auralis.quota", Context.MODE_PRIVATE)
+
+    /** Every song that has ever had a level made, so remaking one costs nothing. */
+    @Synchronized fun made(context: Context): Set<String> = saved(context).getStringSet("made", emptySet()).orEmpty()
+
+    @Synchronized fun record(context: Context, key: String) {
+        saved(context).edit().putStringSet("made", made(context) + key).apply()
+    }
+
+    fun credits(context: Context): Int = saved(context).getInt("credits", 0)
+    fun addCredit(context: Context) = saved(context).edit().putInt("credits", credits(context) + 1).apply()
 }
 
 /** Best scores, per song and difficulty. */

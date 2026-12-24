@@ -562,6 +562,32 @@ internal fun MainActivity.makeGameLevels(tracks: List<MusicTrack>) {
         })
         return
     }
+    // Songs made before, the levels on the phone and the ones in line all count towards the free songs.
+    val made = GameQuota.made(this)
+    val used = made + GameStore.readyKeys(this) + GameQueue.pendingTracks().map { GameStore.keyOf(it) }
+    val (again, unused) = fresh.partition { GameStore.keyOf(it) in used }
+    val left = if (premium.owned) unused.size else (GameQuota.FREE + GameQuota.credits(this) - used.size).coerceAtLeast(0)
+    val locked = unused.drop(left)
+    startGameLevels(again + unused.take(left))
+    if (locked.isNotEmpty()) offerMoreGameSongs(locked)
+}
+
+private fun MainActivity.offerMoreGameSongs(locked: List<MusicTrack>) {
+    ads.loadRewarded()
+    val waiting = if (locked.size == 1) "1 song is waiting" else "${locked.size} songs are waiting"
+    sheets.menu("Free game songs used up", "You get ${GameQuota.FREE} free. $waiting.", null, listOf(
+        MenuItem(R.drawable.ic_play, "Watch an ad to make 1 song") {
+            ads.showRewarded {
+                GameQuota.addCredit(this)
+                makeGameLevels(locked)
+            }
+        },
+        MenuItem(R.drawable.ic_game, "Go premium" + (premium.price?.let { " · $it" } ?: "")) { premium.buy() }
+    ))
+}
+
+private fun MainActivity.startGameLevels(fresh: List<MusicTrack>) {
+    if (fresh.isEmpty()) return
     val wasBusy = GameQueue.busy
     GameQueue.enqueue(this, fresh)
     toast(when {

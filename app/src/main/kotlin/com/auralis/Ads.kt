@@ -3,10 +3,15 @@ package com.auralis
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
@@ -19,6 +24,8 @@ internal class Ads(private val app: MainActivity) {
     private var started = false
     private var ready = false
     private var wanted = false
+    private var rewarded: RewardedAd? = null
+    private var loading = false
 
     val privacyOptionsRequired: Boolean
         get() = consent.privacyOptionsRequirementStatus == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
@@ -40,6 +47,7 @@ internal class Ads(private val app: MainActivity) {
                 if (!app.isDestroyed) {
                     ready = true
                     update()
+                    loadRewarded()
                 }
             }
         }.start()
@@ -50,8 +58,8 @@ internal class Ads(private val app: MainActivity) {
         update()
     }
 
-    private fun update() {
-        val on = wanted && ready
+    fun update() {
+        val on = wanted && ready && !app.premium.owned
         view.visibility = if (on) View.VISIBLE else View.GONE
         if (on && banner == null) load()
         if (on) banner?.resume() else banner?.pause()
@@ -67,6 +75,45 @@ internal class Ads(private val app: MainActivity) {
             FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         ad.loadAd(AdRequest.Builder().build())
         banner = ad
+    }
+
+    fun loadRewarded() {
+        if (!ready || loading || rewarded != null || app.premium.owned) return
+        loading = true
+        RewardedAd.load(app, BuildConfig.ADMOB_REWARDED, AdRequest.Builder().build(), object : RewardedAdLoadCallback() {
+            override fun onAdLoaded(ad: RewardedAd) {
+                loading = false
+                rewarded = ad
+            }
+
+            override fun onAdFailedToLoad(error: LoadAdError) {
+                loading = false
+            }
+        })
+    }
+
+    /** [onEarned] runs after the ad is closed, and only if it was watched far enough to count. */
+    fun showRewarded(onEarned: () -> Unit) {
+        val ad = rewarded
+        if (ad == null) {
+            loadRewarded()
+            app.toast("The ad is not ready yet. Check your internet and try again in a moment.")
+            return
+        }
+        rewarded = null
+        var earned = false
+        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                loadRewarded()
+                if (earned && !app.isDestroyed) onEarned()
+            }
+
+            override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                loadRewarded()
+                app.toast("The ad could not be shown. Try again.")
+            }
+        }
+        ad.show(app) { earned = true }
     }
 
     fun showPrivacyOptions() = UserMessagingPlatform.showPrivacyOptionsForm(app) {}

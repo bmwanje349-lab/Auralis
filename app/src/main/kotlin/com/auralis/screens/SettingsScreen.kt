@@ -118,6 +118,15 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
             link(R.drawable.ic_check, "Ad privacy choices", "Change what you agreed to") { app.ads.showPrivacyOptions() }
         }
 
+        section("Premium") {
+            if (app.premium.owned) label("You have premium", "No banner, unlimited game songs, continue without ads")
+            else {
+                link(R.drawable.ic_game, "Go premium" + (app.premium.price?.let { " · $it" } ?: ""),
+                    "No banner, unlimited game songs, continue without ads") { app.premium.buy() }
+                link(R.drawable.ic_refresh, "Restore purchase", "If you bought premium before") { app.premium.restore(true) }
+            }
+        }
+
         section("Player") {
             toggle("Visualizer", "Bars that move with the music", prefs.visualizer) { prefs.visualizer = it }
             toggle("Keep screen on", "While the full player is open", prefs.keepScreenOn) { prefs.keepScreenOn = it }
