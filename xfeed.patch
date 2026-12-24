@@ -1,0 +1,452 @@
+diff --git a/app/src/main/cpp/audio_engine.cpp b/app/src/main/cpp/audio_engine.cpp
+index b954146..9e65a8c 100644
+--- a/app/src/main/cpp/audio_engine.cpp
++++ b/app/src/main/cpp/audio_engine.cpp
+@@ -95,6 +95,12 @@ void StereoWide::configure(bool enabled, double sliderPercent) noexcept {
+     sideGain_ = std::fma(2.0f, normalized, 1.0f);
+     widthActive_ = normalized != 0.0f;
+ }
++void Crossfeed::configure(bool enabled, double sliderPercent) noexcept {
++    const float percent = static_cast<float>(sliderPercent);
++    const float normalized = std::isnan(percent) ? 0.0f : std::max(0.0f, std::min(percent / 100.0f, 1.0f));
++    amount_ = enabled ? 0.36f * normalized : 0.0f;
++}
++
+ void StereoWide::process(float* x, std::size_t frames) const noexcept {
+     if (!enabled_ || !widthActive_ || x == nullptr) return;
+     const float g = sideGain_;
+@@ -176,6 +182,7 @@ void AuralisDsp::setBassTone(bool enabled, double amount) noexcept {
+     eqMatchDirty_ = true;
+ }
+ void AuralisDsp::setStereoWide(bool enabled, double percent) noexcept { engine_->stereoWide().configure(enabled, percent); }
++void AuralisDsp::setCrossfeed(bool enabled, double percent) noexcept { engine_->crossfeed().configure(enabled, percent); }
+ void AuralisDsp::setBalance(bool enabled, double normalized) noexcept { engine_->balance().configure(enabled, normalized); }
+ void AuralisDsp::setMono(bool enabled) noexcept { engine_->mono().configure(enabled); }
+ void AuralisDsp::setReverbEnabled(bool enabled) noexcept { reverb_.setEnabled(enabled); }
+@@ -406,6 +413,9 @@ bool AudioPipeline::publish(const ControlCommand& c) noexcept {
+ void AudioPipeline::setStereoWide(bool enabled, double percent) noexcept {
+     ControlCommand c{}; c.kind = 1; c.b0 = enabled; c.d0 = percent; (void)publish(c);
+ }
++void AudioPipeline::setCrossfeed(bool enabled, double percent) noexcept {
++    ControlCommand c{}; c.kind = 16; c.b0 = enabled; c.d0 = percent; (void)publish(c);
++}
+ void AudioPipeline::setBalance(bool enabled, double normalized) noexcept {
+     ControlCommand c{}; c.kind = 3; c.b0 = enabled; c.d0 = normalized; (void)publish(c);
+ }
+@@ -464,6 +474,7 @@ void AudioPipeline::applyPendingControls() noexcept {
+         controlTail_.store(tail + 1, std::memory_order_release);
+         if (c.kind == 1) dsp_.setStereoWide(c.b0, c.d0);
+         else if (c.kind == 2) (void)dsp_.setEqBand(c.i0, c.b0, c.i1, c.i2, c.d0, c.d1, c.i3);
++        else if (c.kind == 16) dsp_.setCrossfeed(c.b0, c.d0);
+         else if (c.kind == 3) dsp_.setBalance(c.b0, c.d0);
+         else if (c.kind == 4) dsp_.setMono(c.b0);
+         else if (c.kind == 6) dsp_.setReverbEnabled(c.b0);
+diff --git a/app/src/main/cpp/audio_engine.h b/app/src/main/cpp/audio_engine.h
+index 2139ab3..b46f643 100644
+--- a/app/src/main/cpp/audio_engine.h
++++ b/app/src/main/cpp/audio_engine.h
+@@ -97,6 +97,7 @@ public:
+     // MBS stores the normalized width gain in its native Float32 context.
+     // Return double for the public diagnostic API without changing that storage precision.
+     double sideGain() const noexcept { return static_cast<double>(sideGain_); }
++    bool active() const noexcept { return enabled_ && widthActive_; }
+     bool sameAs(const StereoWide& o) const noexcept {
+         const bool on = enabled_ && widthActive_, otherOn = o.enabled_ && o.widthActive_;
+         return on == otherOn && (!on || sideGain_ == o.sideGain_);
+@@ -109,6 +110,18 @@ private:
+     float sideGain_ = 1.0f;
+ };
+ 
++// Headphone crossfeed: a little of each side's low notes reaches the other ear, as with speakers in a room.
++// Only the difference between the channels is touched, so anything in the centre passes unchanged.
++class Crossfeed {
++public:
++    void configure(bool enabled, double sliderPercent) noexcept;
++    bool active() const noexcept { return amount_ > 0.0f; }
++    float amount() const noexcept { return amount_; }
++    bool sameAs(const Crossfeed& o) const noexcept { return amount_ == o.amount_; }
++private:
++    float amount_ = 0.0f;  // share of the opposite channel's low notes, 0 when off
++};
++
+ // Native DSPI Balance: positive values attenuate left, negative values attenuate right.
+ class Balance {
+ public:
+@@ -146,6 +159,7 @@ public:
+     void setNoDvcMb(int millibels) noexcept;
+     void setLimiter(bool enabled) noexcept;
+     void setStereoWide(bool enabled, double sliderPercent) noexcept;
++    void setCrossfeed(bool enabled, double sliderPercent) noexcept;
+     void setBalance(bool enabled, double normalized) noexcept;
+     void setMono(bool enabled) noexcept;
+     void setBassBoost(bool enabled, double amount) noexcept;
+@@ -246,6 +260,7 @@ public:
+     bool inputEmpty() const noexcept { return input_.empty(); }
+     // UI/configuration thread publishes commands; the DSP thread applies them between blocks.
+     void setStereoWide(bool enabled, double percent) noexcept;
++    void setCrossfeed(bool enabled, double percent) noexcept;
+     void setBalance(bool enabled, double normalized) noexcept;
+     void setMono(bool enabled) noexcept;
+     void setBassBoost(bool enabled, double amount) noexcept;
+diff --git a/app/src/main/cpp/jni_bridge.cpp b/app/src/main/cpp/jni_bridge.cpp
+index f9a5b86..d13bc6d 100644
+--- a/app/src/main/cpp/jni_bridge.cpp
++++ b/app/src/main/cpp/jni_bridge.cpp
+@@ -48,6 +48,11 @@ Java_com_auralis_NativeAudioEngine_nativeSetStereoWide(JNIEnv*, jclass, jlong ha
+     auto* p = reinterpret_cast<AudioPipeline*>(handle);
+     if (p) p->setStereoWide(enabled == JNI_TRUE, percent);
+ }
++extern "C" JNIEXPORT void JNICALL
++Java_com_auralis_NativeAudioEngine_nativeSetCrossfeed(JNIEnv*, jclass, jlong handle, jboolean enabled, jdouble percent) {
++    auto* p = reinterpret_cast<AudioPipeline*>(handle);
++    if (p) p->setCrossfeed(enabled == JNI_TRUE, percent);
++}
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_com_auralis_NativeAudioEngine_nativeSetEqBand(JNIEnv*, jclass, jlong handle, jint index, jboolean enabled,
+                                                     jint type, jint frequency, jdouble q, jdouble gain, jint channel) {
+diff --git a/app/src/main/cpp/mbs/mbs_engine.cpp b/app/src/main/cpp/mbs/mbs_engine.cpp
+index aced807..d25d392 100644
+--- a/app/src/main/cpp/mbs/mbs_engine.cpp
++++ b/app/src/main/cpp/mbs/mbs_engine.cpp
+@@ -335,18 +335,77 @@ void Engine::refreshBorder() noexcept {
+     eq_.setBorder(track_.eqPreampMb() + master_.millibels() + track_.noDvcMb(), borderEnabled_);
+ }
+ 
+-// Width, mono and balance are plain gains, so switching or dragging one while music plays would step the waveform and
+-// click. A changed setting is blended in over one block; an unchanged one is applied exactly as before.
++namespace {
++// Low notes keep the width they were recorded with: the widener reaches half its boost (in dB) here.
++constexpr double kWidenFromHz = 200.0;
++constexpr double kCrossfeedCutoffHz = 700.0;
++constexpr double kTwoPi = 6.283185307179586;
++}  // namespace
++
++// The widener boosts only the difference between the channels, through a high shelf: 1x for the low notes,
++// the knob's full width above them. The sum of the channels is never touched.
++void Engine::widen(const auralis::StereoWide& wide, SideState& state, float* x, std::size_t frames) const noexcept {
++    if (!wide.active()) {
++        state.shelf1 = state.shelf2 = 0.0f;
++        return;
++    }
++    const double amp = std::sqrt(wide.sideGain());
++    const double w = kTwoPi * std::min(kWidenFromHz, 0.45 * sampleRate_) / sampleRate_;
++    const double cosw = std::cos(w);
++    const double alpha = std::sin(w) / std::sqrt(2.0);
++    const double slope = 2.0 * std::sqrt(amp) * alpha;
++    const double a0 = (amp + 1.0) - (amp - 1.0) * cosw + slope;
++    const float b0 = static_cast<float>(amp * ((amp + 1.0) + (amp - 1.0) * cosw + slope) / a0);
++    const float b1 = static_cast<float>(-2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cosw) / a0);
++    const float b2 = static_cast<float>(amp * ((amp + 1.0) + (amp - 1.0) * cosw - slope) / a0);
++    const float a1 = static_cast<float>(2.0 * ((amp - 1.0) - (amp + 1.0) * cosw) / a0);
++    const float a2 = static_cast<float>(((amp + 1.0) - (amp - 1.0) * cosw - slope) / a0);
++    for (std::size_t i = 0; i < frames; ++i) {
++        const float l = x[2 * i], r = x[2 * i + 1];
++        const float mid = (l + r) * 0.5f, side = (l - r) * 0.5f;
++        const float out = b0 * side + state.shelf1;
++        state.shelf1 = b1 * side - a1 * out + state.shelf2;
++        state.shelf2 = b2 * side - a2 * out;
++        x[2 * i] = mid + out;
++        x[2 * i + 1] = mid - out;
++    }
++    if (std::fabs(state.shelf1) < 1e-20f) state.shelf1 = 0.0f;
++    if (std::fabs(state.shelf2) < 1e-20f) state.shelf2 = 0.0f;
++}
++
++// L' = L - a*low(L) + a*low(R), and the mirror of it for R, with a first-order low-pass.
++void Engine::crossfeed(const auralis::Crossfeed& feed, SideState& state, float* x, std::size_t frames) const noexcept {
++    if (!feed.active()) {
++        state.feed = 0.0f;
++        return;
++    }
++    const float a = feed.amount();
++    const float k = static_cast<float>(1.0 - std::exp(-kTwoPi * kCrossfeedCutoffHz / sampleRate_));
++    for (std::size_t i = 0; i < frames; ++i) {
++        const float difference = x[2 * i] - x[2 * i + 1];
++        state.feed += k * (difference - state.feed);
++        x[2 * i] -= a * state.feed;
++        x[2 * i + 1] += a * state.feed;
++    }
++    if (std::fabs(state.feed) < 1e-20f) state.feed = 0.0f;
++}
++
++// Width, crossfeed, mono and balance would step the waveform and click if switched or dragged while music plays.
++// A changed setting is blended in over one block; an unchanged one is applied as it stands.
+ void Engine::applySpatial(float* x, std::size_t frames) noexcept {
+     std::size_t blended = 0;
+-    if (spatialHeard_ && !(wide_.sameAs(heardWide_) && mono_.sameAs(heardMono_) && balance_.sameAs(heardBalance_))) {
++    if (spatialHeard_ && !(wide_.sameAs(heardWide_) && feed_.sameAs(heardFeed_) && mono_.sameAs(heardMono_) &&
++                           balance_.sameAs(heardBalance_))) {
+         blended = std::min(frames, kBlendFrames);
+         std::copy_n(x, blended * 2, blend_.data());
+-        heardWide_.process(blend_.data(), blended);
++        SideState old = side_;
++        widen(heardWide_, old, blend_.data(), blended);
++        crossfeed(heardFeed_, old, blend_.data(), blended);
+         heardMono_.process(blend_.data(), blended);
+         heardBalance_.process(blend_.data(), blended);
+     }
+-    wide_.process(x, frames);
++    widen(wide_, side_, x, frames);
++    crossfeed(feed_, side_, x, frames);
+     mono_.process(x, frames);
+     balance_.process(x, frames);
+     for (std::size_t i = 0; i < blended; ++i) {
+@@ -357,6 +416,7 @@ void Engine::applySpatial(float* x, std::size_t frames) noexcept {
+         }
+     }
+     heardWide_ = wide_;
++    heardFeed_ = feed_;
+     heardMono_ = mono_;
+     heardBalance_ = balance_;
+     spatialHeard_ = true;
+diff --git a/app/src/main/cpp/mbs/mbs_engine.h b/app/src/main/cpp/mbs/mbs_engine.h
+index 293da59..36f70df 100644
+--- a/app/src/main/cpp/mbs/mbs_engine.h
++++ b/app/src/main/cpp/mbs/mbs_engine.h
+@@ -170,12 +170,14 @@ private:
+ };
+ 
+ // ---------------------------------------------------------------- the assembled engine
+-// Order: track gain -> EQ -> plugins -> master -> StereoWide -> Mono -> Balance -> Limiter.
++// Order: track gain -> EQ -> plugins -> master -> StereoWide -> Crossfeed -> Mono -> Balance -> Limiter.
+ // Plugins -> master -> DSPI stages is recovered; where track gain and EQ sit is a [CHOICE].
+ // Not thread safe: change settings between process() calls.
+ class Engine {
+ public:
+-    explicit Engine(int sampleRate) noexcept : eq_(sampleRate) { refreshBorder(); }
++    explicit Engine(int sampleRate) noexcept : eq_(sampleRate), sampleRate_(sampleRate > 0 ? sampleRate : 44100) {
++        refreshBorder();
++    }
+ 
+     void setReplayGain(int type, int source, int defaultGainMb, int preampMb) noexcept;
+     void setTrackTags(int slot, const auralis::ReplayGainMetadata& tags, bool instant) noexcept;
+@@ -189,6 +191,7 @@ public:
+     void setLimiterMode(LimiterMode mode) noexcept { limiterMode_ = mode; }
+ 
+     auralis::StereoWide& stereoWide() noexcept { return wide_; }
++    auralis::Crossfeed& crossfeed() noexcept { return feed_; }
+     auralis::Mono& mono() noexcept { return mono_; }
+     auralis::Balance& balance() noexcept { return balance_; }
+     PluginGraph& plugins() noexcept { return plugins_; }
+@@ -203,9 +206,16 @@ public:
+ private:
+     void refreshBorder() noexcept;
+     void applySpatial(float* audio, std::size_t frames) noexcept;
++    // Filter memory of the widener and the crossfeed, both of which work on the difference between the channels.
++    struct SideState {
++        float shelf1 = 0.0f, shelf2 = 0.0f, feed = 0.0f;
++    };
++    void widen(const auralis::StereoWide& wide, SideState& state, float* audio, std::size_t frames) const noexcept;
++    void crossfeed(const auralis::Crossfeed& feed, SideState& state, float* audio, std::size_t frames) const noexcept;
+     // The width, mono and balance settings the last block was heard with, and room to blend to new ones.
+     static constexpr std::size_t kBlendFrames = 1024;
+     auralis::StereoWide heardWide_{};
++    auralis::Crossfeed heardFeed_{};
+     auralis::Mono heardMono_{};
+     auralis::Balance heardBalance_{};
+     std::array<float, kBlendFrames * 2> blend_{};
+@@ -216,6 +226,9 @@ private:
+     PluginGraph plugins_{};
+     auralis::ReplayGain replayGain_{};  // [VERIFIED] applied-millibel policy
+     auralis::StereoWide wide_{};
++    auralis::Crossfeed feed_{};
++    SideState side_{};
++    int sampleRate_;
+     auralis::Mono mono_{};
+     auralis::Balance balance_{};
+     Limiter limiter_{};
+diff --git a/app/src/main/cpp/tests/dsp_reference_tests.cpp b/app/src/main/cpp/tests/dsp_reference_tests.cpp
+index 88afbdd..a5ae388 100644
+--- a/app/src/main/cpp/tests/dsp_reference_tests.cpp
++++ b/app/src/main/cpp/tests/dsp_reference_tests.cpp
+@@ -237,16 +237,19 @@ int main() {
+ 
+     AudioPipeline pipeline(48000);
+     pipeline.setStereoWide(true,100.0);
+-    float block[]={1.0f,0.0f};
++    // The widener leaves low notes alone, so its full 3x width is checked at the highest frequency there is: the
++    // left channel alternating 1, -1 against silence on the right.
++    float block[2*512]{};
++    for (int i = 0; i < 512; ++i) block[2 * i] = (i % 2 == 0) ? 1.0f : -1.0f;
+     check(pipeline.setEqBand(0,false,4,90,0.8,6.0,0),"Pipeline accepts an in-range EQ update");
+     check(!pipeline.setEqBand(0,true,4,90,0.01,6.0,0),"Pipeline rejects EQ Q outside recovered range");
+     pipeline.setMono(false);
+     pipeline.setBalance(false,0.0);
+-    check(pipeline.enqueueInput(block,1),"Pipeline accepts decoded audio");
+-    check(pipeline.processOne()==1,"Native DSP stage processes one block");
+-    float rendered[2]{};
+-    check(pipeline.dequeueOutput(rendered,1)==1 && near(rendered[0],2.0) && near(rendered[1],-1.0),
+-          "Pipeline output matches recovered StereoWide transform");
++    check(pipeline.enqueueInput(block,512),"Pipeline accepts decoded audio");
++    check(pipeline.processOne()==512,"Native DSP stage processes one block");
++    float rendered[2*512]{};
++    check(pipeline.dequeueOutput(rendered,512)==512 && near(rendered[1022],-2.0,1e-4) && near(rendered[1023],1.0,1e-4),
++          "Pipeline output matches the widener's full width above the low notes");
+ 
+     // MBS's internal DSPI callback order is StereoWide -> Mono -> Balance.
+     AudioPipeline spatialOrderPipeline(48000);
+diff --git a/app/src/main/cpp/tests/mbs_engine_tests.cpp b/app/src/main/cpp/tests/mbs_engine_tests.cpp
+index 25bbde3..9d0a95b 100644
+--- a/app/src/main/cpp/tests/mbs_engine_tests.cpp
++++ b/app/src/main/cpp/tests/mbs_engine_tests.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <utility>
+ #include <cstdio>
+ #include <cstdint>
+ #include <cstring>
+@@ -244,7 +245,54 @@ static void wholeEngine() {
+     CHECK(x == ref);
+ }
+ 
++// A steady tone on the left and `rightShare` of it on the right; returns each channel's level once settled.
++std::pair<double, double> levels(Engine& e, double hz, double rightShare) {
++    std::vector<float> x(2 * 1024);
++    double left = 0.0, right = 0.0;
++    for (int block = 0; block < 40; ++block) {
++        for (int i = 0; i < 1024; ++i) {
++            const double v = 0.25 * std::sin(2.0 * 3.14159265358979 * hz * (block * 1024 + i) / 48000.0);
++            x[2 * i] = static_cast<float>(v);
++            x[2 * i + 1] = static_cast<float>(v * rightShare);
++        }
++        e.process(x.data(), 1024);
++        if (block < 20) continue;
++        for (int i = 0; i < 1024; ++i) {
++            left = std::max(left, static_cast<double>(std::fabs(x[2 * i])));
++            right = std::max(right, static_cast<double>(std::fabs(x[2 * i + 1])));
++        }
++    }
++    return {left / 0.25, right / 0.25};
++}
++
++void widenerAndCrossfeed() {
++    auto engine = [](bool wide, bool feed) {
++        Engine e(48000);
++        e.setNoDvcMb(0);
++        e.stereoWide().configure(wide, 100);
++        e.crossfeed().configure(feed, 100);
++        return e;
++    };
++    // Full width is 3x the difference between the channels: -L/+L measures it directly.
++    Engine low = engine(true, false), mid = engine(true, false), high = engine(true, false);
++    const double at40 = levels(low, 40, -1).first, at200 = levels(mid, 200, -1).first, at2k = levels(high, 2000, -1).first;
++    std::printf("widener side gain: 40 Hz %.3f, 200 Hz %.3f, 2 kHz %.3f\n", at40, at200, at2k);
++    CHECK(at40 < 1.06);
++    CHECK(at200 > 1.5 && at200 < 2.0);
++    CHECK(at2k > 2.95 && at2k < 3.05);
++    Engine centre = engine(true, true);
++    CHECK(std::fabs(levels(centre, 60, 1).first - 1.0) < 1e-5);  // the centre passes unchanged
++
++    Engine bass = engine(false, true), treble = engine(false, true);
++    const auto lowPair = levels(bass, 60, 0), highPair = levels(treble, 7300, 0);
++    std::printf("crossfeed, left only: 60 Hz L %.3f R %.3f, 7.3 kHz L %.3f R %.3f\n", lowPair.first, lowPair.second,
++                highPair.first, highPair.second);
++    CHECK(lowPair.second > 0.33 && lowPair.second < 0.37 && lowPair.first > 0.63 && lowPair.first < 0.67);
++    CHECK(highPair.second < 0.05 && highPair.first > 0.95);
++}
++
+ int main() {
++    widenerAndCrossfeed();
+     constants();
+     master();
+     ramp();
+diff --git a/app/src/main/kotlin/com/auralis/NativeAudioEngine.kt b/app/src/main/kotlin/com/auralis/NativeAudioEngine.kt
+index 4060a16..3ab2c2d 100644
+--- a/app/src/main/kotlin/com/auralis/NativeAudioEngine.kt
++++ b/app/src/main/kotlin/com/auralis/NativeAudioEngine.kt
+@@ -32,6 +32,7 @@ internal class NativeAudioEngine(val sampleRate: Int) : AutoCloseable {
+     // cleanup may destroy at any moment. A closed engine (handle 0) returns no audio.
+     @Synchronized fun dequeueOutput(buffer: ByteBuffer, capacityFrames: Int): Int = nativeDequeueOutput(handle, buffer, capacityFrames)
+     @Synchronized fun setStereoWide(enabled: Boolean, sliderPercent: Double) = nativeSetStereoWide(handle, enabled, sliderPercent)
++    @Synchronized fun setCrossfeed(enabled: Boolean, sliderPercent: Double) = nativeSetCrossfeed(handle, enabled, sliderPercent)
+     @Synchronized fun setBalance(enabled: Boolean, normalized: Double) = nativeSetBalance(handle, enabled, normalized.coerceIn(-1.0, 1.0))
+     @Synchronized fun setMono(enabled: Boolean) = nativeSetMono(handle, enabled)
+     @Synchronized fun setBassBoost(enabled: Boolean, amount: Double) = nativeSetBassBoost(handle, enabled, amount.coerceIn(0.0, 1.0))
+@@ -80,6 +81,7 @@ internal class NativeAudioEngine(val sampleRate: Int) : AutoCloseable {
+         @JvmStatic private external fun nativeFlushTail(handle: Long): Int
+         @JvmStatic private external fun nativeDequeueOutput(handle: Long, buffer: ByteBuffer, capacityFrames: Int): Int
+         @JvmStatic private external fun nativeSetStereoWide(handle: Long, enabled: Boolean, sliderPercent: Double)
++        @JvmStatic private external fun nativeSetCrossfeed(handle: Long, enabled: Boolean, sliderPercent: Double)
+         @JvmStatic private external fun nativeSetBalance(handle: Long, enabled: Boolean, normalized: Double)
+         @JvmStatic private external fun nativeSetBassBoost(handle: Long, enabled: Boolean, amount: Double)
+         @JvmStatic private external fun nativeSetBassTone(handle: Long, enabled: Boolean, amount: Double)
+diff --git a/app/src/main/kotlin/com/auralis/SoundSettings.kt b/app/src/main/kotlin/com/auralis/SoundSettings.kt
+index 4c6239b..80a0fb9 100644
+--- a/app/src/main/kotlin/com/auralis/SoundSettings.kt
++++ b/app/src/main/kotlin/com/auralis/SoundSettings.kt
+@@ -143,6 +143,8 @@ internal class SoundState {
+     var bassAmount = 65
+     var wideOn = false
+     var wideAmount = 50
++    var crossfeedOn = false
++    var crossfeedAmount = 60
+     var boostDb = 0f
+     var noDvcMb = -600          // MBS's default headroom
+     var room = 0
+@@ -158,6 +160,7 @@ internal class SoundState {
+         .put("bassTone", bassTone.toDouble()).put("trebleTone", trebleTone.toDouble())
+         .put("bassOn", bassOn).put("bassAmount", bassAmount)
+         .put("stereoOn", wideOn).put("stereoWidth", wideAmount)
++        .put("crossfeedOn", crossfeedOn).put("crossfeedAmount", crossfeedAmount)
+         .put("boostDb", boostDb.toDouble()).put("noDvcMb", noDvcMb).put("room", room).put("roomAmount", roomAmount)
+         .put("balanceValue", balance).put("mono", mono).put("levelling", levelling)
+         .put("bands", JSONArray().also { a ->
+@@ -184,6 +187,8 @@ internal class SoundState {
+             bassAmount = o.optInt("bassAmount", 65).coerceIn(0, 100)
+             wideOn = o.optBoolean("stereoOn", false)
+             wideAmount = o.optInt("stereoWidth", 50).coerceIn(0, 100)
++            crossfeedOn = o.optBoolean("crossfeedOn", false)
++            crossfeedAmount = o.optInt("crossfeedAmount", 60).coerceIn(0, 100)
+             boostDb = o.optDouble("boostDb", 0.0).toFloat().coerceIn(0f, SoundPresets.MAX_BOOST_DB)
+             noDvcMb = o.optInt("noDvcMb", -600).coerceIn(-1000, 0)
+             room = o.optInt("room", 0).coerceIn(0, RoomPresets.names.lastIndex)
+@@ -248,7 +253,10 @@ internal class SoundApplier {
+         val all = part == SoundPart.ALL
+         if (all || part == SoundPart.EQ) applyEq(engine, s)
+         if (all || part == SoundPart.BASS) engine.setBassBoost(s.bassOn, s.bassAmount / 100.0)
+-        if (all || part == SoundPart.WIDE) engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
++        if (all || part == SoundPart.WIDE) {
++            engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
++            engine.setCrossfeed(s.crossfeedOn, s.crossfeedAmount.toDouble())
++        }
+         if (all || part == SoundPart.OUTPUT) {
+             engine.setBalance(s.balance != 0, s.balance / 100.0)
+             engine.setMono(s.mono)
+diff --git a/app/src/main/kotlin/com/auralis/screens/SoundScreen.kt b/app/src/main/kotlin/com/auralis/screens/SoundScreen.kt
+index f4b2367..dd62418 100644
+--- a/app/src/main/kotlin/com/auralis/screens/SoundScreen.kt
++++ b/app/src/main/kotlin/com/auralis/screens/SoundScreen.kt
+@@ -384,6 +384,31 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
+                 0, WRAP, 1f, left = 6)
+         })
+ 
++        // Crossfeed, for headphones
++        body.add(card {
++            val label = app.text("Amount ${s.crossfeedAmount}%", 13f, Theme.c.muted, 600)
++            val toggle = ToggleView(app, s.crossfeedOn) {
++                s.crossfeedOn = it
++                service.soundChanged(SoundPart.WIDE)
++            }
++            add(app.row {
++                add(app.text("Headphone crossfeed", 16f, Theme.c.text, 700), 0, WRAP, 1f)
++                add(toggle, WRAP, WRAP)
++            })
++            add(app.text("Lets each ear hear a little of the other side's low notes, like speakers do. " +
++                "Easier on the ears over long listening.", 12.5f, Theme.c.muted), top = 6)
++            add(label, top = 12)
++            add(SliderView(app, 0, 100, s.crossfeedAmount, { v ->
++                s.crossfeedAmount = v
++                label.text = "Amount $v%"
++                if (!toggle.checked) {
++                    toggle.set(true)
++                    s.crossfeedOn = true
++                }
++                service.soundChanged(SoundPart.WIDE)
++            }), top = 2)
++        }, top = 12)
++
+         // No-DVC headroom: 0.5 dB steps from -10 dB to 0 dB
+         val headLabel = app.text("", 14f, Theme.c.accent, 700)
+         fun headText() { headLabel.text = "%.1f dB".format(s.noDvcMb / 100f) }
