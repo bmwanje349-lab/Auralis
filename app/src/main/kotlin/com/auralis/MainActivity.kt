@@ -71,7 +71,7 @@ class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var shell: LinearLayout
-    private lateinit var content: FrameLayout
+    private lateinit var content: PageSwipe
     private lateinit var navigation: LinearLayout
     private lateinit var mini: MiniPlayer
     private lateinit var previewBar: PreviewBar
@@ -197,6 +197,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
         }
+        EffectsPass.swipedAway = false
         buildWindow()
         val serviceIntent = Intent(this, PlaybackService::class.java)
         runCatching { startService(serviceIntent) }
@@ -239,11 +240,15 @@ class MainActivity : Activity() {
             // Somewhere for the focus to go when typing is over, see stopTyping().
             isFocusableInTouchMode = true
         }
-        content = FrameLayout(this)
+        content = PageSwipe(this).apply {
+            canSwipe = { swipeAllowed() }
+            onSwipe = { step -> swipeTab(step) }
+        }
         mini = MiniPlayer(this)
         previewBar = PreviewBar(this)
         premium = Premium(this) {
             ads.update()
+            service?.refreshEffects()
             val screen = current()
             if (screen is GamePlayScreen) screen.premiumChanged() else screen?.refresh()
         }
@@ -420,6 +425,7 @@ class MainActivity : Activity() {
         view.animate().cancel()
         content.removeView(view)
         view.alpha = 1f
+        view.translationX = 0f
         view.translationY = 0f
     }
 
@@ -501,6 +507,24 @@ class MainActivity : Activity() {
         // With nothing left open, the library opens on Songs, whatever was showing when it was left.
         (screen as? LibraryScreen)?.showTab(LibraryScreen.SONGS)
         present(screen, true)
+    }
+
+    /** Only the four tabs, and an album or list open inside one, can be swiped away from. */
+    private fun swipeAllowed(): Boolean {
+        val top = stack.lastOrNull()
+        if (immersive || splash != null || (top != null && top !is DetailScreen)) return false
+        return !(top == null && tab == TAB_LIBRARY && (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.isSelecting == true)
+    }
+
+    /** Goes to the tab beside this one in the bar: [step] is 1 for the one on the right, -1 for the left. */
+    private fun swipeTab(step: Int) {
+        val order = intArrayOf(TAB_HOME, TAB_LIBRARY, TAB_SOUND, TAB_DISCOVER)  // as they stand in the bar
+        val next = order.getOrNull(order.indexOf(tab) + step) ?: return
+        selectTab(next)
+        // The new page comes in from the side the finger pulled it from.
+        val view = current()?.view ?: return
+        view.translationX = dpf(36f) * step
+        view.animate().translationX(0f)
     }
 
     /** Opens Sound on its Effects page, whichever page it was left on. */
@@ -975,6 +999,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         prefs.recordUse(java.time.LocalDate.now().toEpochDay())
+        service?.refreshEffects()  // a new day of use may have ended the free days
         if (Theme.resolved(this) != themeInUse) {
             recreate()
             return

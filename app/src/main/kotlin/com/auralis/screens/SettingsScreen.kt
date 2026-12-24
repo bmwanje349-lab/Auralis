@@ -119,10 +119,10 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         }
 
         section("Premium") {
-            if (app.premium.owned) label("You have premium", "No banner, unlimited game songs, continue without ads")
+            if (app.premium.owned) label("You have premium", "No banner, bass boost and stereo widener, unlimited game songs, continue without ads")
             else {
                 link(R.drawable.ic_game, "Go premium" + (app.premium.price?.let { " · $it" } ?: ""),
-                    "No banner, unlimited game songs, continue without ads") { app.premium.buy() }
+                    "No banner, bass boost and stereo widener, unlimited game songs, continue without ads") { app.premium.buy() }
                 link(R.drawable.ic_refresh, "Restore purchase", "If you bought premium before") { app.premium.restore(true) }
             }
         }

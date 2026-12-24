@@ -319,12 +319,12 @@ internal enum class SoundPart { ALL, EQ, BASS, WIDE, OUTPUT, ROOM }
 
 /** Sends settings to one native engine. Bass boost and stereo widening use their original mappings. */
 internal class SoundApplier {
-    fun apply(engine: NativeAudioEngine, s: SoundState, part: SoundPart) {
+    fun apply(engine: NativeAudioEngine, s: SoundState, part: SoundPart, pass: Boolean) {
         val all = part == SoundPart.ALL
         if (all || part == SoundPart.EQ) applyEq(engine, s)
-        if (all || part == SoundPart.BASS) engine.setBassBoost(s.bassOn, s.bassAmount / 100.0)
+        if (all || part == SoundPart.BASS) engine.setBassBoost(pass && s.bassOn, s.bassAmount / 100.0)
         if (all || part == SoundPart.WIDE) {
-            engine.setStereoWide(s.wideOn, s.wideAmount.toDouble())
+            engine.setStereoWide(pass && s.wideOn, s.wideAmount.toDouble())
             engine.setCrossfeed(s.crossfeedOn, s.crossfeedAmount.toDouble())
         }
         if (all || part == SoundPart.OUTPUT) {

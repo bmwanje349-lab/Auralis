@@ -726,6 +726,9 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         ))
     }
 
+    /** Songs are being picked: a sideways swipe must not leave the page and lose them. */
+    val isSelecting: Boolean get() = ::selectionBar.isInitialized && selectionBar.visibility == View.VISIBLE
+
     override fun back(): Boolean {
         if (searching) {
             closeSearch()

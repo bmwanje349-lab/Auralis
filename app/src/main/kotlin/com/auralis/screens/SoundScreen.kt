@@ -3,6 +3,7 @@ package com.auralis
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
@@ -47,7 +48,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     override fun refresh() {
         if (!::body.isInitialized) return
         val service = app.service
-        val state = "$tab|${System.identityHashCode(service)}"
+        val state = "$tab|${System.identityHashCode(service)}|${EffectsPass.open(app)}"
         if (state == built) return
         built = state
         tabs.removeAllViews()
@@ -313,6 +314,29 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
 
     private fun effects(service: PlaybackService) {
         val s = service.sound
+        val pass = EffectsPass.open(app)
+        if (!pass) app.ads.loadRewarded()
+
+        // Without the pass the card only offers the two ways in; its saved setting waits underneath.
+        fun locked(title: String, amount: Int): View = card {
+            setPadding(dp(10), dp(16), dp(10), dp(14))
+            gravity = Gravity.CENTER_HORIZONTAL
+            add(app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            add(KnobView(app, 0, 100, amount, "Strength", { "$it%" }, {}).apply {
+                active = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, dp(124), WRAP, top = 12)
+            add(app.text("Unlock", 14f, Theme.c.accent, 760).apply { gravity = Gravity.CENTER }, MATCH, dp(36), top = 8)
+        }.let { inside ->
+            FrameLayout(app).apply {
+                addView(inside, FrameLayout.LayoutParams(MATCH, WRAP))
+                // Lies over the knob, so a touch anywhere on the card asks instead of turning it.
+                addView(View(app).apply {
+                    contentDescription = "$title is locked. Unlock"
+                    pressable(null, 24) { app.offerEffectsPass { rebuild() } }
+                }, FrameLayout.LayoutParams(MATCH, MATCH))
+            }
+        }
 
         fun dial(title: String, on: Boolean, amount: Int, setOn: (Boolean) -> Unit, setAmount: (Int) -> Unit,
                  part: SoundPart, blinks: Boolean = false, touched: () -> Unit = {}): LinearLayout {
@@ -372,6 +396,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         }
         body.add(app.row {
             gravity = Gravity.TOP
+            if (!pass) {
+                add(locked("Bass boost", s.bassAmount), 0, WRAP, 1f, right = 6)
+                add(locked("Stereo widener", s.wideAmount), 0, WRAP, 1f, left = 6)
+                return@row
+            }
             add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
                 blinks = SoundHints.bassBlinks(app.prefs.bassHintDone), touched = { app.prefs.bassHintDone = true }),
                 0, WRAP, 1f, right = 6)

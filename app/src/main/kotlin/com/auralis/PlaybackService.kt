@@ -312,11 +312,14 @@ class PlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        EffectsPass.swipedAway = true
         if (!isPlaying()) closePlayer()
         super.onTaskRemoved(rootIntent)
     }
 
     private fun closePlayer() {
+        // Swiped away and now silent: the app is closed, though Android may keep its process for a while.
+        if (EffectsPass.swipedAway) EffectsPass.end()
         persistSession()
         stopCurrent()
         inForeground = false
@@ -367,10 +370,21 @@ class PlaybackService : Service() {
     /** Applies and remembers the sound settings after the caller changed [sound]. */
     internal fun soundChanged(part: SoundPart) {
         synchronized(configLock) {
-            listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part) }
+            listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part, EffectsPass.open(this@PlaybackService)) }
         }
         soundStore.save(sound)
         publishVolume()
+    }
+
+    /** Switches bass boost and the widener on or off again after the pass for them changed. */
+    internal fun refreshEffects() {
+        val pass = EffectsPass.open(this)
+        synchronized(configLock) {
+            listOfNotNull(session?.engine, preloadedSession?.engine).forEach {
+                soundApplier.apply(it, sound, SoundPart.BASS, pass)
+                soundApplier.apply(it, sound, SoundPart.WIDE, pass)
+            }
+        }
     }
 
     internal fun replaceSound(state: SoundState) {
@@ -936,7 +950,7 @@ class PlaybackService : Service() {
             s.engine = nativeEngine
             synchronized(configLock) {
                 nativeEngine.setReplayGainMetadata(replayGainTags)
-                soundApplier.apply(nativeEngine, sound, SoundPart.ALL)
+                soundApplier.apply(nativeEngine, sound, SoundPart.ALL, EffectsPass.open(this@PlaybackService))
             }
 
             synchronized(sessionLock) {

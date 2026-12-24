@@ -14,7 +14,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 
 /** Premium is bought once through Google Play. What Play last said is remembered, so it also works offline. */
 internal class Premium(private val app: MainActivity, private val changed: () -> Unit) {
-    private val saved = app.getSharedPreferences("auralis.premium", Context.MODE_PRIVATE)
+    private val saved = app.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     private var product: ProductDetails? = null
 
     val owned: Boolean get() = saved.getBoolean(OWNED, false)
@@ -98,8 +98,13 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
 
     fun destroy() = client.endConnection()
 
-    private companion object {
-        const val PRODUCT = "premium"
-        const val OWNED = "owned"
+    companion object {
+        /** What Play last said, for code that has no window, such as the player. */
+        fun isOwned(context: Context): Boolean =
+            context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getBoolean(OWNED, false)
+
+        private const val STORE = "auralis.premium"
+        private const val PRODUCT = "premium"
+        private const val OWNED = "owned"
     }
 }

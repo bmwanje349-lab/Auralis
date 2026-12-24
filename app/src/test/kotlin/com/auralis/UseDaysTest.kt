@@ -25,4 +25,11 @@ class UseDaysTest {
         assertFalse(UseDays.bannerDue(15))
         assertTrue(UseDays.bannerDue(16))
     }
+
+    @Test fun effectsNeedAPassAfterFifteenDaysOfUse() {
+        assertTrue(EffectsPass.allows(premium = false, useDays = 15, watched = false))
+        assertFalse(EffectsPass.allows(premium = false, useDays = 16, watched = false))
+        assertTrue(EffectsPass.allows(premium = true, useDays = 16, watched = false))
+        assertTrue(EffectsPass.allows(premium = false, useDays = 16, watched = true))
+    }
 }
