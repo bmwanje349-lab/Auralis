@@ -31,26 +31,77 @@ internal object OutputRules {
      */
     fun preloadRate(sourceRate: Int, openRate: Int): Int =
         if (openRate > 0 && (openRate >= sourceRate || openRate >= 44_100)) openRate else playableRate(sourceRate)
+}
 
-    /**
-     * Android's time stretcher (in use for every speed other than normal) turns each sample into a 16-bit number
-     * first, so a sample above full scale wraps round to the other side and is heard as a loud crack. At normal speed
-     * the same sample is simply cut at full scale, so cutting it here first sounds the same and keeps the stretcher
-     * safe. [samples] counts every sample (frames x 2 for stereo) in a float block that is little-endian.
-     */
-    fun clipToFullScale(block: ByteBuffer, samples: Int) {
-        for (i in 0 until samples) {
-            val at = i * 4
-            val v = block.getFloat(at)
-            if (v > 1.0f) block.putFloat(at, 1.0f)
-            else if (v < -1.0f) block.putFloat(at, -1.0f)
-            else if (v.isNaN()) block.putFloat(at, 0.0f)
+/**
+ * Keeps the sound handed to Android's time stretcher inside full scale.
+ *
+ * The stretcher (in the path for every speed other than normal, and it stays there after going back to normal) turns
+ * each sample into a 16-bit number without any check, so a sample above full scale wraps round to the other side and is
+ * heard as a loud crack. Bass Boost, the equalizer, the stereo widener, the room and the Volume boost can all go above
+ * full scale. Cutting the tops off would stop the wrapping but is itself a harsh crackle on loud bass, so this turns
+ * the level down smoothly around each peak instead: down just before it, held there long enough to span a whole wave of
+ * the deepest bass (so the wave keeps its shape), then slowly back up.
+ * Sound that never reaches full scale passes through bit for bit. No delay is added. Output thread only.
+ */
+internal class PeakGuard(sampleRate: Int) {
+    private val rate = sampleRate.coerceAtLeast(8_000)
+    private val attackStep = 1.0f / (rate * ATTACK_SECONDS)
+    private val release = 1.0 - kotlin.math.exp(-1.0 / (rate * RELEASE_SECONDS))
+    private val holdFrames = (rate * HOLD_SECONDS).toInt()
+    // Double: in Float the slow way back up stalls short of 1.
+    private var gain = 1.0
+    private var held = 0
+    private var wanted = FloatArray(1024)
+
+    /** [block] holds [frames] stereo frames of little-endian floats from its first byte. */
+    fun process(block: ByteBuffer, frames: Int) {
+        if (frames <= 0) return
+        if (wanted.size < frames) wanted = FloatArray(frames)
+        var needed = false
+        for (i in 0 until frames) {
+            var left = block.getFloat(i * 8)
+            var right = block.getFloat(i * 8 + 4)
+            // "Not a number" or endless values come from a damaged file: silence, rather than a bang.
+            if (!left.isFinite()) { left = 0.0f; block.putFloat(i * 8, left) }
+            if (!right.isFinite()) { right = 0.0f; block.putFloat(i * 8 + 4, right) }
+            val peak = max(kotlin.math.abs(left), kotlin.math.abs(right))
+            if (peak > CEILING) {
+                wanted[i] = CEILING / peak
+                needed = true
+            } else {
+                wanted[i] = 1.0f
+            }
+        }
+        if (!needed && gain == 1.0) return
+        // Backwards, so the level is already on its way down when a peak arrives.
+        for (i in frames - 2 downTo 0) wanted[i] = kotlin.math.min(wanted[i], wanted[i + 1] + attackStep)
+        for (i in 0 until frames) {
+            // Forwards: straight to what is wanted when that is lower, then held, then slowly back up.
+            val want = wanted[i].toDouble()
+            // A peak about as high as the last one starts the hold again, so a steady loud note keeps a steady level.
+            if (want < 1.0 && want <= gain * NEARLY_AS_HIGH) {
+                gain = kotlin.math.min(gain, want)
+                held = holdFrames
+            } else if (held > 0) {
+                held--
+            } else if (gain < 1.0) {
+                gain = kotlin.math.min(want, gain + (1.0 - gain) * release)
+                if (gain > 0.9999) gain = 1.0
+            }
+            if (gain == 1.0) continue
+            val g = gain.toFloat()
+            block.putFloat(i * 8, (block.getFloat(i * 8) * g).coerceIn(-CEILING, CEILING))
+            block.putFloat(i * 8 + 4, (block.getFloat(i * 8 + 4) * g).coerceIn(-CEILING, CEILING))
         }
     }
 
-    /** How long the sound already handed to the output takes to play: the whole buffer, plus a small margin. */
-    fun queuedAudioMs(bufferFrames: Int, sampleRate: Int): Long {
-        if (bufferFrames <= 0 || sampleRate <= 0) return 400L
-        return (bufferFrames * 1000L / sampleRate + 30L).coerceIn(60L, 1500L)
+    companion object {
+        /** The largest 16-bit value, so it fits however the phone scales the sound into 16 bits. */
+        const val CEILING = 32767.0f / 32768.0f
+        private const val ATTACK_SECONDS = 0.003f
+        private const val HOLD_SECONDS = 0.025f
+        private const val NEARLY_AS_HIGH = 1.02
+        private const val RELEASE_SECONDS = 0.2
     }
 }

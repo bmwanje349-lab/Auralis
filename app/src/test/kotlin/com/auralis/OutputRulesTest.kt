@@ -3,6 +3,9 @@ package com.auralis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -33,32 +36,59 @@ class OutputRulesTest {
         assertEquals(32_000, OutputRules.preloadRate(32_000, 0))
     }
 
-    @Test fun samplesBeyondFullScaleAreCutBeforeTheStretcherSeesThem() {
-        val values = floatArrayOf(0.25f, 1.5f, -2.0f, 1.0f, -1.0f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
-        val block = ByteBuffer.allocateDirect(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (v in values) block.putFloat(v)
-        OutputRules.clipToFullScale(block, values.size)
-        val expected = floatArrayOf(0.25f, 1.0f, -1.0f, 1.0f, -1.0f, 0.0f, 1.0f, -1.0f)
-        for (i in expected.indices) assertEquals("sample $i", expected[i], block.getFloat(i * 4), 0.0f)
-        assertEquals(values.size * 4, block.position())
-        assertEquals(values.size * 4, block.limit())
+    private fun block(frames: Int, sample: (Int) -> Float): ByteBuffer {
+        val b = ByteBuffer.allocateDirect(frames * 8).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            b.putFloat(i * 8, sample(i))
+            b.putFloat(i * 8 + 4, -sample(i))
+        }
+        return b
     }
 
-    @Test fun cuttingOnlyTouchesTheSamplesAskedFor() {
-        val block = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
-        for (v in floatArrayOf(3.0f, -3.0f, 3.0f, -3.0f)) block.putFloat(v)
-        OutputRules.clipToFullScale(block, 2)
-        assertEquals(1.0f, block.getFloat(0), 0.0f)
-        assertEquals(-1.0f, block.getFloat(4), 0.0f)
-        assertEquals(3.0f, block.getFloat(8), 0.0f)
-        assertEquals(-3.0f, block.getFloat(12), 0.0f)
+    private fun tone(i: Int, level: Float) = (level * sin(2.0 * PI * 55.0 * i / 48_000)).toFloat()
+
+    @Test fun soundInsideFullScaleIsNotTouched() {
+        val b = block(1024) { tone(it, 0.9f) }
+        PeakGuard(48_000).process(b, 1024)
+        for (i in 0 until 1024) assertEquals("frame $i", tone(i, 0.9f), b.getFloat(i * 8), 0.0f)
     }
 
-    @Test fun bufferedSoundTimeFollowsTheBufferAndStaysInRange() {
-        assertEquals(280L, OutputRules.queuedAudioMs(12_000, 48_000))
-        assertEquals(400L, OutputRules.queuedAudioMs(0, 48_000))
-        assertEquals(400L, OutputRules.queuedAudioMs(12_000, 0))
-        assertEquals(60L, OutputRules.queuedAudioMs(10, 48_000))
-        assertEquals(1_500L, OutputRules.queuedAudioMs(10_000_000, 48_000))
+    @Test fun loudSoundIsTurnedDownToFitWithoutFlatTops() {
+        val guard = PeakGuard(48_000)
+        var flat = 0
+        var last = 0.0f
+        for (n in 0 until 100) {
+            val b = block(1024) { tone(n * 1024 + it, 2.0f) }
+            guard.process(b, 1024)
+            for (i in 0 until 1024) {
+                val v = b.getFloat(i * 8)
+                assertTrue(abs(v) <= PeakGuard.CEILING)
+                assertEquals(-v, b.getFloat(i * 8 + 4), 0.0f)
+                if (n > 10 && abs(v) == PeakGuard.CEILING && v == last) flat++
+                last = v
+            }
+        }
+        // Cutting the tops off would leave hundreds of equal samples in every cycle.
+        assertTrue("flat samples: $flat", flat < 100)
+    }
+
+    @Test fun theLevelComesBackAfterAPeak() {
+        val guard = PeakGuard(48_000)
+        guard.process(block(1024) { 3.0f }, 1024)
+        var quiet = block(1024) { 0.5f }
+        for (n in 0 until 200) {
+            quiet = block(1024) { 0.5f }
+            guard.process(quiet, 1024)
+        }
+        assertEquals(0.5f, quiet.getFloat(1023 * 8), 0.0f)
+    }
+
+    @Test fun damagedSamplesBecomeSilenceAndOnlyTheFramesAskedForChange() {
+        val b = block(4) { floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY, 3.0f, 3.0f)[it] }
+        PeakGuard(48_000).process(b, 2)
+        assertEquals(0.0f, b.getFloat(0), 0.0f)
+        assertEquals(0.0f, b.getFloat(8), 0.0f)
+        assertEquals(3.0f, b.getFloat(16), 0.0f)
+        assertEquals(3.0f, b.getFloat(24), 0.0f)
     }
 }

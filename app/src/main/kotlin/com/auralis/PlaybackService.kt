@@ -80,8 +80,12 @@ class PlaybackService : Service() {
     private val listeners = ArrayList<() -> Unit>()
     private var orderSeed = 0.0
     @Volatile private var speed = 1.0f
-    // When the song first left normal speed: sound handed to the output before then may hold samples above full scale.
-    @Volatile private var speedClipFrom = 0L
+    // The output track that has been asked to change speed. Android's time stretcher stays in its path from then on,
+    // at normal speed too, so everything written to it must stay inside full scale (see PeakGuard).
+    @Volatile private var stretchedTrack: AudioTrack? = null
+    // The output track whose sound is being kept inside full scale, and the first frame for which that is true.
+    @Volatile private var guardedTrack: AudioTrack? = null
+    @Volatile private var guardedFromFrame = 0L
     private var speedApplyPending: Runnable? = null
     private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
     /** How far the request may be corrected: a bigger "correction" is a bad reading, not a bad phone. */
@@ -390,31 +394,34 @@ class PlaybackService : Service() {
     fun playbackSpeed(): Float = speed
 
     fun setPlaybackSpeed(value: Float) {
-        val before = speed
         speed = value.coerceIn(0.5f, 2.0f)
         Prefs(this).speed = speed
         resetSpeedMeter()
         speedApplyPending?.let { main.removeCallbacks(it) }
         speedApplyPending = null
-        // From now on every block is cut at full scale before it is written (see writeBlock). The stretcher is switched
-        // on only once the sound written earlier, which was not cut, has played out of the output's buffer.
-        if (before == 1.0f && speed != 1.0f) speedClipFrom = SystemClock.elapsedRealtime()
-        val track = outputTrack
-        if (track != null) {
-            val wait = if (speed == 1.0f || !isPlaying()) 0L else
-                speedClipFrom + OutputRules.queuedAudioMs(track.bufferSizeInFrames, track.sampleRate) - SystemClock.elapsedRealtime()
-            if (wait > 0L) {
-                val later = Runnable {
-                    speedApplyPending = null
-                    outputTrack?.let { applySpeed(it) }
-                }
-                speedApplyPending = later
-                main.postDelayed(later, wait)
-            } else {
-                applySpeed(track)
-            }
-        }
+        outputTrack?.let { applySpeedWhenSafe(it) }
         refreshControls()
+    }
+
+    /**
+     * Switches the time stretcher on only once every sound written to the output without protection has played. From
+     * the moment another speed is chosen, the output thread keeps new blocks inside full scale; this waits for the
+     * playback position to reach the first of them. It follows the position rather than the clock, so a pause (when
+     * the queued sound does not move) cannot let the stretcher reach unprotected sound.
+     */
+    private fun applySpeedWhenSafe(track: AudioTrack) {
+        speedApplyPending = null
+        if (outputTrack !== track) return
+        // Normal speed on a track that was never stretched: there is nothing to switch.
+        if (speed == 1.0f && stretchedTrack !== track) return
+        val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+        if (stretchedTrack === track || (guardedTrack === track && head >= guardedFromFrame)) {
+            applySpeed(track)
+            return
+        }
+        val again = Runnable { applySpeedWhenSafe(track) }
+        speedApplyPending = again
+        main.postDelayed(again, if (track.playState == AudioTrack.PLAYSTATE_PLAYING) 20L else 200L)
     }
 
     private fun speedKey(value: Float): Int = Math.round(value * 100f)
@@ -422,6 +429,8 @@ class PlaybackService : Service() {
     /** Asks the phone for the speed, corrected by what it was seen to really do at that speed. */
     private fun applySpeed(track: AudioTrack) {
         val effective = (speed * (speedTrims[speedKey(speed)] ?: 1.0f)).coerceIn(0.4f, 2.5f)
+        // Marked first, so the output thread protects the sound before the stretcher can see it.
+        stretchedTrack = track
         runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(effective).setPitch(1.0f) }
     }
 
@@ -444,7 +453,7 @@ class PlaybackService : Service() {
         speedTrims.clear()
         saveSpeedTrims()
         resetSpeedMeter()
-        outputTrack?.let { applySpeed(it) }
+        if (speedApplyPending == null) outputTrack?.let { applySpeedWhenSafe(it) }
     }
 
     /**
@@ -471,7 +480,7 @@ class PlaybackService : Service() {
         val track = outputTrack
         val target = speed
         if (s == null || track == null || s.sampleRate <= 0 || target == 1.0f || !isPlaying() ||
-            seekTargetMs >= 0L || transitionIncoming != null || pauseAfterFade) {
+            seekTargetMs >= 0L || transitionIncoming != null || pauseAfterFade || speedApplyPending != null) {
             resetSpeedMeter()
             return
         }
@@ -1492,6 +1501,7 @@ class PlaybackService : Service() {
         var fadeDrainTargetFrames = -1L
         var fadeStartFrame = -1L
         var incomingOwner: PlaybackSession? = null
+        var guard: PeakGuard? = null
 
         fun takeStartFrame(): Long {
             val f = if (fadeStartFrame >= 0L) fadeStartFrame else outputBytesWritten / 8L
@@ -1522,9 +1532,15 @@ class PlaybackService : Service() {
             }
             block.position(0)
             block.limit(frames * 8)
-            // Any speed but normal goes through Android's time stretcher, which turns a sample above full scale into a
-            // crack. Normal speed is left exactly as it was.
-            if (speed != 1.0f) OutputRules.clipToFullScale(block, frames * 2)
+            // Android's time stretcher turns a sample above full scale into a crack, and once a speed has been chosen it
+            // stays in this track's path, also after going back to normal. From then on the peaks are turned down to fit.
+            // A track that was never stretched is left exactly as it was.
+            if (guard == null && (speed != 1.0f || stretchedTrack === track)) {
+                guard = PeakGuard(track.sampleRate)
+                guardedFromFrame = outputBytesWritten / 8L
+                guardedTrack = track
+            }
+            guard?.process(block, frames)
             spectrum.push(block, frames, outputBytesWritten / 8L)
             var bytesRemaining = frames * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
