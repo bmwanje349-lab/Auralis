@@ -13,7 +13,7 @@ internal data class ReplayGainTags(
 )
 
 /** Thin JNI owner. Native queues and DSP state are created once per decoded stream. */
-internal class NativeAudioEngine(sampleRate: Int) : AutoCloseable {
+internal class NativeAudioEngine(val sampleRate: Int) : AutoCloseable {
     private var handle: Long = nativeCreate(sampleRate)
 
     /** How many custom EQ bands this engine was last sent. */

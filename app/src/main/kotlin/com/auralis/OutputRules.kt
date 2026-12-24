@@ -18,6 +18,15 @@ internal object OutputRules {
         return (wanted + BYTES_PER_FRAME - 1) / BYTES_PER_FRAME * BYTES_PER_FRAME
     }
 
+    /**
+     * How much of the output buffer is filled, in frames. What is in it already has its effects, so it is kept short:
+     * 80 ms, or what the phone needs at least. Faster speeds use it up faster and get proportionally more.
+     */
+    fun bufferFrames(sampleRate: Int, minBytes: Int, speed: Float): Int {
+        val least = max((if (minBytes > 0) minBytes else 16_384) / BYTES_PER_FRAME, sampleRate * 2 / 25)
+        return (least * max(1.0f, speed)).toInt()
+    }
+
     /** The rate to open the output at for a song decoded at [sourceRate]. */
     fun playableRate(sourceRate: Int): Int {
         var rate = sourceRate

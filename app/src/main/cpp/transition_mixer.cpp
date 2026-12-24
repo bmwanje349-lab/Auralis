@@ -139,8 +139,11 @@ void MBSTransitionMixer::processCrossfade(const float* outgoing, const float* in
         const float outR = outgoing != nullptr ? outgoing[i + 1] : 0.0f;
         const float inL = incoming != nullptr ? incoming[i] : 0.0f;
         const float inR = incoming != nullptr ? incoming[i + 1] : 0.0f;
-        const float outGain = rampedGain(contexts_[0], 0.0f);
-        const float inGain = rampedGain(contexts_[1], 1.0f);
+        // The two ramps run straight from 1 to 0 and 0 to 1. Turned into a quarter sine each, their powers add up to
+        // one, so two different songs stay equally loud all the way across (straight gains sag 3 dB in the middle).
+        constexpr float kQuarterTurn = 1.57079632679f;
+        const float outGain = std::sin(rampedGain(contexts_[0], 0.0f) * kQuarterTurn);
+        const float inGain = std::sin(rampedGain(contexts_[1], 1.0f) * kQuarterTurn);
         output[i] = outL * outGain + inL * inGain;
         output[i + 1] = outR * outGain + inR * inGain;
         ++processedFrames_;

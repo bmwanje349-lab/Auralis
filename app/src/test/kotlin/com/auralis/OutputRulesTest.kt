@@ -91,4 +91,11 @@ class OutputRulesTest {
         assertEquals(3.0f, b.getFloat(16), 0.0f)
         assertEquals(3.0f, b.getFloat(24), 0.0f)
     }
+
+    @Test fun theOutputBufferIsShortButNeverUnderWhatThePhoneNeeds() {
+        assertEquals(3_840, OutputRules.bufferFrames(48_000, 7_680, 1.0f))
+        assertEquals(7_680, OutputRules.bufferFrames(48_000, 7_680, 2.0f))
+        assertEquals(3_840, OutputRules.bufferFrames(48_000, 7_680, 0.5f))
+        assertEquals(6_000, OutputRules.bufferFrames(48_000, 48_000, 1.0f))
+    }
 }

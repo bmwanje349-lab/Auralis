@@ -3,6 +3,13 @@ package com.auralis
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** One curve for the ten-band equalizer; [gains] are dB for [SoundPresets.BAND_FREQUENCIES]. */
 internal class EqPreset(val name: String, val gains: FloatArray, val userMade: Boolean = false)
@@ -51,6 +58,61 @@ internal object SoundPresets {
         preset("Loudness", 5, 3, 0, 0, -1, 0, 0, 1, 3, 5),
         preset("Podcast", -5, -3, -1, 1, 3, 4, 4, 2, 0, -2)
     )
+}
+
+/**
+ * Makes the ten sliders mean what they show. Neighbouring bands overlap, so sending the slider values straight to the
+ * filters gives more than asked for in the middle and less at the two ends. This finds the filter gains whose combined
+ * curve passes through the slider value at every slider's frequency.
+ */
+internal object GraphicEq {
+    /** Where each filter sits. The two shelves have their corners inside the range, so 32 Hz and 16 kHz get the full gain. */
+    val FILTER_FREQUENCIES = intArrayOf(48, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 11500)
+    private const val LIMIT = 15.0
+
+    fun fit(sliders: FloatArray, sampleRate: Int): DoubleArray {
+        val gains = DoubleArray(SoundPresets.BAND_COUNT) { sliders[it].toDouble() }
+        if (sliders.all { it == 0f }) return gains
+        repeat(40) {
+            for (i in gains.indices) {
+                val error = sliders[i] - responseDb(gains, SoundPresets.BAND_FREQUENCIES[i].toDouble(), sampleRate)
+                gains[i] = (gains[i] + 0.7 * error).coerceIn(-LIMIT, LIMIT)
+            }
+        }
+        return gains
+    }
+
+    /** The level change of all ten filters together at [hz], with the same formulas as the engine's filters. */
+    fun responseDb(gains: DoubleArray, hz: Double, sampleRate: Int): Double {
+        var total = 0.0
+        val w = 2.0 * PI * min(hz, sampleRate * 0.49) / sampleRate
+        for (i in gains.indices) {
+            if (gains[i] == 0.0) continue
+            val f = min(FILTER_FREQUENCIES[i], sampleRate / 2 - 1)
+            val w0 = 2.0 * PI * f / sampleRate
+            val c = cos(w0)
+            val alpha = sin(w0) / (2.0 * SoundPresets.bandQ(i).toFloat())
+            val a = 10.0.pow(gains[i] / 40.0)
+            val beta = 2.0 * sqrt(a) * alpha
+            val k = when (SoundPresets.bandType(i)) {
+                4 -> doubleArrayOf(a * ((a + 1) - (a - 1) * c + beta), 2 * a * ((a - 1) - (a + 1) * c),
+                    a * ((a + 1) - (a - 1) * c - beta), (a + 1) + (a - 1) * c + beta,
+                    -2 * ((a - 1) + (a + 1) * c), (a + 1) + (a - 1) * c - beta)
+                5 -> doubleArrayOf(a * ((a + 1) + (a - 1) * c + beta), -2 * a * ((a - 1) + (a + 1) * c),
+                    a * ((a + 1) + (a - 1) * c - beta), (a + 1) - (a - 1) * c + beta,
+                    2 * ((a - 1) - (a + 1) * c), (a + 1) - (a - 1) * c - beta)
+                else -> doubleArrayOf(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a)
+            }
+            total += 10.0 * log10(power(k[0], k[1], k[2], w) / power(k[3], k[4], k[5], w))
+        }
+        return total
+    }
+
+    private fun power(x0: Double, x1: Double, x2: Double, w: Double): Double {
+        val re = x0 + x1 * cos(w) + x2 * cos(2 * w)
+        val im = x1 * sin(w) + x2 * sin(2 * w)
+        return re * re + im * im
+    }
 }
 
 /** Room effect choices: name, size, damping. Index 0 is off. */
@@ -208,9 +270,10 @@ internal class SoundApplier {
 
     private fun applyEq(engine: NativeAudioEngine, s: SoundState) {
         engine.setEqVolumeMatch(s.eqOn)
+        val fitted = GraphicEq.fit(s.gains, engine.sampleRate)
         for (i in 0 until SoundPresets.BAND_COUNT) {
-            engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), SoundPresets.BAND_FREQUENCIES[i],
-                SoundPresets.bandQ(i), s.gains[i].toDouble())
+            engine.setEqBand(i, s.eqOn, SoundPresets.bandType(i), GraphicEq.FILTER_FREQUENCIES[i],
+                SoundPresets.bandQ(i), fitted[i])
         }
         // The Bass knob has its own stage in the engine: Muso's bass curve and limiter, scaled by the knob (0 to 1).
         engine.setBassTone(s.eqOn && s.bassTone > 0f, (s.bassTone / SoundPresets.MAX_BASS_DB).toDouble())

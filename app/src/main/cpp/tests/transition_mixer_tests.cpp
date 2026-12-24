@@ -31,6 +31,8 @@ int main() {
     check(near(mixer.outgoingGain() + mixer.incomingGain(), 1.0f),
           "linear two-context gain deltas remain complementary");
     check(!mixer.crossfadeComplete(), "crossfade remains active after its first block");
+    for (int i = 0; i < 116; ++i) mixer.processCrossfade(outgoing.data(), incoming.data(), mixed.data(), frames);
+    check(near(mixed[0], std::sqrt(2.0f), 0.01f), "halfway, each song is at -3 dB: equal power, no sag");
 
     for (int i = 0; i < 300 && !mixer.crossfadeComplete(); ++i)
         mixer.processCrossfade(outgoing.data(), incoming.data(), mixed.data(), frames);

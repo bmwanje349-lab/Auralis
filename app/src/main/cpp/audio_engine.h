@@ -20,6 +20,8 @@ constexpr int kMaxCustomEqBands = 64;
 constexpr int kMaxEqBands = kReservedEqBands + kMaxCustomEqBands;
 constexpr int kChunkFrames = 1024;
 constexpr int kQueueSlots = 8;
+// The queue behind the DSP holds audio that already has its effects, so every block in it delays a slider change.
+constexpr int kOutputQueueSlots = 2;
 // The queue in front of the DSP holds decoded audio that has not been processed yet, so it can be deep without
 // delaying any change of sound setting (the equalizer is applied after it). Over a second of decoded music waits
 // here, so a stall in decoding (the phone busy with another app or the network) is covered without a gap.
@@ -161,6 +163,7 @@ public:
     void setEqVolumeMatch(bool enabled) noexcept;
     // Extra loudness applied after the equalizer; AudioPipeline limits the peaks at the output.
     void setVolumeBoostDb(double db) noexcept;
+    double volumeBoostDb() const noexcept { return volumeBoostDb_; }
     double eqMatchGainDb() const noexcept;
     void setMasterGainDb(double db) noexcept;
     void process(float* interleavedStereo, std::size_t frames) noexcept;
@@ -188,6 +191,22 @@ private:
     double postGain_ = 1.0;
     bool processedOnce_ = false;
     void updateEqMatch() noexcept;
+};
+
+// Gives back the No-DVC headroom whenever the sound does not need it. Everything before this runs exactly as it did,
+// with the headroom taken off; here the level is raised by the same amount again, except around peaks that would then
+// go over the ceiling. So nothing is ever quieter than with the fixed headroom, and music with room to spare is at
+// full level. The ceiling rises with the Volume boost: what the boost pushes over full scale still goes on.
+class HeadroomReturn {
+public:
+    void prepare(int sampleRate) noexcept;
+    void process(float* interleavedStereo, std::size_t frames, float mostGain, float ceiling) noexcept;
+private:
+    std::array<float, kChunkFrames> wanted_{};
+    double sampleRate_ = 48000.0;
+    double release_ = 0.0;
+    float gain_ = 1.0e9f;
+    int held_ = 0;
 };
 
 // Lock-free single-producer/single-consumer queue. Storage is allocated once during engine setup.
@@ -256,6 +275,8 @@ private:
     BassTone bassTone_{};
     AuralisDsp dsp_;
     int handOn(std::size_t frames) noexcept;
+    HeadroomReturn headroom_{};
+    int noDvcMb_ = 0;
     std::array<float, kChunkFrames * 2> scratch_{};
 };
 

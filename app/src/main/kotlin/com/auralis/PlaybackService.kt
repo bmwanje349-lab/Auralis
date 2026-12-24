@@ -87,6 +87,8 @@ class PlaybackService : Service() {
     @Volatile private var guardedTrack: AudioTrack? = null
     @Volatile private var guardedFromFrame = 0L
     private var speedApplyPending: Runnable? = null
+    // Added to the output buffer when the phone has run dry; kept for as long as the app lives.
+    @Volatile private var extraBufferFrames = 0
     private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
     /** How far the request may be corrected: a bigger "correction" is a bad reading, not a bad phone. */
     private val speedTrimRange = 0.88f..1.14f
@@ -431,6 +433,7 @@ class PlaybackService : Service() {
         val effective = (speed * (speedTrims[speedKey(speed)] ?: 1.0f)).coerceIn(0.4f, 2.5f)
         // Marked first, so the output thread protects the sound before the stretcher can see it.
         stretchedTrack = track
+        resizeOutput(track)
         runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(effective).setPitch(1.0f) }
     }
 
@@ -1128,14 +1131,26 @@ class PlaybackService : Service() {
                 .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .build())
-            .setBufferSizeInBytes(OutputRules.bufferBytes(sampleRate, minBytes))
+            // Room for twice the speed and for growing; only part of it is filled (see resizeOutput).
+            .setBufferSizeInBytes(OutputRules.bufferBytes(sampleRate, minBytes) * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()
             throw IOException("The phone could not open the audio output")
         }
+        resizeOutput(track)
         return track
+    }
+
+    private fun resizeOutput(track: AudioTrack) {
+        runCatching {
+            val minBytes = AudioTrack.getMinBufferSize(track.sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
+            val frames = OutputRules.bufferFrames(track.sampleRate, minBytes, speed) + extraBufferFrames
+            val set = track.setBufferSizeInFrames(frames)
+            // Newer phones wait for this much before the first sound; it must not be more than the buffer holds.
+            if (Build.VERSION.SDK_INT >= 31 && set > 0) track.setStartThresholdInFrames(set)
+        }
     }
 
     /** Hands the decoder the next piece of the file; true once the end of the file has been handed over. */
@@ -1502,6 +1517,9 @@ class PlaybackService : Service() {
         var fadeStartFrame = -1L
         var incomingOwner: PlaybackSession? = null
         var guard: PeakGuard? = null
+        var crossGuard: PeakGuard? = null
+        var underruns = 0
+        var blocksPlayed = 0
 
         fun takeStartFrame(): Long {
             val f = if (fadeStartFrame >= 0L) fadeStartFrame else outputBytesWritten / 8L
@@ -1563,6 +1581,18 @@ class PlaybackService : Service() {
                     outputBytesWritten += written.toLong()
                     bytesRemaining -= written
                 }
+            }
+            // A buffer that ran dry while playing is too short for this phone: give it 40 ms more. The first second
+            // after a start or a pause is not counted, as running dry there says nothing.
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                blocksPlayed = 0
+            } else {
+                val now = track.underrunCount
+                if (++blocksPlayed > 50 && now > underruns && extraBufferFrames < track.sampleRate / 4) {
+                    extraBufferFrames += track.sampleRate / 25
+                    resizeOutput(track)
+                }
+                underruns = now
             }
             val activeFade = outputFadeMixer
             if (activeFade != null && activeFade.singleFadeComplete) {
@@ -1635,6 +1665,7 @@ class PlaybackService : Service() {
                 }
             }
             if (track.playState == AudioTrack.PLAYSTATE_PAUSED) {
+                blocksPlayed = 0
                 try { Thread.sleep(40) } catch (_: InterruptedException) { break }
                 continue
             }
@@ -1699,7 +1730,10 @@ class PlaybackService : Service() {
                     }
                     val outgoingEnded = currentFrames == 0 && active.decoderDone.get() && active.dspDone.get()
                     if (incomingFrames > 0 && (currentFrames > 0 || outgoingEnded)) {
-                        if (fadeStartFrame < 0L) fadeStartFrame = outputBytesWritten / 8L
+                        if (fadeStartFrame < 0L) {
+                            fadeStartFrame = outputBytesWritten / 8L
+                            crossGuard = PeakGuard(active.sampleRate)
+                        }
                         startFadeIfReady(active, incoming)
                         val frames = if (currentFrames > 0) minOf(currentFrames - currentOffset, incomingFrames - incomingOffset)
                             else incomingFrames - incomingOffset
@@ -1713,6 +1747,8 @@ class PlaybackService : Service() {
                             mixedBuffer.flip()
                         }
                         mixedBuffer.position(0)
+                        // Two full-level songs together can pass full scale; with the Volume boost that is left alone.
+                        if (sound.boostDb == 0f) crossGuard?.process(mixedBuffer, frames)
                         writeBlock(mixedBuffer, frames)
                         if (currentFrames > 0) {
                             active.framesConsumed += frames

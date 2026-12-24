@@ -232,7 +232,7 @@ int main() {
         check(accepted == kInputQueueSlots, "The queue in front of the DSP holds over a second of decoded audio");
         int processed = 0;
         while (deepInput.processOne() > 0) ++processed;
-        check(processed == kQueueSlots, "The queue behind the DSP stays short, so sound settings are heard soon");
+        check(processed == kOutputQueueSlots, "The queue behind the DSP stays short, so sound settings are heard soon");
     }
 
     AudioPipeline pipeline(48000);

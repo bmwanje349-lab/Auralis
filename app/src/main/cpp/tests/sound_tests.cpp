@@ -215,25 +215,30 @@ int main() {
         check(std::fabs(settled - 0.1 * std::pow(10.0, 15.0 / 20.0)) < 0.001, "the Volume boost stops at 15 dB", settled);
     }
     {
-        AudioPipeline pipeline(kRate);
-        pipeline.setNoDvcMb(-600);
-        // Half a second of a steady level, fed in chunks, so the look-ahead has settled.
-        const std::size_t total = kRate / 2;
-        std::vector<float> in(2 * 1024), got(2 * 1024);
-        std::vector<float> all;
-        const auto take = [&]() { for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0;) all.insert(all.end(), got.begin(), got.begin() + 2 * n); };
-        for (std::size_t at = 0; at < total; at += 1024) {
-            const std::size_t n = std::min<std::size_t>(1024, total - at);
-            for (std::size_t i = 0; i < n; ++i) { in[2 * i] = 0.5f; in[2 * i + 1] = -0.5f; }
-            pipeline.enqueueInput(in.data(), n);
-            pipeline.processOne();
-            take();
+        // The No-DVC headroom only takes level away when the sound would not fit without it, and never more than
+        // the headroom itself.
+        const struct { float in; double boost; double out; const char* what; } cases[] = {
+            {0.5f, 0.0, 0.5, "with room to spare the headroom is given back in full"},
+            {1.0f, 0.0, 1.0, "full scale comes out at full scale"},
+            {1.5f, 0.0, 1.0, "a peak over full scale is brought down to it"},
+            {2.5f, 0.0, 1.253, "never more is taken off than the 6 dB of headroom"},
+            {0.5f, 9.0, 1.409, "the Volume boost still goes past full scale"},
+        };
+        for (const auto& c : cases) {
+            AudioPipeline pipeline(kRate);
+            pipeline.setNoDvcMb(-600);
+            pipeline.setVolumeBoostDb(c.boost);
+            std::vector<float> in(2 * 1024), got(2 * 1024);
+            float settled = 0.0f;
+            std::size_t frames = 0;
+            for (int block = 0; block < 24; ++block) {
+                for (std::size_t i = 0; i < 1024; ++i) { in[2 * i] = c.in; in[2 * i + 1] = -c.in; }
+                pipeline.enqueueInput(in.data(), 1024);
+                pipeline.processOne();
+                for (std::size_t n; (n = pipeline.dequeueOutput(got.data(), 1024)) > 0; frames += n) settled = got[2 * (n - 1)];
+            }
+            check(frames == 24 * 1024 && std::fabs(settled - c.out) < 0.003, c.what, settled);
         }
-        pipeline.flushTail();
-        take();
-        const std::size_t frames = all.size() / 2;
-        const float settled = all[2 * (total - 2000)];
-        check(frames == total && std::fabs(settled - 0.2506f) < 0.001f, "No-DVC headroom lowers the output by 6 dB", settled);
     }
     {
         // Fine tuning: 64 bands of the listener's own, after the ten equalizer bands, bass and treble.
