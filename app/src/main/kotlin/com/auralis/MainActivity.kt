@@ -750,7 +750,7 @@ class MainActivity : Activity() {
             if (byListener) requestAudioPermission()
             return
         }
-        if (byListener) SongFinder.look(this, true)
+        if (byListener) SongFinder.look(this, true, asked = true)
         val first = !Library.scanned
         Library.refresh(this) { changed ->
             if (isDestroyed) return@refresh

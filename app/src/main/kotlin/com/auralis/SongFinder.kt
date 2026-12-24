@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Finds songs that are on the phone but not yet in its media library (some downloaders, Bluetooth and file
  * managers never tell Android about them) and has Android add them. The library's own observer then shows
  * them. All of it runs on a background-priority thread, so opening and using the app do not wait for it.
- * From Android 11 the system indexes files itself and hides unindexed ones from apps, so nothing is done there.
+ * From Android 11 apps cannot see unindexed files, so the system is asked to scan the folders instead. It walks
+ * them itself, in its own process, and only reads files that are new or changed. No extra permission is needed.
  */
 internal object SongFinder {
     private val audio = setOf("mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav")
@@ -27,6 +28,8 @@ internal object SongFinder {
     private val folders = HashMap<String, Folder>()
     private val asked = HashMap<String, Long>()
     private var walkedAllAt = 0L
+    private var scannedAllAt = 0L
+    private var scannedMusicAt = 0L
 
     private val queued = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -37,17 +40,48 @@ internal object SongFinder {
     }
 
     /** [fresh] is for coming back to the app, when folders are more likely to have changed. */
-    fun look(context: Context, fresh: Boolean) {
-        if (Build.VERSION.SDK_INT >= 30) return
+    fun look(context: Context, fresh: Boolean, asked: Boolean = false) {
         val app = context.applicationContext
         if (!queued.compareAndSet(false, true)) return
         executor.execute {
             try {
-                runCatching { search(app, fresh) }
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= 30) askSystem(app, fresh, asked) else search(app, fresh)
+                }
             } finally {
                 queued.set(false)
             }
         }
+    }
+
+    /**
+     * All of shared storage on opening or coming back (at most once a minute), and in between only Music and
+     * Download, where new songs usually land. [now] is the "Scan for new music" button.
+     */
+    private fun askSystem(app: Context, fresh: Boolean, now: Boolean) {
+        val time = SystemClock.elapsedRealtime()
+        val folders = when {
+            now || (fresh && (scannedAllAt == 0L || time - scannedAllAt > 60_000L)) -> {
+                scannedAllAt = time
+                scannedMusicAt = time
+                roots(app)
+            }
+            time - scannedMusicAt > 60_000L -> {
+                scannedMusicAt = time
+                listOf(Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS)
+                    .map { Environment.getExternalStoragePublicDirectory(it) }
+            }
+            else -> return
+        }
+        MediaScannerConnection.scanFile(app, folders.map { it.path }.toTypedArray(), null, null)
+    }
+
+    /** The phone's own storage and any SD card. */
+    private fun roots(app: Context): List<File> {
+        val cards = app.getExternalFilesDirs(null).mapNotNull { dir ->
+            dir?.let { File(it.path.substringBefore("/Android/")) }
+        }
+        return (listOf(Environment.getExternalStorageDirectory()) + cards).distinct()
     }
 
     private fun search(app: Context, fresh: Boolean) {
@@ -60,10 +94,7 @@ internal object SongFinder {
         val known by lazy { indexed(app) }
         val found = ArrayList<String>()
         val waiting = ArrayDeque<File>()
-        waiting.add(Environment.getExternalStorageDirectory())
-        app.getExternalFilesDirs(null).forEach { dir ->
-            if (dir != null) waiting.add(File(dir.path.substringBefore("/Android/")))
-        }
+        waiting.addAll(roots(app))
         val visited = HashSet<String>()
         while (waiting.isNotEmpty()) {
             val dir = waiting.removeLast()
