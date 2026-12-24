@@ -5,69 +5,81 @@
 
 namespace auralis {
 namespace {
-constexpr double kCombMs[6] = {29.7, 33.9, 37.1, 41.1, 43.7, 47.9};
-constexpr double kAllpassMs[2] = {5.0, 1.7};
-constexpr double kStereoSpreadMs = 0.53;
-constexpr double kPreDelayMs = 12.0;
-constexpr double kMaxScale = 1.4;
-constexpr float kAllpassGain = 0.6f;
+constexpr double kPi = 3.141592653589793;
+constexpr double kLineMs[8] = {29.7, 34.3, 39.1, 44.9, 51.7, 58.3, 66.1, 73.9};
+constexpr double kDiffuserMs[4] = {4.77, 3.59, 12.73, 9.31};
+constexpr float kDiffuserGain[4] = {0.72f, 0.72f, 0.62f, 0.62f};
+constexpr double kTapMs[2][6] = {{4.3, 11.9, 17.1, 23.3, 31.7, 41.9}, {6.1, 9.7, 19.9, 27.1, 35.3, 45.7}};
+constexpr float kTapGain[6] = {0.80f, 0.62f, -0.52f, 0.42f, -0.33f, 0.26f};
+constexpr double kModMs = 0.22;
 constexpr float kMaxWet = 0.9f;
+constexpr float kEarlyLevel = 0.42f;
+constexpr float kLateLevel = 0.68f;
 inline float flush(float v) noexcept { return std::fabs(v) < 1.0e-18f ? 0.0f : v; }
 }  // namespace
 
+void RoomReverb::Delay::prepare(std::size_t size) { data.assign(size + 4, 0.0f); pos = 0; }
+float RoomReverb::Delay::at(float delay) const noexcept {
+    const std::size_t size = data.size();
+    const std::size_t whole = static_cast<std::size_t>(delay);
+    const float part = delay - static_cast<float>(whole);
+    std::size_t i = pos + size - whole;
+    if (i >= size) i -= size;
+    const float a = data[i], b = data[i == 0 ? size - 1 : i - 1];
+    return a + (b - a) * part;
+}
+void RoomReverb::Delay::push(float value) noexcept {
+    data[pos] = value;
+    if (++pos >= data.size()) pos = 0;
+}
+void RoomReverb::Delay::clear() noexcept { std::fill(data.begin(), data.end(), 0.0f); pos = 0; }
+
 RoomReverb::RoomReverb(int sampleRate) : sampleRate_(std::clamp(sampleRate, 8000, 384000)) {
     const double perMs = sampleRate_ / 1000.0;
-    for (int c = 0; c < 2; ++c) {
-        for (int i = 0; i < kCombs; ++i) {
-            channels_[c].comb[i].data.assign(
-                static_cast<std::size_t>((kCombMs[i] + kStereoSpreadMs) * kMaxScale * perMs) + 2, 0.0f);
-        }
-        for (int i = 0; i < kAllpasses; ++i) {
-            channels_[c].allpass[i].data.assign(
-                static_cast<std::size_t>((kAllpassMs[i] + kStereoSpreadMs) * perMs) + 2, 0.0f);
-        }
+    input_.prepare(static_cast<std::size_t>(100.0 * perMs));
+    for (int i = 0; i < kDiffusers; ++i) {
+        diffuserLength_[i] = static_cast<float>(std::floor(kDiffuserMs[i] * perMs));
+        diffuser_[i].prepare(static_cast<std::size_t>(diffuserLength_[i]));
     }
-    preDelay_.assign(static_cast<std::size_t>(kPreDelayMs * perMs) + 1, 0.0f);
-    configure();
-    settle();
+    for (int i = 0; i < kLines; ++i) line_[i].prepare(static_cast<std::size_t>((kLineMs[i] * 1.35 + 1.0) * perMs));
+    now_ = before_ = shapeFor(size_);
 }
 
-void RoomReverb::configure() noexcept {
+RoomReverb::Shape RoomReverb::shapeFor(float size) const noexcept {
     const double perMs = sampleRate_ / 1000.0;
-    const double scale = 0.6 + 0.8 * size_;
-    const auto resize = [](Line& line, double wanted) {
-        line.previous = line.length;
-        line.length = std::clamp<std::size_t>(static_cast<std::size_t>(wanted), 1, line.data.size());
-    };
-    for (int c = 0; c < 2; ++c) {
-        const double spread = c == 0 ? 0.0 : kStereoSpreadMs;
-        for (int i = 0; i < kCombs; ++i) resize(channels_[c].comb[i], (kCombMs[i] + spread) * scale * perMs);
-        for (int i = 0; i < kAllpasses; ++i) resize(channels_[c].allpass[i], (kAllpassMs[i] + spread) * perMs);
+    const double scale = 0.55 + 0.75 * size;
+    // Seconds for the tail to fall by 60 dB: about 0.6 for a room, 2 for a hall, 3.4 for an arena.
+    const double decay = 0.4 + 3.0 * std::pow(static_cast<double>(size), 1.6);
+    Shape s;
+    s.preDelay = static_cast<float>((6.0 + 24.0 * size) * perMs);
+    for (int i = 0; i < kLines; ++i) {
+        const double ms = kLineMs[i] * scale;
+        s.length[i] = static_cast<float>(std::floor(ms * perMs));
+        s.gain[i] = static_cast<float>(std::pow(10.0, -3.0 * (ms / 1000.0) / decay));
     }
-    feedbackTarget_ = 0.68f + 0.22f * size_;
-    // Keeps the tail level roughly the same for every size.
-    inputGainTarget_ = std::sqrt((1.0f - feedbackTarget_ * feedbackTarget_) / static_cast<float>(kCombs));
-    fade_ = 0.0f;
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < kTaps; ++i) s.tap[c][i] = static_cast<float>(kTapMs[c][i] * scale * perMs);
+    return s;
+}
+
+// The old and new delays are crossfaded, so the tail that is ringing carries on while the knob is dragged.
+void RoomReverb::resize() noexcept {
+    if (dirty_ && fade_ < 1.0f) { resizePending_ = true; return; }
+    before_ = now_;
+    now_ = shapeFor(size_);
+    fade_ = dirty_ ? 0.0f : 1.0f;
     resizePending_ = false;
 }
 
-// Nothing is ringing, so there is nothing to fade from.
-void RoomReverb::settle() noexcept {
-    feedback_ = feedbackTarget_;
-    inputGain_ = inputGainTarget_;
-    fade_ = 1.0f;
-}
-
 void RoomReverb::clear() noexcept {
-    for (Channel& channel : channels_) {
-        for (Line& line : channel.comb) { std::fill(line.data.begin(), line.data.end(), 0.0f); line.store = 0.0f; line.pos = 0; }
-        for (Line& line : channel.allpass) { std::fill(line.data.begin(), line.data.end(), 0.0f); line.pos = 0; }
-    }
-    std::fill(preDelay_.begin(), preDelay_.end(), 0.0f);
-    preDelayPos_ = 0;
+    input_.clear();
+    for (Delay& d : diffuser_) d.clear();
+    for (Delay& d : line_) d.clear();
+    store_.fill(0.0f);
+    low_ = lower_ = high_ = 0.0f;
+    phase_ = 0.0;
     dirty_ = false;
-    if (resizePending_) configure();
-    settle();
+    resize();
 }
 
 void RoomReverb::setEnabled(bool enabled) noexcept { enabled_ = enabled; }
@@ -78,47 +90,12 @@ void RoomReverb::setParameter(int index, double value) noexcept {
     if (index == 0) {
         if (std::fabs(v - size_) < 1.0e-4f) return;
         size_ = v;
-        // The tail that is already ringing carries on; wiping it would cut the sound while the knob is dragged.
-        if (dirty_ && fade_ < 1.0f) resizePending_ = true;
-        else {
-            configure();
-            if (!dirty_) settle();
-        }
+        resize();
     } else if (index == 1) {
         damping_ = v;
     } else if (index == 2) {
         amount_ = v;
     }
-}
-
-// The sample written `length` frames ago; during a size change, a blend of the old and new delay.
-template <typename Line>
-static float read(const Line& line, float fade) noexcept {
-    const std::size_t size = line.data.size();
-    const float now = line.data[(line.pos + size - line.length) % size];
-    if (fade >= 1.0f) return now;
-    const float before = line.data[(line.pos + size - line.previous) % size];
-    return before + (now - before) * fade;
-}
-
-float RoomReverb::tick(Channel& channel, float input) noexcept {
-    const float damp = 0.05f + 0.75f * damping_;
-    float sum = 0.0f;
-    for (Line& line : channel.comb) {
-        const float out = read(line, fade_);
-        line.store = flush(out * (1.0f - damp) + line.store * damp);
-        line.data[line.pos] = input + line.store * feedback_;
-        if (++line.pos >= line.data.size()) line.pos = 0;
-        sum += out;
-    }
-    for (Line& line : channel.allpass) {
-        const float delayed = read(line, fade_);
-        const float out = delayed - kAllpassGain * sum;
-        line.data[line.pos] = flush(sum + kAllpassGain * out);
-        if (++line.pos >= line.data.size()) line.pos = 0;
-        sum = out;
-    }
-    return sum;
 }
 
 void RoomReverb::process(float* x, std::size_t frames) noexcept {
@@ -131,22 +108,69 @@ void RoomReverb::process(float* x, std::size_t frames) noexcept {
     dirty_ = true;
     const float smooth = static_cast<float>(1.0 - std::exp(-1.0 / (0.03 * sampleRate_)));
     const float fadeStep = static_cast<float>(1.0 / (0.05 * sampleRate_));
-    for (std::size_t i = 0; i < frames; ++i) {
+    // Damping sets how fast the highs die: the tail's low-pass goes from about 12 kHz down to 2 kHz.
+    const double cutoff = std::min(12000.0 - 10000.0 * damping_, 0.45 * sampleRate_);
+    const float keep = static_cast<float>(1.0 - std::exp(-2.0 * kPi * cutoff / sampleRate_));
+    const float lowCut = static_cast<float>(1.0 - std::exp(-2.0 * kPi * 160.0 / sampleRate_));
+    const float highCut = static_cast<float>(1.0 - std::exp(-2.0 * kPi * std::min(9000.0, 0.45 * sampleRate_) / sampleRate_));
+    const float depth = static_cast<float>(kModMs * sampleRate_ / 1000.0);
+    const double turn = 2.0 * kPi * 0.43 / sampleRate_;
+    for (std::size_t n = 0; n < frames; ++n) {
         wet_ += (target - wet_) * smooth;
-        feedback_ += (feedbackTarget_ - feedback_) * smooth;
-        inputGain_ += (inputGainTarget_ - inputGain_) * smooth;
-        if (fade_ < 1.0f) fade_ = std::min(1.0f, fade_ + fadeStep);
-        else if (resizePending_) configure();
         if (std::fabs(target - wet_) < 1.0e-5f) wet_ = target;
-        const float l = x[2 * i], r = x[2 * i + 1];
-        const float mono = preDelay_[preDelayPos_];
-        preDelay_[preDelayPos_] = std::isfinite(l + r) ? (l + r) * 0.5f : 0.0f;
-        if (++preDelayPos_ >= preDelay_.size()) preDelayPos_ = 0;
-        const float input = mono * inputGain_;
-        const float wl = tick(channels_[0], input);
-        const float wr = tick(channels_[1], input);
-        x[2 * i] = l + wl * wet_;
-        x[2 * i + 1] = r + wr * wet_;
+        if (fade_ < 1.0f) fade_ = std::min(1.0f, fade_ + fadeStep);
+        else if (resizePending_) resize();
+        const float l = x[2 * n], r = x[2 * n + 1];
+        const float mono = std::isfinite(l + r) ? (l + r) * 0.5f : 0.0f;
+        low_ = flush(low_ + lowCut * (mono - low_));
+        const float once = mono - low_;
+        lower_ = flush(lower_ + lowCut * (once - lower_));
+        high_ = flush(high_ + highCut * (once - lower_ - high_));
+        input_.push(high_);
+        const bool fading = fade_ < 1.0f;
+        const auto blend = [&](const Delay& d, float a, float b) noexcept {
+            const float fresh = d.at(b);
+            if (!fading) return fresh;
+            const float old = d.at(a);
+            return old + (fresh - old) * fade_;
+        };
+        float early[2] = {0.0f, 0.0f};
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < kTaps; ++i) early[c] += kTapGain[i] * blend(input_, before_.tap[c][i], now_.tap[c][i]);
+
+        float in = blend(input_, before_.preDelay, now_.preDelay);
+        for (int i = 0; i < kDiffusers; ++i) {
+            const float delayed = diffuser_[i].at(diffuserLength_[i]);
+            const float out = delayed - kDiffuserGain[i] * in;
+            diffuser_[i].push(flush(in + kDiffuserGain[i] * out));
+            in = out;
+        }
+
+        phase_ += turn;
+        if (phase_ > 2.0 * kPi) phase_ -= 2.0 * kPi;
+        const float s = static_cast<float>(std::sin(phase_)) * depth, c = static_cast<float>(std::cos(phase_)) * depth;
+        const float wobble[kLines] = {s, c, -s, -c, 0.7f * c, -0.7f * s, -0.7f * c, 0.7f * s};
+        std::array<float, kLines> v;
+        for (int i = 0; i < kLines; ++i) {
+            const float out = blend(line_[i], before_.length[i] + wobble[i], now_.length[i] + wobble[i]);
+            store_[i] = flush(store_[i] + keep * (out - store_[i]));
+            const float gain = fading ? before_.gain[i] + (now_.gain[i] - before_.gain[i]) * fade_ : now_.gain[i];
+            v[i] = store_[i] * gain;
+        }
+        const float wl = v[0] - v[1] + v[2] - v[3] + v[4] - v[5] + v[6] - v[7];
+        const float wr = v[0] + v[1] - v[2] - v[3] + v[4] + v[5] - v[6] - v[7];
+        // Hadamard mixing: every line feeds every other, without gaining or losing energy.
+        for (int half = 1; half < kLines; half *= 2)
+            for (int i = 0; i < kLines; i += 2 * half)
+                for (int j = i; j < i + half; ++j) {
+                    const float a = v[j], b = v[j + half];
+                    v[j] = a + b;
+                    v[j + half] = a - b;
+                }
+        for (int i = 0; i < kLines; ++i) line_[i].push(flush(in * 0.5f + v[i] * 0.35355339f));
+
+        x[2 * n] = l + (early[0] * kEarlyLevel + wl * kLateLevel) * wet_;
+        x[2 * n + 1] = r + (early[1] * kEarlyLevel + wr * kLateLevel) * wet_;
     }
 }
 

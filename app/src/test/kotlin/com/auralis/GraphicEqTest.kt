@@ -19,4 +19,9 @@ class GraphicEqTest {
     @Test fun everyBuiltInPresetGivesWhatItShows() = SoundPresets.builtIn.forEach { check(it.gains) }
 
     @Test fun flatStaysFlat() = check(FloatArray(10))
+
+    @Test fun theCurveStaysNearTheLineBetweenTwoSliders() {
+        val gains = GraphicEq.fit(FloatArray(10) { 6f }, 48_000)
+        for (n in 0..72) assertEquals(6.0, GraphicEq.responseDb(gains, GraphicEq.frequencyAt(n / 8.0), 48_000), 1.0)
+    }
 }

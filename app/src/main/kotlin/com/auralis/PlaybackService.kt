@@ -13,7 +13,6 @@ import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.PlaybackParams
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.AudioManager
@@ -80,25 +79,10 @@ class PlaybackService : Service() {
     private val listeners = ArrayList<() -> Unit>()
     private var orderSeed = 0.0
     @Volatile private var speed = 1.0f
-    // The output track that has been asked to change speed. Android's time stretcher stays in its path from then on,
-    // at normal speed too, so everything written to it must stay inside full scale (see PeakGuard).
-    @Volatile private var stretchedTrack: AudioTrack? = null
-    // The output track whose sound is being kept inside full scale, and the first frame for which that is true.
-    @Volatile private var guardedTrack: AudioTrack? = null
-    @Volatile private var guardedFromFrame = 0L
-    private var speedApplyPending: Runnable? = null
+    // Which output frame holds which part of the song, for the output that is playing.
+    @Volatile private var speedClock: Pair<AudioTrack, SpeedClock>? = null
     // Added to the output buffer when the phone has run dry; kept for as long as the app lives.
     @Volatile private var extraBufferFrames = 0
-    private val speedTrims = java.util.concurrent.ConcurrentHashMap<Int, Float>()
-    /** How far the request may be corrected: a bigger "correction" is a bad reading, not a bad phone. */
-    private val speedTrimRange = 0.88f..1.14f
-    @Volatile private var measuredSpeed = 0f
-    private val speedReadings = ArrayList<Double>()
-    private var meterTrack: AudioTrack? = null
-    private var meterFrames = 0L
-    private var meterNs = 0L
-    private var meterUnderruns = 0
-    private var meterFixes = 0
     @Volatile private var stopAtTrackEnd = false
     @Volatile private var failuresInRow = 0
     @Volatile private var inForeground = false
@@ -278,11 +262,6 @@ class PlaybackService : Service() {
         transitionSettings = MBSTransitionSettings.read(this)
         sound = soundStore.load()
         speed = Prefs(this).speed
-        for (part in Prefs(this).speedTrims.split(';')) {
-            val key = part.substringBefore('=').toIntOrNull() ?: continue
-            val trim = part.substringAfter('=', "").toFloatOrNull() ?: continue
-            if (trim in speedTrimRange) speedTrims[key] = trim
-        }
         val powerManager = getSystemService(PowerManager::class.java)
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback").apply { setReferenceCounted(false) }
         createNotificationChannel()
@@ -298,7 +277,6 @@ class PlaybackService : Service() {
         dropBoostBelowFullVolume()
         audioManager?.registerAudioDeviceCallback(deviceCallback, main)
         main.postDelayed(autosave, 10_000L)
-        main.postDelayed(speedMeter, 1000L)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -398,131 +376,7 @@ class PlaybackService : Service() {
     fun setPlaybackSpeed(value: Float) {
         speed = value.coerceIn(0.5f, 2.0f)
         Prefs(this).speed = speed
-        resetSpeedMeter()
-        speedApplyPending?.let { main.removeCallbacks(it) }
-        speedApplyPending = null
-        outputTrack?.let { applySpeedWhenSafe(it) }
         refreshControls()
-    }
-
-    /**
-     * Switches the time stretcher on only once every sound written to the output without protection has played. From
-     * the moment another speed is chosen, the output thread keeps new blocks inside full scale; this waits for the
-     * playback position to reach the first of them. It follows the position rather than the clock, so a pause (when
-     * the queued sound does not move) cannot let the stretcher reach unprotected sound.
-     */
-    private fun applySpeedWhenSafe(track: AudioTrack) {
-        speedApplyPending = null
-        if (outputTrack !== track) return
-        // Normal speed on a track that was never stretched: there is nothing to switch.
-        if (speed == 1.0f && stretchedTrack !== track) return
-        val head = track.playbackHeadPosition.toLong() and 0xffffffffL
-        if (stretchedTrack === track || (guardedTrack === track && head >= guardedFromFrame)) {
-            applySpeed(track)
-            return
-        }
-        val again = Runnable { applySpeedWhenSafe(track) }
-        speedApplyPending = again
-        main.postDelayed(again, if (track.playState == AudioTrack.PLAYSTATE_PLAYING) 20L else 200L)
-    }
-
-    private fun speedKey(value: Float): Int = Math.round(value * 100f)
-
-    /** Asks the phone for the speed, corrected by what it was seen to really do at that speed. */
-    private fun applySpeed(track: AudioTrack) {
-        val effective = (speed * (speedTrims[speedKey(speed)] ?: 1.0f)).coerceIn(0.4f, 2.5f)
-        // Marked first, so the output thread protects the sound before the stretcher can see it.
-        stretchedTrack = track
-        resizeOutput(track)
-        runCatching { track.playbackParams = PlaybackParams().allowDefaults().setSpeed(effective).setPitch(1.0f) }
-    }
-
-    /** The speed the song is really playing at right now, or 0 when it has not been measured. */
-    fun measuredSpeed(): Float = measuredSpeed
-
-    private fun resetSpeedMeter() {
-        speedReadings.clear()
-        meterTrack = null
-        meterFixes = 0
-        measuredSpeed = 0f
-    }
-
-    private fun saveSpeedTrims() {
-        Prefs(this).speedTrims = speedTrims.entries.joinToString(";") { "${it.key}=${it.value}" }
-    }
-
-    /** Forgets everything learned about this phone's speeds and measures again from the next seconds of playing. */
-    fun resetSpeedTrims() {
-        speedTrims.clear()
-        saveSpeedTrims()
-        resetSpeedMeter()
-        if (speedApplyPending == null) outputTrack?.let { applySpeedWhenSafe(it) }
-    }
-
-    /**
-     * Bluetooth and hearing-aid outputs take audio in larger steps, so what the head position says over a few
-     * seconds is not trusted to teach the phone a correction. The speed is still shown, just not learned from.
-     */
-    private fun burstyOutput(track: AudioTrack): Boolean {
-        if (Build.VERSION.SDK_INT < 24) return false
-        val type = runCatching { track.routedDevice?.type }.getOrNull() ?: return false
-        return type == 7 || type == 8 || type == 23 || type == 26 || type == 27 || type == 30
-    }
-
-    // Watches how fast the song really moves against the clock. Some phones do not keep to the
-    // speed they are asked for, so when it is clearly off the request is corrected and remembered.
-    private val speedMeter = object : Runnable {
-        override fun run() {
-            try { checkSpeed() } catch (_: Throwable) { resetSpeedMeter() }
-            main.postDelayed(this, 1000L)
-        }
-    }
-
-    private fun checkSpeed() {
-        val s = session
-        val track = outputTrack
-        val target = speed
-        if (s == null || track == null || s.sampleRate <= 0 || target == 1.0f || !isPlaying() ||
-            seekTargetMs >= 0L || transitionIncoming != null || pauseAfterFade || speedApplyPending != null) {
-            resetSpeedMeter()
-            return
-        }
-        val frames = track.playbackHeadPosition.toLong() and 0xffffffffL
-        val now = SystemClock.elapsedRealtimeNanos()
-        val underruns = if (Build.VERSION.SDK_INT >= 24) track.underrunCount else 0
-        val sameRun = meterTrack === track && frames > meterFrames && underruns == meterUnderruns
-        val wall = (now - meterNs) / 1e9
-        val media = (frames - meterFrames).toDouble() / s.sampleRate
-        meterTrack = track
-        meterFrames = frames
-        meterNs = now
-        meterUnderruns = underruns
-        if (!sameRun) {
-            speedReadings.clear()
-            return
-        }
-        if (wall < 0.8 || wall > 1.6) return
-        speedReadings.add(media / wall)
-        if (speedReadings.size > 9) speedReadings.removeAt(0)
-        if (speedReadings.size < 7) return
-        val sorted = speedReadings.sorted()
-        val actual = sorted[sorted.size / 2]
-        measuredSpeed = actual.toFloat()
-        val ratio = actual / target
-        // Only a steady run of readings teaches the phone anything: a restless one says more about a busy
-        // moment than about the speed.
-        val steady = sorted[sorted.size * 3 / 4] - sorted[sorted.size / 4] < 0.02 * target
-        val clearlyOff = Math.abs(ratio - 1.0) > 0.015
-        // A reading of about 1x at another speed says nothing reliable, so it is left alone.
-        val looksUnscaled = Math.abs(target - 1.0f) > 0.05f && Math.abs(actual - 1.0) < 0.03
-        if (clearlyOff && steady && !looksUnscaled && !burstyOutput(track) && meterFixes < 4) {
-            val key = speedKey(target)
-            speedTrims[key] = ((speedTrims[key] ?: 1.0f) / ratio.toFloat()).coerceIn(speedTrimRange)
-            meterFixes++
-            speedReadings.clear()
-            saveSpeedTrims()
-            applySpeed(track)
-        }
     }
 
     /** The audio frame now being heard on the current output, for the visualizer. */
@@ -929,7 +783,8 @@ class PlaybackService : Service() {
         val s = session ?: return 0L
         val track = outputTrack ?: return s.startPositionMs
         val frames = (track.playbackHeadPosition.toLong() and 0xffffffffL)
-        val relative = (frames - s.outputHeadStartFrames).coerceAtLeast(0L)
+        val heard = speedClock?.takeIf { it.first === track }?.second?.sourceAt(frames) ?: frames
+        val relative = (heard - s.outputHeadStartFrames).coerceAtLeast(0L)
         return s.startPositionMs + relative * 1000L / s.sampleRate.coerceAtLeast(1)
     }
     fun playbackDurationMs(): Long = session?.durationMs ?: 0L
@@ -1041,7 +896,6 @@ class PlaybackService : Service() {
                     outputTrack = track
                     s.outputHeadStartFrames = 0L
                     spectrum.reset()
-                    if (speed != 1.0f) applySpeed(track!!)
                     if (s.autoPlay && requestAudioFocus()) {
                         failuresInRow = 0
                         acquireWakeLock()
@@ -1516,13 +1370,20 @@ class PlaybackService : Service() {
         var fadeDrainTargetFrames = -1L
         var fadeStartFrame = -1L
         var incomingOwner: PlaybackSession? = null
-        var guard: PeakGuard? = null
+        // Frames of music handed on so far; the same as the frames written until another speed is chosen.
+        var sourceFrames = 0L
+        var stretch: NativeTimeStretch? = null
+        var stretchedBase = 0L   // music frames that went past before the stretcher existed
+        var stretching = false
+        var stretched = ByteBuffer.allocateDirect(0)
+        val clock = SpeedClock()
+        speedClock = track to clock
         var crossGuard: PeakGuard? = null
         var underruns = 0
         var blocksPlayed = 0
 
         fun takeStartFrame(): Long {
-            val f = if (fadeStartFrame >= 0L) fadeStartFrame else outputBytesWritten / 8L
+            val f = if (fadeStartFrame >= 0L) fadeStartFrame else sourceFrames
             fadeStartFrame = -1L
             return f
         }
@@ -1540,27 +1401,14 @@ class PlaybackService : Service() {
             return view.slice().order(ByteOrder.LITTLE_ENDIAN)
         }
 
-        fun writeBlock(source: ByteBuffer, frames: Int) {
-            var block = source
-            val fade = outputFadeMixer
-            if (fade != null && !fade.singleFadeComplete) {
-                fadeBuffer.clear()
-                // False when the fade was replaced or dropped just now: the music then goes out as it is.
-                if (fade.processSingle(source, fadeBuffer, frames)) block = fadeBuffer
-            }
+        fun send(block: ByteBuffer, count: Int) {
+            if (count <= 0) return
             block.position(0)
-            block.limit(frames * 8)
-            // Android's time stretcher turns a sample above full scale into a crack, and once a speed has been chosen it
-            // stays in this track's path, also after going back to normal. From then on the peaks are turned down to fit.
-            // A track that was never stretched is left exactly as it was.
-            if (guard == null && (speed != 1.0f || stretchedTrack === track)) {
-                guard = PeakGuard(track.sampleRate)
-                guardedFromFrame = outputBytesWritten / 8L
-                guardedTrack = track
-            }
-            guard?.process(block, frames)
-            spectrum.push(block, frames, outputBytesWritten / 8L)
-            var bytesRemaining = frames * 8
+            block.limit(count * 8)
+            spectrum.push(block, count, outputBytesWritten / 8L)
+            // Noted before writing, so the position is right while the block is going out.
+            clock.add(outputBytesWritten / 8L + count, stretch?.let { stretchedBase + it.sourcePosition() } ?: sourceFrames)
+            var bytesRemaining = count * 8
             while (bytesRemaining > 0 && outputGeneration == generation) {
                 val written = track.write(block, bytesRemaining, AudioTrack.WRITE_NON_BLOCKING)
                 if (written < 0) {
@@ -1582,6 +1430,38 @@ class PlaybackService : Service() {
                     bytesRemaining -= written
                 }
             }
+        }
+
+        /** Sends [frames] through the stretcher; with none, lets out what it still holds. */
+        fun stretchAndSend(block: ByteBuffer?, frames: Int, rate: Float) {
+            val s = stretch ?: return
+            // Half speed doubles the sound, on top of what was waiting.
+            val capacity = frames * 4 + track.sampleRate / 4
+            if (stretched.capacity() < capacity * 8) stretched = ByteBuffer.allocateDirect(capacity * 8).order(ByteOrder.LITTLE_ENDIAN)
+            stretched.clear()
+            val made = s.process(block, frames, rate, stretched, capacity)
+            stretching = rate != 1.0f
+            send(stretched, made)
+        }
+
+        fun writeBlock(source: ByteBuffer, frames: Int) {
+            var block = source
+            val fade = outputFadeMixer
+            if (fade != null && !fade.singleFadeComplete) {
+                fadeBuffer.clear()
+                // False when the fade was replaced or dropped just now: the music then goes out as it is.
+                if (fade.processSingle(source, fadeBuffer, frames)) block = fadeBuffer
+            }
+            block.position(0)
+            block.limit(frames * 8)
+            val rate = speed
+            sourceFrames += frames
+            if (rate != 1.0f && stretch == null) {
+                stretch = NativeTimeStretch(track.sampleRate)
+                stretchedBase = sourceFrames - frames
+            }
+            // Once made it sees every block, so its count of the music stays right; at normal speed it changes nothing.
+            if (stretch != null) stretchAndSend(block, frames, rate) else send(block, frames)
             // A buffer that ran dry while playing is too short for this phone: give it 40 ms more. The first second
             // after a start or a pause is not counted, as running dry there says nothing.
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -1599,6 +1479,8 @@ class PlaybackService : Service() {
                 outputFadeMixer = null
                 activeFade.close()
                 if (pauseAfterFade || stopAfterFade || pendingSeekAfterFade != null) {
+                    // The end of the fade may still be in the stretcher.
+                    if (stretching) stretchAndSend(null, 0, 1.0f)
                     // The fade block is queued in AudioTrack. Defer pause/stop/seek
                     // until playbackHeadPosition has actually passed that block.
                     fadeDrainTargetFrames = outputBytesWritten / 8L
@@ -1731,7 +1613,7 @@ class PlaybackService : Service() {
                     val outgoingEnded = currentFrames == 0 && active.decoderDone.get() && active.dspDone.get()
                     if (incomingFrames > 0 && (currentFrames > 0 || outgoingEnded)) {
                         if (fadeStartFrame < 0L) {
-                            fadeStartFrame = outputBytesWritten / 8L
+                            fadeStartFrame = sourceFrames
                             crossGuard = PeakGuard(active.sampleRate)
                         }
                         startFadeIfReady(active, incoming)
@@ -1851,6 +1733,7 @@ class PlaybackService : Service() {
                     fadeDrainTargetFrames = outputBytesWritten / 8L
                     continue
                 }
+                if (stretching) stretchAndSend(null, 0, 1.0f)
                 val old = active
                 outputGeneration++
                 try {
@@ -1888,6 +1771,7 @@ class PlaybackService : Service() {
         }
         val old = pair.first
         val preload = pair.second
+        stretch?.close()
         transitionMixer?.close()
         transitionMixer = null
         outputFadeMixer?.close()

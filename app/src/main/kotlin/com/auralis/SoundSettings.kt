@@ -37,7 +37,7 @@ internal object SoundPresets {
         else -> 3
     }
 
-    fun bandQ(index: Int): Double = if (index == 0 || index == BAND_COUNT - 1) 0.7 else 1.3
+    fun bandQ(index: Int): Double = if (index == 0 || index == BAND_COUNT - 1) 0.6 else 1.0
 
     private fun preset(name: String, vararg g: Int) = EqPreset(name, FloatArray(BAND_COUNT) { g[it].toFloat() })
 
@@ -63,21 +63,77 @@ internal object SoundPresets {
 /**
  * Makes the ten sliders mean what they show. Neighbouring bands overlap, so sending the slider values straight to the
  * filters gives more than asked for in the middle and less at the two ends. This finds the filter gains whose combined
- * curve passes through the slider value at every slider's frequency.
+ * curve passes through every slider and stays close to a smooth line between them; the page draws that same curve.
  */
 internal object GraphicEq {
     /** Where each filter sits. The two shelves have their corners inside the range, so 32 Hz and 16 kHz get the full gain. */
     val FILTER_FREQUENCIES = intArrayOf(48, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 11500)
     private const val LIMIT = 15.0
 
+    private const val STEPS = 4   // points fitted from one slider to the next
+
+    /** The frequency at [position] on the sliders: 0 is the first slider, 9 the last, halves lie between two. */
+    fun frequencyAt(position: Double): Double = 32.0 * 2.0.pow(
+        // Even steps in octaves between one slider's frequency and the next.
+        position.let { p ->
+            val i = kotlin.math.floor(p).toInt().coerceIn(0, SoundPresets.BAND_COUNT - 2)
+            val low = kotlin.math.log2(SoundPresets.BAND_FREQUENCIES[i] / 32.0)
+            val high = kotlin.math.log2(SoundPresets.BAND_FREQUENCIES[i + 1] / 32.0)
+            low + (high - low) * (p - i)
+        })
+
+    /** The smooth line through the sliders: level at each slider, easing from one to the next. */
+    private fun wanted(sliders: FloatArray, position: Double): Double {
+        val i = position.toInt().coerceIn(0, sliders.size - 2)
+        val along = position - i
+        // The same shape as a curve with level handles at both ends, halfway across.
+        var low = 0.0
+        var high = 1.0
+        repeat(24) {
+            val m = (low + high) / 2
+            if (1.5 * m * (1 - m) * (1 - m) + 1.5 * m * m * (1 - m) + m * m * m < along) low = m else high = m
+        }
+        return sliders[i] + (sliders[i + 1] - sliders[i]) * low * low * (3 - 2 * low)
+    }
+
+    /** Least squares over all the points at once (Gauss-Newton), the sliders themselves counting three times. */
     fun fit(sliders: FloatArray, sampleRate: Int): DoubleArray {
-        val gains = DoubleArray(SoundPresets.BAND_COUNT) { sliders[it].toDouble() }
+        val bands = SoundPresets.BAND_COUNT
+        val gains = DoubleArray(bands) { sliders[it].toDouble() }
         if (sliders.all { it == 0f }) return gains
-        repeat(40) {
-            for (i in gains.indices) {
-                val error = sliders[i] - responseDb(gains, SoundPresets.BAND_FREQUENCIES[i].toDouble(), sampleRate)
-                gains[i] = (gains[i] + 0.7 * error).coerceIn(-LIMIT, LIMIT)
+        val points = (bands - 1) * STEPS + 1
+        val frequencies = DoubleArray(points) { frequencyAt(it.toDouble() / STEPS) }
+        val target = DoubleArray(points) { wanted(sliders, it.toDouble() / STEPS) }
+        val weight = DoubleArray(points) { if (it % STEPS == 0) 3.0 else 1.0 }
+        val one = DoubleArray(bands)
+        fun single(band: Int, gain: Double, hz: Double): Double {
+            one[band] = gain
+            return responseDb(one, hz, sampleRate).also { one[band] = 0.0 }
+        }
+        repeat(6) {
+            val slope = Array(points) { n ->
+                DoubleArray(bands) { i ->
+                    (single(i, gains[i] + 0.01, frequencies[n]) - single(i, gains[i], frequencies[n])) / 0.01 * weight[n]
+                }
             }
+            val miss = DoubleArray(points) { (target[it] - responseDb(gains, frequencies[it], sampleRate)) * weight[it] }
+            val matrix = Array(bands) { i ->
+                DoubleArray(bands + 1) { j ->
+                    if (j == bands) (0 until points).sumOf { slope[it][i] * miss[it] }
+                    else (0 until points).sumOf { slope[it][i] * slope[it][j] } + if (i == j) 0.05 else 0.0
+                }
+            }
+            for (c in 0 until bands) for (r in c + 1 until bands) {
+                val f = matrix[r][c] / matrix[c][c]
+                for (j in c..bands) matrix[r][j] -= f * matrix[c][j]
+            }
+            val step = DoubleArray(bands)
+            for (r in bands - 1 downTo 0) {
+                var rest = matrix[r][bands]
+                for (j in r + 1 until bands) rest -= matrix[r][j] * step[j]
+                step[r] = rest / matrix[r][r]
+            }
+            for (i in 0 until bands) gains[i] = (gains[i] + step[i]).coerceIn(-LIMIT, LIMIT)
         }
         return gains
     }

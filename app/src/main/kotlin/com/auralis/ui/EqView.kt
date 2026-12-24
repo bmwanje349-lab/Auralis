@@ -19,6 +19,10 @@ internal class EqView(
     private val onDone: () -> Unit
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val CURVE_RATE = 48_000
+    // Working the filters out is done only when a slider has moved, not on every frame.
+    private var fittedFor = FloatArray(0)
+    private var fitted = DoubleArray(0)
     private val line = Path()
     private val fill = Path()
     private var gains = FloatArray(SoundPresets.BAND_COUNT)
@@ -63,13 +67,21 @@ internal class EqView(
         for (i in gains.indices) canvas.drawLine(x(i), y(SoundPresets.MAX_GAIN_DB), x(i), y(-SoundPresets.MAX_GAIN_DB), paint)
 
         line.reset()
-        line.moveTo(0f, y(gains[0]))
-        line.lineTo(x(0), y(gains[0]))
-        for (i in 1 until gains.size) {
-            val mid = (x(i - 1) + x(i)) / 2f
-            line.cubicTo(mid, y(gains[i - 1]), mid, y(gains[i]), x(i), y(gains[i]))
+        // What the filters really do, not a line drawn from dot to dot.
+        if (!gains.contentEquals(fittedFor)) {
+            fitted = GraphicEq.fit(gains, CURVE_RATE)
+            fittedFor = gains.copyOf()
         }
-        line.lineTo(width.toFloat(), y(gains[gains.size - 1]))
+        val pieces = (SoundPresets.BAND_COUNT - 1) * 8
+        for (n in 0..pieces) {
+            val position = n / 8.0
+            val db = GraphicEq.responseDb(fitted, GraphicEq.frequencyAt(position), CURVE_RATE).toFloat()
+                .coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
+            val across = x(0) + (x(1) - x(0)) * position.toFloat()
+            if (n == 0) line.moveTo(0f, y(db))
+            line.lineTo(across, y(db))
+            if (n == pieces) line.lineTo(width.toFloat(), y(db))
+        }
         fill.set(line)
         fill.lineTo(width.toFloat(), height - bottomPad)
         fill.lineTo(0f, height - bottomPad)

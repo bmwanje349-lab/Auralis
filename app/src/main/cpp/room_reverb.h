@@ -7,11 +7,11 @@
 namespace auralis {
 
 /**
- * Auralis Room: an original algorithmic reverb (damped parallel combs into series all-passes).
+ * Auralis Room: pre-delay, stereo early reflections, a diffuser and an eight-line feedback delay network with its own
+ * decay time and high damping, its delays slowly moving so the tail does not ring metallic.
  *
- * The dry signal always stays at unity gain, so switching the effect on never makes the music
- * quieter; the room is added on top. Disabled (and fully faded out) it is a bit-exact
- * pass-through. All memory is allocated in the constructor.
+ * The dry signal always stays at unity gain; the room is added on top. Deep bass is kept out of the room so it stays
+ * tight. Disabled (and fully faded out) it is a bit-exact pass-through. All memory is allocated in the constructor.
  */
 class RoomReverb {
 public:
@@ -23,23 +23,26 @@ public:
     bool enabled() const noexcept { return enabled_; }
 
 private:
-    static constexpr int kCombs = 6;
-    static constexpr int kAllpasses = 2;
-    struct Line {
+    static constexpr int kLines = 8;
+    static constexpr int kDiffusers = 4;
+    static constexpr int kTaps = 6;
+    struct Delay {
         std::vector<float> data;
-        std::size_t length = 1;
-        std::size_t previous = 1;  // the delay being faded out after a size change
         std::size_t pos = 0;
-        float store = 0.0f;
+        void prepare(std::size_t size);
+        float at(float delay) const noexcept;  // `delay` frames ago, between samples
+        void push(float value) noexcept;
+        void clear() noexcept;
     };
-    struct Channel {
-        std::array<Line, kCombs> comb;
-        std::array<Line, kAllpasses> allpass;
+    struct Shape {  // everything that follows the size
+        float preDelay = 1.0f;
+        std::array<float, kLines> length{};
+        std::array<float, kLines> gain{};
+        std::array<std::array<float, kTaps>, 2> tap{};
     };
-    void configure() noexcept;
-    void settle() noexcept;
+    Shape shapeFor(float size) const noexcept;
+    void resize() noexcept;
     void clear() noexcept;
-    float tick(Channel& channel, float input) noexcept;
 
     int sampleRate_;
     bool enabled_ = false;
@@ -48,15 +51,16 @@ private:
     float damping_ = 0.5f;
     float amount_ = 0.35f;
     float wet_ = 0.0f;
-    float feedback_ = 0.8f;
-    float inputGain_ = 0.2f;
-    float feedbackTarget_ = 0.8f;
-    float inputGainTarget_ = 0.2f;
-    float fade_ = 1.0f;          // 0 = old delays, 1 = new delays
-    bool resizePending_ = false;  // the size moved again while a fade was still running
-    std::array<Channel, 2> channels_{};
-    std::vector<float> preDelay_;
-    std::size_t preDelayPos_ = 0;
+    float fade_ = 1.0f;  // 0 = old shape, 1 = new shape
+    bool resizePending_ = false;
+    Shape now_{}, before_{};
+    Delay input_;
+    std::array<Delay, kDiffusers> diffuser_{};
+    std::array<float, kDiffusers> diffuserLength_{};
+    std::array<Delay, kLines> line_{};
+    std::array<float, kLines> store_{};
+    float low_ = 0.0f, lower_ = 0.0f, high_ = 0.0f;
+    double phase_ = 0.0;
 };
 
 }  // namespace auralis

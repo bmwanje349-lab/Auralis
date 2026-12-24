@@ -43,15 +43,12 @@ internal object OutputRules {
 }
 
 /**
- * Keeps the sound handed to Android's time stretcher inside full scale.
+ * Keeps two songs that are being crossfaded inside full scale.
  *
- * The stretcher (in the path for every speed other than normal, and it stays there after going back to normal) turns
- * each sample into a 16-bit number without any check, so a sample above full scale wraps round to the other side and is
- * heard as a loud crack. Bass Boost, the equalizer, the stereo widener, the room and the Volume boost can all go above
- * full scale. Cutting the tops off would stop the wrapping but is itself a harsh crackle on loud bass, so this turns
- * the level down smoothly around each peak instead: down just before it, held there long enough to span a whole wave of
- * the deepest bass (so the wave keeps its shape), then slowly back up.
- * Sound that never reaches full scale passes through bit for bit. No delay is added. Output thread only.
+ * Cutting the tops off would be a harsh crackle on loud bass, so this turns the level down smoothly around each peak
+ * instead: down just before it, held there long enough to span a whole wave of the deepest bass (so the wave keeps its
+ * shape), then slowly back up. Sound that never reaches full scale passes through bit for bit. No delay is added.
+ * Output thread only.
  */
 internal class PeakGuard(sampleRate: Int) {
     private val rate = sampleRate.coerceAtLeast(8_000)

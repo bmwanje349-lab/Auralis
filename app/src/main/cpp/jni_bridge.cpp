@@ -1,5 +1,6 @@
 #include "audio_engine.h"
 #include "replaygain_tags.h"
+#include "time_stretch.h"
 #include <jni.h>
 #include <new>
 #include <vector>
@@ -165,4 +166,31 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_auralis_NativeAudioEngine_nativeSetNoDvcMb(JNIEnv*, jclass, jlong handle, jint millibels) {
     auto* p = reinterpret_cast<AudioPipeline*>(handle);
     if (p) p->setNoDvcMb(millibels);
+}
+
+// Playback speed (see TimeStretch). Used by the output thread alone.
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_auralis_NativeTimeStretch_nativeCreate(JNIEnv*, jclass, jint sampleRate) {
+    return reinterpret_cast<jlong>(new (std::nothrow) auralis::TimeStretch(sampleRate));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_auralis_NativeTimeStretch_nativeDestroy(JNIEnv*, jclass, jlong handle) {
+    delete reinterpret_cast<auralis::TimeStretch*>(handle);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_auralis_NativeTimeStretch_nativeProcess(JNIEnv* env, jclass, jlong handle, jobject in, jint frames,
+                                                 jfloat speed, jobject out, jint capacityFrames) {
+    auto* stretch = reinterpret_cast<auralis::TimeStretch*>(handle);
+    const auto* source = in == nullptr ? nullptr : static_cast<const float*>(env->GetDirectBufferAddress(in));
+    auto* target = static_cast<float*>(env->GetDirectBufferAddress(out));
+    if (!stretch || !target || frames < 0 || capacityFrames <= 0) return 0;
+    if (frames > 0 && (!source || env->GetDirectBufferCapacity(in) < static_cast<jlong>(frames) * 8)) return 0;
+    if (env->GetDirectBufferCapacity(out) < static_cast<jlong>(capacityFrames) * 8) return 0;
+    return static_cast<jint>(stretch->process(source, static_cast<std::size_t>(frames), speed, target,
+                                              static_cast<std::size_t>(capacityFrames)));
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_auralis_NativeTimeStretch_nativeSourcePosition(JNIEnv*, jclass, jlong handle) {
+    auto* stretch = reinterpret_cast<auralis::TimeStretch*>(handle);
+    return stretch ? static_cast<jlong>(stretch->sourcePosition()) : 0;
 }
