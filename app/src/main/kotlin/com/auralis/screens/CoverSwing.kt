@@ -128,8 +128,8 @@ internal class CoverSwing(private val playing: () -> Boolean) {
 
     private companion object {
         const val FIRST_MS = 120L
-        const val HOLD_MS = 900L
-        const val MOVE = 1.1f
+        const val HOLD_MS = 1500L
+        const val MOVE = 1.6f
         const val CLEAR = 178f
         const val TURN = -20f
         const val LIFT = 14f
