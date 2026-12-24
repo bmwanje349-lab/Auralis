@@ -269,11 +269,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             add(app.row {
                 setPadding(0, dp(2), 0, dp(2))
                 add(app.column {
-                    add(app.text("Fine tuning", 16f, Theme.c.text, 700))
+                    add(app.text("Parametric Equalizer", 16f, Theme.c.text, 700))
                     add(app.text(count, 12.5f, Theme.c.muted), top = 4)
                 }, 0, WRAP, 1f)
                 add(arrow, dp(24), dp(24))
-                contentDescription = "Fine tuning, $count"
+                contentDescription = "Parametric Equalizer, $count"
                 pressable(null, 12) {
                     fineOpen = !fineOpen
                     list.visibility = if (fineOpen) View.VISIBLE else View.GONE
@@ -439,13 +439,13 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             }), top = 2)
         }, top = 12)
 
-        // No-DVC headroom: 0.5 dB steps from -10 dB to 0 dB
+        // Headroom: 0.5 dB steps from -10 dB to 0 dB
         val headLabel = app.text("", 14f, Theme.c.accent, 700)
         fun headText() { headLabel.text = "%.1f dB".format(s.noDvcMb / 100f) }
         headText()
         body.add(card {
             add(app.row {
-                add(app.text("No-DVC headroom", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(app.text("Headroom", 16f, Theme.c.text, 700), 0, WRAP, 1f)
                 add(headLabel, WRAP, WRAP)
             })
             add(SliderView(app, -20, 0, s.noDvcMb / 50, { v ->
