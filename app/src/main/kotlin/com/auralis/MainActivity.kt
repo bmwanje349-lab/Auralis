@@ -143,6 +143,7 @@ class MainActivity : Activity() {
             mini.tick()
             previewBar.tick()
             nowPlaying.tick()
+            (current() as? HomeScreen)?.tick()
             syncVolume()
             main.postDelayed(this, 200L)
         }
@@ -649,6 +650,7 @@ class MainActivity : Activity() {
 
     internal fun currentUri(): Uri? = service?.currentEntry()?.uri
     internal fun isPlaying(): Boolean = service?.isPlaying() == true
+    internal fun nowPlayingOpen(): Boolean = ::nowPlaying.isInitialized && nowPlaying.isOpen
 
     internal fun togglePlayback() = withService {
         when {

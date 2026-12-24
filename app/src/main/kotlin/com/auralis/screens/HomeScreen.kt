@@ -13,6 +13,9 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     private val body by lazy { app.column { setPadding(0, 0, 0, dp(20)) } }
     private var signature = ""
 
+    /** The covers on the shuffle card; they swing while music plays. */
+    private val swing = CoverSwing { app.isPlaying() && !app.nowPlayingOpen() }
+
     /** The search box in the page itself; null while the page has nothing to search. */
     private var search: View? = null
 
@@ -85,6 +88,13 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         in 12..16 -> "Good afternoon"
         else -> "Good evening"
     }
+
+    override fun playbackChanged() = swing.wake()
+
+    /** Called by the activity's ticker, so a start that sent no notice is still picked up. */
+    fun tick() = swing.wake()
+
+    override fun paused() = swing.rest()
 
     override fun refresh() {
         val data = Library.data
@@ -170,12 +180,15 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         addView(View(app).apply { background = app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music.
+        swing.clear()
         covers.reversed().forEachIndexed { i, track ->
             val place = covers.size - 1 - i
-            addView(app.cover(track, 92, 16).apply {
+            val cover = app.cover(track, 92, 16).apply {
                 rotation = -8f + place * 11f
                 alpha = 1f - place * 0.18f
-            }, FrameLayout.LayoutParams(app.dp(92), app.dp(92), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            }
+            swing.add(cover, place, app.dpf(92f))
+            addView(cover, FrameLayout.LayoutParams(app.dp(92), app.dp(92), Gravity.END or Gravity.CENTER_VERTICAL).apply {
                 marginEnd = app.dp(22 + place * 30)
                 topMargin = app.dp(place * 4)
             })
