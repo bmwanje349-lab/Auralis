@@ -16,6 +16,9 @@ import android.graphics.drawable.LayerDrawable
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 
 private const val SILVER_INK = 0xFF1C212A.toInt()
@@ -56,9 +59,47 @@ internal fun Context.silverPill(label: String, radius: Int = 18, onClick: () -> 
         foreground = Shine(dpf(34f), dpf(radius.toFloat()))
     }
 
+private const val GOLD_INK = 0xFF2B1D00.toInt()
+
+/**
+ * The pay-once card: polished gold with the crown, its price large and the same passing shine. [chevron] comes
+ * back so the caller can turn it when what the price buys is opened under the card.
+ */
+@Suppress("ClickableViewAccessibility")
+internal fun Context.goldCard(title: String, detail: String, price: String, onClick: () -> Unit): Pair<LinearLayout, ImageView> {
+    val chevron = icon(R.drawable.ic_chevron, GOLD_INK).apply { rotation = 90f }
+    val card = row {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(14), dp(12), dp(14))
+        add(View(context).apply { background = Crown(GOLD_INK) }, dp(30), dp(23), right = 14)
+        add(column {
+            add(text(title, 16f, GOLD_INK, 800, 2))
+            add(text(detail, 12f, 0xCC2B1D00.toInt(), 650, 2), top = 2)
+        }, 0, WRAP, 1f)
+        add(text(price, 18f, GOLD_INK, 820, 1), WRAP, WRAP, left = 8, right = 6)
+        add(chevron, dp(18), dp(18))
+        val gold = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFFFFF4C9.toInt(), 0xFFF7D56E.toInt(), 0xFFDDA92F.toInt(), 0xFFF6D777.toInt())).apply {
+            cornerRadius = dpf(22f)
+            setStroke(dp(2), 0xFFFFE9A3.toInt())
+        }
+        pressable(gold, 22, onClick)
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false
+        }
+        foreground = Shine(dpf(60f), dpf(22f))
+    }
+    return card to chevron
+}
+
 /** Three points with a bead on each, standing on a band. */
-private class Crown : Drawable() {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SILVER_INK }
+private class Crown(ink: Int = SILVER_INK) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink }
     private val path = Path()
 
     override fun draw(canvas: Canvas) {

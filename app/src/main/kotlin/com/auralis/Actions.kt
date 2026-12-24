@@ -1,5 +1,7 @@
 package com.auralis
 
+import android.widget.ScrollView
+import android.view.View
 import android.view.Gravity
 import android.Manifest
 import android.app.Activity
@@ -597,22 +599,48 @@ internal fun MainActivity.offerTrial() {
         setPadding(dp(22), 0, dp(22), dp(14))
         add(text(if (free != null) "$free free" else "Auralis Premium", 26f, Theme.c.text, 780))
         add(text(if (free != null) "Then $cost." else "$cost.", 15f, Theme.c.text, 600), top = 8)
-        for (line in listOf("No banner ads", "Bass boost and stereo widener", "Unlimited game songs",
-            "Continue games without ads")) {
-            add(row {
-                add(icon(R.drawable.ic_check, Theme.c.text), dp(18), dp(18), right = 12)
-                add(text(line, 14.5f, Theme.c.text, 550), 0, WRAP, 1f)
-            }, top = 14)
-        }
-        add(silverPill(if (free != null) "Start free trial" else "Subscribe", 24) { close(); premium.subscribe() },
-            MATCH, dp(48), top = 22)
+        // A subscription screen has to say what it gives; one quiet line, the full list opens from the gold card.
+        add(text("No ads, bass boost, stereo widener and unlimited game songs.", 13f, Theme.c.muted), top = 10)
+        add(pillButton(if (free != null) "Start free trial" else "Subscribe", R.drawable.ic_play, false) {
+            close(); premium.subscribe()
+        }, MATCH, dp(46), top = 18)
         add(text("Renews automatically until you cancel. Cancel any time in Google Play" +
             if (free != null) "; cancel before the free time ends and you pay nothing." else ".",
-            12.5f, Theme.c.muted), top = 12)
-        add(text("Or pay once · ${premium.price}", 14f, Theme.c.text, 700).apply {
-            gravity = Gravity.CENTER
-            pressable(null, 12) { close(); premium.buy() }
-        }, MATCH, dp(44), top = 8)
+            12.5f, Theme.c.muted), top = 10)
+
+        // What paying once gives stays folded away until the card is tapped.
+        val perks = column {
+            visibility = View.GONE
+            for (line in listOf("No banner ads, ever", "Bass boost and stereo widener", "Unlimited game songs",
+                "Continue games without ads", "One payment, nothing renews")) {
+                add(row {
+                    add(icon(R.drawable.ic_check, 0xFFE0AC32.toInt()), dp(20), dp(20), right = 12)
+                    add(text(line, 14.5f, Theme.c.text, 650), 0, WRAP, 1f)
+                }, top = 13)
+            }
+            add(pillButton("Unlock forever · ${premium.price}", R.drawable.ic_check, true) {
+                close(); premium.buy()
+            }, MATCH, dp(48), top = 18)
+        }
+        var arrow: View? = null
+        val (card, chevron) = goldCard("Pay once, yours forever", "Tap to see what you get", premium.price) {
+            val opening = perks.visibility != View.VISIBLE
+            perks.visibility = if (opening) View.VISIBLE else View.GONE
+            arrow?.animate()?.rotation(if (opening) 270f else 90f)?.setDuration(180)?.start()
+            if (opening) {
+                for (i in 0 until perks.childCount) perks.getChildAt(i).apply {
+                    alpha = 0f
+                    translationY = dpf(14f)
+                    animate().alpha(1f).translationY(0f).setStartDelay(i * 55L).setDuration(220).start()
+                }
+                // The sheet may now be taller than the screen allows: bring the new part into view.
+                val sheet = parent as? ScrollView
+                sheet?.post { sheet.smoothScrollTo(0, height) }
+            }
+        }
+        arrow = chevron
+        add(card, MATCH, WRAP, top = 18)
+        add(perks, MATCH, WRAP, top = 4)
     }
 }
 
