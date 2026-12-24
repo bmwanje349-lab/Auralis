@@ -149,10 +149,29 @@ class MainActivity : Activity() {
         }
     }
 
-    private val autoScan = Runnable { if (hasAudioPermission()) rescan(false) }
+    private var scanPending = false
+    private val autoScan = Runnable {
+        scanPending = false
+        if (hasAudioPermission()) rescan(false)
+    }
+
+    /** While the app is open, looks for new song files that Android has not been told about. */
+    private var freshLook = true
+    private val finder = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            if (hasAudioPermission()) {
+                SongFinder.look(this@MainActivity, freshLook)
+                freshLook = false
+            }
+            main.postDelayed(this, 15_000L)
+        }
+    }
     private val mediaObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) {
-            main.removeCallbacks(autoScan)
+            // Not pushed back by later changes, so a long run of copies cannot keep the list from updating.
+            if (scanPending) return
+            scanPending = true
             main.postDelayed(autoScan, 1_500L)
         }
     }
@@ -731,6 +750,7 @@ class MainActivity : Activity() {
             if (byListener) requestAudioPermission()
             return
         }
+        if (byListener) SongFinder.look(this, true)
         val first = !Library.scanned
         Library.refresh(this) { changed ->
             if (isDestroyed) return@refresh
@@ -942,6 +962,9 @@ class MainActivity : Activity() {
         volumeShown = -1  // the first tick shows the volume as it is now, whatever changed while the app was away
         main.removeCallbacks(ticker)
         main.post(ticker)
+        freshLook = true
+        main.removeCallbacks(finder)
+        main.postDelayed(finder, 2_500L)  // after the first screen is up
         // The media observer only lives as long as this activity. Songs added while it was gone (the music kept
         // playing, the process stayed alive, so the list still counted as scanned) are found here.
         if (hasAudioPermission() && !Library.scanning && Library.olderThan(5_000L)) rescan(false)
@@ -955,6 +978,7 @@ class MainActivity : Activity() {
         resumed = false
         updateAds()
         main.removeCallbacks(ticker)
+        main.removeCallbacks(finder)
         preview.stop()
         current()?.paused()
         nowPlaying.stopVisuals()
