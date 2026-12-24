@@ -10,13 +10,13 @@ import android.widget.HorizontalScrollView
 import kotlin.math.abs
 
 /**
- * A sideways swipe across a page goes to the tab beside it: to the left for the next one, to the right for the
- * one before. A swipe that starts on something that itself moves sideways (a strip of covers or chips, a slider,
+ * A sideways swipe across the Library goes to the pill beside the one on show: to the left for the next one, to
+ * the right for the one before. A swipe that starts on something that itself moves sideways (a strip of covers or chips, a slider,
  * a knob, the equalizer) stays with it.
  */
 internal class PageSwipe(context: Context) : FrameLayout(context) {
     var canSwipe: () -> Boolean = { false }
-    /** 1 for the next tab, -1 for the one before. */
+    /** 1 for the next pill, -1 for the one before. */
     var onSwipe: (Int) -> Unit = {}
 
     private val density = resources.displayMetrics.density

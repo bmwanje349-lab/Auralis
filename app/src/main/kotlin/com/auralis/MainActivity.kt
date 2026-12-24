@@ -509,22 +509,14 @@ class MainActivity : Activity() {
         present(screen, true)
     }
 
-    /** Only the four tabs, and an album or list open inside one, can be swiped away from. */
+    /** Only the Library itself is swiped, from one of its pills to the next. */
     private fun swipeAllowed(): Boolean {
-        val top = stack.lastOrNull()
-        if (immersive || splash != null || (top != null && top !is DetailScreen)) return false
-        return !(top == null && tab == TAB_LIBRARY && (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.isSelecting == true)
+        if (immersive || splash != null || stack.isNotEmpty() || tab != TAB_LIBRARY) return false
+        return (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.canSwipePills == true
     }
 
-    /** Goes to the tab beside this one in the bar: [step] is 1 for the one on the right, -1 for the left. */
     private fun swipeTab(step: Int) {
-        val order = intArrayOf(TAB_HOME, TAB_LIBRARY, TAB_SOUND, TAB_DISCOVER)  // as they stand in the bar
-        val next = order.getOrNull(order.indexOf(tab) + step) ?: return
-        selectTab(next)
-        // The new page comes in from the side the finger pulled it from.
-        val view = current()?.view ?: return
-        view.translationX = dpf(36f) * step
-        view.animate().translationX(0f)
+        (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.swipePill(step)
     }
 
     /** Opens Sound on its Effects page, whichever page it was left on. */

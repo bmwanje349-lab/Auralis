@@ -338,6 +338,19 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         }
     }
 
+    /** A sideways swipe changes pill, except while searching or selecting. */
+    val canSwipePills: Boolean get() = !searching && !isSelecting
+
+    /** Goes to the pill beside this one: [step] is 1 for the one on the right, -1 for the left. */
+    fun swipePill(step: Int) {
+        val next = tab + step
+        if (next !in TABS.indices) return
+        showTab(next)
+        // The new list comes in from the side the finger pulled it from.
+        content.translationX = app.dpf(36f) * step
+        content.animate().translationX(0f)
+    }
+
     fun showTab(index: Int) {
         if (index == SONGS) seekPlaying = true
         tab = index

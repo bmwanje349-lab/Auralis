@@ -2,13 +2,11 @@ package com.auralis
 
 import android.animation.ValueAnimator
 import android.view.View
-import kotlin.math.PI
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
- * Deals the covers on the shuffle card while music plays. The front cover sweeps out over the others,
- * turns, and tucks in at the back while they step forward. Frames are drawn only while a card is moving;
+ * Deals the covers on the shuffle card while music plays. The front cover slides off the fan, goes
+ * beneath it and tucks in at the back while the others step forward. Frames are drawn only while a card is moving;
  * between deals nothing is redrawn. On pause the deal in hand is finished, so the covers stop as a neat fan.
  */
 internal class CoverSwing(private val playing: () -> Boolean) {
@@ -50,7 +48,6 @@ internal class CoverSwing(private val playing: () -> Boolean) {
     }
 
     fun add(view: View, place: Int) {
-        view.cameraDistance = view.resources.displayMetrics.density * 2400f
         cards.add(Card(view, place))
     }
 
@@ -85,47 +82,51 @@ internal class CoverSwing(private val playing: () -> Boolean) {
         }
     }
 
-    /** The front cover: out in a high arc past the others, then in behind them. */
+    /**
+     * The front cover: slides out until it is clear of the others, and only then goes beneath them and
+     * returns. It never changes layer while it overlaps another cover, so nothing pops through.
+     */
     private fun sweep(view: View, to: Int, t: Float) {
-        val e = t * t * (3f - 2f * t)
-        val arc = sin(PI * e).toFloat()
-        val dp = view.resources.displayMetrics.density
-        view.translationX = -(mix(0f, 30f * to, e) + arc * REACH) * dp
-        view.translationY = (mix(0f, 4f * to, e) - arc * LIFT) * dp
-        view.rotation = mix(angle(0), angle(to), e) - arc * 16f
-        view.rotationY = sin(2 * PI * e).toFloat() * 32f
-        val scale = 1f + arc * 0.04f
-        view.scaleX = scale
-        view.scaleY = scale
-        view.alpha = mix(shade(0), shade(to), e)
-        // It changes from top to bottom of the pile at the far end of the arc.
-        view.translationZ = (if (t < 0.5f) 8f else 3f - to) * dp
+        val out = t < 0.5f
+        val e = smooth(if (out) t * 2f else t * 2f - 1f)
+        val x = if (out) mix(0f, CLEAR, e) else mix(CLEAR, 30f * to, e)
+        val y = if (out) mix(0f, -LIFT, e) else mix(-LIFT, 4f * to, e)
+        val angle = if (out) mix(angle(0), TURN, e) else mix(TURN, angle(to), e)
+        val scale = if (out) 1f else mix(1f, size(to), e)
+        put(view, x, y, angle, scale, if (out) 8f else 0.5f)
     }
 
-    /** The covers behind move one place forward, with a small overshoot as they land. */
+    /** The covers behind wait until the front one is clear, then move one place forward. */
     private fun step(view: View, from: Int, to: Int, t: Float) {
-        val u = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f) - 1f
+        val u = ((t - 0.5f) * 2f).coerceIn(0f, 1f) - 1f
         val e = 1f + u * u * (2.4f * u + 1.4f)
+        put(view, mix(30f * from, 30f * to, e), mix(4f * from, 4f * to, e), mix(angle(from), angle(to), e),
+            mix(size(from), size(to), smooth((t * 2f - 1f).coerceIn(0f, 1f))), 3f - from)
+    }
+
+    /** [x] is how far left of the front place, in dp. */
+    private fun put(view: View, x: Float, y: Float, angle: Float, scale: Float, height: Float) {
         val dp = view.resources.displayMetrics.density
-        view.translationX = -mix(30f * from, 30f * to, e) * dp
-        view.translationY = mix(4f * from, 4f * to, e) * dp
-        view.rotation = mix(angle(from), angle(to), e)
-        view.rotationY = 0f
-        view.scaleX = 1f
-        view.scaleY = 1f
-        view.alpha = mix(shade(from), shade(to), min(1f, t * 1.5f))
-        view.translationZ = (3f - from) * dp
+        view.translationX = -x * dp
+        view.translationY = y * dp
+        view.translationZ = height * dp
+        view.rotation = angle
+        view.scaleX = scale
+        view.scaleY = scale
     }
 
     private fun angle(slot: Int) = -8f + slot * 11f
-    private fun shade(slot: Int) = 1f - slot * 0.15f
+    /** Covers further back are a little smaller. They stay solid, so none shows through another. */
+    private fun size(slot: Int) = 1f - slot * 0.05f
+    private fun smooth(t: Float) = t * t * (3f - 2f * t)
     private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     private companion object {
         const val FIRST_MS = 120L
         const val HOLD_MS = 900L
-        const val MOVE = 0.85f
-        const val REACH = 96f
-        const val LIFT = 20f
+        const val MOVE = 1.1f
+        const val CLEAR = 178f
+        const val TURN = -20f
+        const val LIFT = 14f
     }
 }
