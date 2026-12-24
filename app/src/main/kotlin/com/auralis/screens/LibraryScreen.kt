@@ -34,6 +34,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     private var tab = app.prefs.libraryTab.coerceIn(0, TABS.lastIndex)
     private lateinit var header: LinearLayout
+    /** Opens the same Google Play purchase as "Go premium"; not there once premium is owned. */
+    private lateinit var trial: View
     private lateinit var selectionBar: LinearLayout
     private lateinit var selectionCount: TextView
     private lateinit var chips: FrameLayout
@@ -120,12 +122,30 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private val playlistPage by lazy { app.scroller(playlistColumn).apply { setOnScrollChangeListener { _, _, _, _, _ -> updateEdge() } } }
     private var lyricsCount: TextView? = null
 
+    /** Brushed silver with dark lettering, the same in every theme and accent colour. */
+    private fun silverPill(label: String, onClick: () -> Unit): TextView =
+        app.text(label, 13f, 0xFF1C212A.toInt(), 780, 1).apply {
+            gravity = Gravity.CENTER
+            letterSpacing = 0.03f
+            setPadding(app.dp(18), 0, app.dp(18), 0)
+            // Light falls from above: bright at the top, a soft band under the middle, lighter again at the foot.
+            val silver = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFFFBFCFD.toInt(), 0xFFD9DDE3.toInt(), 0xFFB9BFC9.toInt(), 0xFFD3D7DE.toInt())).apply {
+                cornerRadius = app.dpf(18f)
+                // The rim keeps its edge on the light theme too.
+                setStroke(app.dp(1), 0xFF9AA1AD.toInt())
+            }
+            pressable(silver, 18, onClick)
+        }
+
     override fun create(): View = app.column {
         header = app.row {
             setPadding(dp(20), dp(8), dp(14), dp(8))
             add(app.column {
                 add(app.text("Library", 30f, Theme.c.text, 760))
             }, 0, WRAP, 1f)
+            trial = silverPill("Free trial") { app.premium.buy() }
+            add(trial, WRAP, dp(36), right = 12)
             add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
         searchBar = searchBar()
@@ -422,6 +442,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun refresh() {
         if (!::content.isInitialized) return
+        trial.visibility = if (app.premium.owned) View.GONE else View.VISIBLE
         if (searching) {
             runSearch()
             return
