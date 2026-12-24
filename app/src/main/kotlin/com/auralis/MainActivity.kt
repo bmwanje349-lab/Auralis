@@ -269,10 +269,13 @@ class MainActivity : Activity() {
         premium.connect()
     }
 
-    /** The banner is for the listener's own music only: not over typing, the game, the full player or Discover. */
+    /**
+     * The banner is for the listener's own music only: not over typing, the game, the full player or Discover.
+     * It also stays away for the first [UseDays.BANNER_FREE_DAYS] days of use.
+     */
     private fun updateAds(screen: Screen? = current()) {
         if (!::ads.isInitialized || !::nowPlaying.isInitialized) return
-        ads.show(resumed && !immersive && !keyboardOpen && !nowPlaying.isOpen &&
+        ads.show(UseDays.bannerDue(prefs.useDays) && resumed && !immersive && !keyboardOpen && !nowPlaying.isOpen &&
             (screen is HomeScreen || screen is LibraryScreen || screen is DetailScreen))
     }
 
@@ -931,6 +934,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        prefs.recordUse(java.time.LocalDate.now().toEpochDay())
         if (Theme.resolved(this) != themeInUse) {
             recreate()
             return

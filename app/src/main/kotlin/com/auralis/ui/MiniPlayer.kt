@@ -12,7 +12,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.abs
 
-/** The small player above the tabs. Tap or swipe up to open it; swipe right for the next song, left for the one before. */
+/** The small player above the tabs. Tap or swipe up to open it; swipe left for the next song, right for the one before. */
 internal class MiniPlayer(private val app: MainActivity) {
     val view = FrameLayout(app)
     private val art = ImageView(app).apply { roundCorners(14) }
@@ -95,7 +95,7 @@ internal class MiniPlayer(private val app: MainActivity) {
                     // A short quick flick counts as much as a long drag.
                     val flick = e.eventTime - e.downTime < 250L && abs(dx) > app.dp(36)
                     if (moved && sideways && (flick || abs(dx) > v.width * 0.22f)) {
-                        change(forward = dx > 0)
+                        change(forward = dx < 0)
                     } else {
                         settle()
                         if (!moved) v.performClick()
@@ -112,12 +112,12 @@ internal class MiniPlayer(private val app: MainActivity) {
         view.animate().translationX(0f).alpha(1f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
     }
 
-    /** Left to right plays the next song in the queue, right to left the one before. */
+    /** Right to left plays the next song in the queue, left to right the one before. */
     private fun change(forward: Boolean) {
         app.service?.swipeToSong(forward)
         update()
-        // The new song comes in from the side the finger started on.
-        view.translationX = view.width * (if (forward) -0.35f else 0.35f)
+        // The new song follows the finger in: the next one from the right, the one before from the left.
+        view.translationX = view.width * (if (forward) 0.35f else -0.35f)
         view.alpha = 0.35f
         settle()
     }
@@ -134,7 +134,7 @@ internal class MiniPlayer(private val app: MainActivity) {
 
     fun update() {
         val service = app.service
-        val entry = service?.currentEntry()
+        val entry = service?.headingEntry()
         if (suppressed || service == null || entry == null) {
             view.visibility = View.GONE
             return
@@ -163,7 +163,9 @@ internal class MiniPlayer(private val app: MainActivity) {
         val service = app.service ?: return
         if (view.visibility != View.VISIBLE) return
         val total = service.playbackDurationMs()
-        val next = if (total > 0L) (service.playbackPositionMs().toFloat() / total).coerceIn(0f, 1f) else 0f
+        // A song still being blended in has not got a position of its own yet.
+        val settled = service.headingEntry()?.uri == service.currentEntry()?.uri
+        val next = if (settled && total > 0L) (service.playbackPositionMs().toFloat() / total).coerceIn(0f, 1f) else 0f
         if (next != progress) {
             progress = next
             line.invalidate()

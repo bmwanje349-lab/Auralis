@@ -99,6 +99,8 @@ class PlaybackService : Service() {
     @Volatile private var transitionIncoming: PlaybackSession? = null
     @Volatile private var transitionDurationMs = 0
     @Volatile private var pendingManualTarget = -1
+    /** The song a skip was last asked to blend into; it only counts while it is still the one preloaded. */
+    @Volatile private var manualIncoming: PlaybackSession? = null
     @Volatile private var pendingManualDurationMs = 0
     @Volatile private var outputTrack: AudioTrack? = null
     @Volatile private var outputPumpThread: Thread? = null
@@ -652,21 +654,45 @@ class PlaybackService : Service() {
     fun skipToNext() = advanceQueue(userInitiated = true)
 
     /**
-     * A swipe on the mini player: the neighbouring song of the queue at once, with no crossfade to wait for.
-     * Going back always means the song before, even when this one has been playing for a while.
+     * A swipe on the mini player: the neighbouring song of the queue, with the same blend as the skip buttons
+     * (the "When you skip" setting). Going back always means the song before, however long this one has played.
      */
     fun swipeToSong(forward: Boolean) {
         retriedUri = null
         failuresInRow = 0
-        val target = if (forward) nextQueueIndex(userInitiated = true) else synchronized(queueLock) {
-            when {
-                queue.isEmpty() -> -1
-                queueIndex > 0 -> queueIndex - 1
-                else -> queue.lastIndex
+        val target = if (forward) nextQueueIndex(userInitiated = true) else {
+            val from = headingIndex()
+            synchronized(queueLock) {
+                when {
+                    queue.isEmpty() -> -1
+                    from > 0 -> from - 1
+                    else -> queue.lastIndex
+                }
             }
         }
-        if (target >= 0) startQueueEntry(target, 0L, true)
+        if (target < 0) return
+        // Swiped back before the blend was over: stay with the song that is playing.
+        if (target == currentQueueIndex() && isPlaying() && headingElsewhere()) {
+            pendingManualTarget = -1
+            pendingManualDurationMs = 0
+            cancelPreload()
+            return
+        }
+        requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), true)
     }
+
+    private fun headingElsewhere(): Boolean = manualIncoming.let { it != null && it === preloadedSession }
+
+    /** The song a skip is still blending into, or else the playing one. */
+    private fun headingIndex(): Int = synchronized(queueLock) {
+        val incoming = manualIncoming
+        if (incoming == null || incoming !== preloadedSession) return@synchronized queueIndex
+        if (queue.getOrNull(preloadedQueueIndex)?.uri == incoming.entry.uri) return@synchronized preloadedQueueIndex
+        val found = queue.indexOfFirst { it.uri == incoming.entry.uri }
+        if (found >= 0) found else queueIndex
+    }
+
+    internal fun headingEntry(): QueueEntry? = synchronized(queueLock) { queue.getOrNull(headingIndex()) }
 
     fun skipToPrevious() {
         retriedUri = null
@@ -1921,9 +1947,11 @@ class PlaybackService : Service() {
 
     private fun nextQueueIndex(userInitiated: Boolean): Int = synchronized(queueLock) {
         if (queue.isEmpty()) return@synchronized -1
+        // A second skip made during a blend counts on from the song being blended in.
+        val from = if (userInitiated) headingIndex() else queueIndex
         when {
             !userInitiated && repeatMode == REPEAT_ONE -> queueIndex
-            queueIndex + 1 < queue.size -> queueIndex + 1
+            from + 1 < queue.size -> from + 1
             repeatMode == REPEAT_ALL || userInitiated -> 0
             else -> -1
         }
@@ -1939,6 +1967,7 @@ class PlaybackService : Service() {
         val existing = preloadedSession
         if (existing != null && existing.entry.uri == entry.uri && existing.running.get()) {
             if (session?.sampleRate == existing.sampleRate) {
+                manualIncoming = existing
                 pendingManualTarget = index
                 pendingManualDurationMs = crossfadeMs
             } else {
@@ -1950,6 +1979,7 @@ class PlaybackService : Service() {
         pendingManualTarget = index
         pendingManualDurationMs = crossfadeMs
         startPreload(index)
+        manualIncoming = preloadedSession
     }
 
     private fun startPreload(index: Int) {

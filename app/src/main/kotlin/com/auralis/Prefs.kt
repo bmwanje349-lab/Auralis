@@ -38,6 +38,13 @@ internal class Prefs(context: Context) {
     var wideHintDone: Boolean
         get() = flag("wide_hint_done", false)
         set(v) = put("wide_hint_done", v)
+    /** Days on which the app has been used. Opening it many times in one day still counts once. */
+    val useDays: Int
+        get() = p.getInt("use_days", 0)
+    fun recordUse(today: Long) {
+        val days = UseDays.count(useDays, p.getLong("last_use_day", Long.MIN_VALUE), today)
+        p.edit().putInt("use_days", days).putLong("last_use_day", today).apply()
+    }
     var speed: Float
         get() = p.getFloat("speed", 1.0f)
         set(v) = p.edit().putFloat("speed", v).apply()
