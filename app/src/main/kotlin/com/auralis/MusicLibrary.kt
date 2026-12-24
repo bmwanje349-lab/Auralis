@@ -153,10 +153,12 @@ internal object Library {
 
     private fun scan(app: Context, done: (Boolean) -> Unit) {
         run {
+            if (!scanned) showSaved(app, done)
             val raw = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
             if (raw == null) {
                 main.post { done(false) }
             } else {
+                val changedOnPhone = raw != rawTracks
                 rawTracks = raw
                 val result = MetaEngine.apply(app, raw)
                 val visible = LibraryFilter(app).apply(result)
@@ -171,10 +173,28 @@ internal object Library {
                 // a song that starts playing before it has finished is remembered by LyricsEngine.request and
                 // picked up by onLibrary.
                 main.post { done(changed) }
+                if (changedOnPhone) LibraryCache.save(app, raw)
                 warmSearch()
                 MetaEngine.onLibrary(app, raw)
                 LyricsEngine.onLibrary(app, visible)
             }
+        }
+    }
+
+    /**
+     * The first scan after opening takes a while on a phone with many songs, so the list saved last time is
+     * shown first. The scan that follows then adds new songs and drops deleted ones.
+     */
+    private fun showSaved(app: Context, done: (Boolean) -> Unit) {
+        runCatching {
+            val saved = LibraryCache.load(app)
+            if (saved.isNullOrEmpty()) return
+            rawTracks = saved
+            val result = MetaEngine.apply(app, saved)
+            data = LibraryData(result, LibraryFilter(app).apply(result))
+            MetaEngine.know(app, saved)
+            scanned = true
+            main.post { done(true) }
         }
     }
 

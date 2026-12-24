@@ -125,12 +125,13 @@ internal object MetaEngine {
     fun apply(context: Context, tracks: List<MusicTrack>): List<MusicTrack> {
         val s = storeOf(context.applicationContext)
         val known = tracks.filterNot { Names.isUnknownArtist(it.artist) }.map { it.artist }.distinct()
+        val index = TitleSplitter.Known(known)
         return tracks.map { t ->
             if (!Names.isUnknownArtist(t.artist)) {
                 t
             } else {
                 val patch = MetaRules.patch(t.title, t.artist, fileNameOf(t), s.get(keyOf(t)))
-                    ?: TitleSplitter.byKnownArtist(t.title, fileNameOf(t), known)
+                    ?: index.split(t.title, fileNameOf(t))
                 if (patch != null) {
                     t.copy(title = patch.title, artist = patch.artist)
                 } else {

@@ -86,21 +86,41 @@ internal object TitleSplitter {
     }
 
     /** Splits a dashless name where it starts or ends with an artist the library already has. */
-    fun byKnownArtist(title: String, fileName: String, artists: Collection<String>): Identity? {
-        val words = whole(title, fileName).split(' ').filter { it.isNotEmpty() }
-        for (artist in artists.sortedByDescending { it.length }) {
-            val wanted = LyricsMatch.fold(artist)
-            if (wanted.length < 4) continue
-            for (n in 1 until words.size) {
-                if (LyricsMatch.fold(words.take(n).joinToString(" ")) == wanted) {
-                    return Identity(words.drop(n).joinToString(" "), artist)
-                }
-                if (LyricsMatch.fold(words.takeLast(n).joinToString(" ")) == wanted) {
-                    return Identity(words.dropLast(n).joinToString(" "), artist)
-                }
+    fun byKnownArtist(title: String, fileName: String, artists: Collection<String>): Identity? =
+        Known(artists).split(title, fileName)
+
+    /**
+     * The library's artists, folded once. Each song then needs only a few lookups, instead of a pass over every
+     * artist, which made large libraries slow to appear. The longest artist name still wins.
+     */
+    class Known(artists: Collection<String>) {
+        private val byFold = HashMap<String, Pair<Int, String>>()
+
+        init {
+            artists.sortedByDescending { it.length }.forEachIndexed { rank, artist ->
+                val folded = LyricsMatch.fold(artist)
+                if (folded.length >= 4 && folded !in byFold) byFold[folded] = rank to artist
             }
         }
-        return null
+
+        fun split(title: String, fileName: String): Identity? {
+            if (byFold.isEmpty()) return null
+            val words = whole(title, fileName).split(' ').filter { it.isNotEmpty() }
+            var best: Identity? = null
+            var bestRank = Int.MAX_VALUE
+            fun take(part: List<String>, rest: List<String>) {
+                val (rank, artist) = byFold[LyricsMatch.fold(part.joinToString(" "))] ?: return
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = Identity(rest.joinToString(" "), artist)
+                }
+            }
+            for (n in 1 until words.size) {
+                take(words.take(n), words.drop(n))
+                take(words.takeLast(n), words.dropLast(n))
+            }
+            return best
+        }
     }
 
     /**

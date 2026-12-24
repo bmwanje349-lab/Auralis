@@ -24,6 +24,12 @@ class DashlessNameTest {
         assertEquals("Hoozambe D star Musik", found.title)
     }
 
+    @Test fun theLongestKnownArtistWins() {
+        val found = TitleSplitter.Known(listOf("Star", "Nigina Star")).split("Nigina Star Hoozambe", "")!!
+        assertEquals("Nigina Star", found.artist)
+        assertEquals("Hoozambe", found.title)
+    }
+
     @Test fun aSmallSpellingDifferenceStillMatches() {
         val text = TitleSplitter.whole(name, "")
         assertTrue(TitleSplitter.names(text, "Hoozambe (Remix)", "D Star Music"))
