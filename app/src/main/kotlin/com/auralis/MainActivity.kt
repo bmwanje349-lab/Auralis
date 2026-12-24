@@ -1000,6 +1000,7 @@ class MainActivity : Activity() {
         resumed = true
         prefs.recordUse(java.time.LocalDate.now().toEpochDay())
         service?.refreshEffects()  // a new day of use may have ended the free days
+        premium.restore()  // a subscription may have started, ended or been cancelled in Google Play meanwhile
         if (Theme.resolved(this) != themeInUse) {
             recreate()
             return

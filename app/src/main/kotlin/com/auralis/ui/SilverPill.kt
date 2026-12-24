@@ -22,7 +22,7 @@ private const val SILVER_INK = 0xFF1C212A.toInt()
 
 /** A brushed silver pill with a crown and a shine that passes now and then; the same in every theme and accent. */
 @Suppress("ClickableViewAccessibility")
-internal fun Context.silverPill(label: String, onClick: () -> Unit): TextView =
+internal fun Context.silverPill(label: String, radius: Int = 18, onClick: () -> Unit): TextView =
     text(label, 13f, SILVER_INK, 780, 1).apply {
         gravity = Gravity.CENTER
         letterSpacing = 0.03f
@@ -33,17 +33,17 @@ internal fun Context.silverPill(label: String, onClick: () -> Unit): TextView =
         // Light falls from above: bright at the top, a soft band under the middle, lighter again at the foot.
         val silver = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0xFFFBFCFD.toInt(), 0xFFD9DDE3.toInt(), 0xFFB9BFC9.toInt(), 0xFFD3D7DE.toInt())).apply {
-            cornerRadius = dpf(18f)
+            cornerRadius = dpf(radius.toFloat())
             // The rim keeps its edge on the light theme too.
             setStroke(dp(1), 0xFF9AA1AD.toInt())
         }
         // A fine bright line just inside the rim, as light catches the edge of polished metal.
         val edge = GradientDrawable().apply {
-            cornerRadius = dpf(17f)
+            cornerRadius = dpf(radius - 1f)
             setStroke(dp(1), 0xB3FFFFFF.toInt())
         }
         val face = LayerDrawable(arrayOf(silver, edge)).apply { setLayerInset(1, dp(1), dp(1), dp(1), dp(1)) }
-        pressable(face, 18, onClick)
+        pressable(face, radius, onClick)
         // It gives a little under the finger and springs back.
         setOnTouchListener { v, e ->
             when (e.actionMasked) {
@@ -53,7 +53,7 @@ internal fun Context.silverPill(label: String, onClick: () -> Unit): TextView =
             }
             false  // the tap itself is still the pill's click
         }
-        foreground = Shine(dpf(34f), dpf(18f))
+        foreground = Shine(dpf(34f), dpf(radius.toFloat()))
     }
 
 /** Three points with a bead on each, standing on a band. */

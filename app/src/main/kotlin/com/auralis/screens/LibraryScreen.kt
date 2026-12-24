@@ -34,8 +34,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     private var tab = app.prefs.libraryTab.coerceIn(0, TABS.lastIndex)
     private lateinit var header: LinearLayout
-    /** Opens the same Google Play purchase as "Go premium"; not there once premium is owned. */
-    private lateinit var trial: View
+    /** Offers the free trial; not there once premium is owned. */
+    private lateinit var trial: TextView
     private lateinit var selectionBar: LinearLayout
     private lateinit var selectionCount: TextView
     private lateinit var chips: FrameLayout
@@ -128,7 +128,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             add(app.column {
                 add(app.text("Library", 30f, Theme.c.text, 760))
             }, 0, WRAP, 1f)
-            trial = app.silverPill("Free trial") { app.premium.buy() }
+            trial = app.silverPill("Free trial") { app.offerTrial() }
             add(trial, WRAP, dp(36), right = 12)
             add(app.iconButton(R.drawable.ic_search, "Search songs", Theme.c.onAccent, 52, 30, Theme.c.accent) { openSearch() }, dp(52), dp(52))
         }
@@ -427,6 +427,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     override fun refresh() {
         if (!::content.isInitialized) return
         trial.visibility = if (app.premium.owned) View.GONE else View.VISIBLE
+        // An account that has used its trial is not promised another one.
+        trial.text = if (app.premium.plan?.let { it.freeFor == null } == true) "Premium" else "Free trial"
         if (searching) {
             runSearch()
             return

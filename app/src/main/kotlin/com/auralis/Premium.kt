@@ -1,6 +1,8 @@
 package com.auralis
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -12,10 +14,35 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 
-/** Premium is bought once through Google Play. What Play last said is remembered, so it also works offline. */
+/** What the subscription costs, and the free time before it when this account may still have it. */
+internal class Plan(val token: String, val price: String, val period: String, val freeFor: String?)
+
+/**
+ * Premium comes from Google Play, either bought once or as a subscription that starts with a free trial. What Play
+ * last said is remembered, so it also works offline.
+ */
 internal class Premium(private val app: MainActivity, private val changed: () -> Unit) {
     private val saved = app.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     private var product: ProductDetails? = null
+    private var monthly: ProductDetails? = null
+
+    /** Premium comes from a subscription, which the listener can manage or cancel in Google Play. */
+    val subscribed: Boolean get() = saved.getBoolean(SUBSCRIBED, false)
+
+    /**
+     * The offer to show, or null until Play has answered. Play only lists a free trial for an account that may
+     * still have one.
+     */
+    val plan: Plan?
+        get() {
+            val offers = monthly?.subscriptionOfferDetails.orEmpty()
+            val offer = offers.firstOrNull { o -> o.pricingPhases.pricingPhaseList.any { it.priceAmountMicros == 0L } }
+                ?: offers.firstOrNull() ?: return null
+            val phases = offer.pricingPhases.pricingPhaseList
+            val paid = phases.lastOrNull { it.priceAmountMicros > 0L } ?: return null
+            val free = phases.firstOrNull { it.priceAmountMicros == 0L }?.let { PlanPeriod.words(it.billingPeriod) }
+            return Plan(offer.offerToken, paid.formattedPrice, paid.billingPeriod, free)
+        }
 
     val owned: Boolean get() = saved.getBoolean(OWNED, false)
     val price: String? get() = product?.oneTimePurchaseOfferDetails?.formattedPrice
@@ -32,6 +59,7 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
         override fun onBillingSetupFinished(result: BillingResult) {
             if (result.responseCode != BillingClient.BillingResponseCode.OK) return
             loadProduct()
+            loadPlan()
             restore()
         }
 
@@ -46,19 +74,58 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
         }
     }
 
+    private fun loadPlan() {
+        val wanted = QueryProductDetailsParams.Product.newBuilder()
+            .setProductId(SUBSCRIPTION).setProductType(BillingClient.ProductType.SUBS).build()
+        client.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(listOf(wanted)).build()) { _, found ->
+            app.runOnUiThread {
+                monthly = found.productDetailsList.firstOrNull()
+                if (!app.isDestroyed) app.listsChanged()  // the Library pill may need other words
+            }
+        }
+    }
+
+    /** Opens Google Play's sheet for the subscription, with the free trial when [plan] has one. */
+    fun subscribe() {
+        val details = monthly
+        val offer = plan
+        if (details == null || offer == null) {
+            unavailable()
+            return
+        }
+        val item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(details).setOfferToken(offer.token)
+        client.launchBillingFlow(app, BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(item.build())).build())
+    }
+
+    fun unavailable() {
+        app.toast("Premium is not available right now. Try again in a moment.")
+        connect()
+    }
+
+    fun manage() {
+        val page = "https://play.google.com/store/account/subscriptions?sku=$SUBSCRIPTION&package=${app.packageName}"
+        runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) }
+    }
+
     /** Asks Play what this account owns; a refunded purchase is no longer in the answer. */
     fun restore(tell: Boolean = false) {
-        val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()
+        // Both kinds must answer: with only one, a paying listener could be taken for one who is not.
+        query(BillingClient.ProductType.INAPP, tell) { once ->
+            query(BillingClient.ProductType.SUBS, tell) { running ->
+                val mine = (once + running).filter { isPremium(it) }
+                mine.forEach { acknowledge(it) }
+                set(mine.isNotEmpty(), running.any { isPremium(it) })
+                if (tell) app.toast(if (mine.isEmpty()) "No premium purchase found" else "Premium restored")
+            }
+        }
+    }
+
+    private fun query(type: String, tell: Boolean, answer: (List<Purchase>) -> Unit) {
+        val params = QueryPurchasesParams.newBuilder().setProductType(type).build()
         client.queryPurchasesAsync(params) { result, purchases ->
             app.runOnUiThread {
-                if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                    if (tell) app.toast("Google Play could not be reached")
-                } else {
-                    val mine = purchases.filter { isPremium(it) }
-                    mine.forEach { acknowledge(it) }
-                    set(mine.isNotEmpty())
-                    if (tell) app.toast(if (mine.isEmpty()) "No premium purchase found" else "Premium restored")
-                }
+                if (result.responseCode == BillingClient.BillingResponseCode.OK) answer(purchases)
+                else if (tell) app.toast("Google Play could not be reached")
             }
         }
     }
@@ -66,8 +133,7 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
     fun buy() {
         val details = product
         if (details == null) {
-            app.toast("Premium is not available right now. Try again in a moment.")
-            connect()
+            unavailable()
             return
         }
         val item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(details)
@@ -76,12 +142,12 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
     }
 
     private fun isPremium(purchase: Purchase) =
-        PRODUCT in purchase.products && purchase.purchaseState == Purchase.PurchaseState.PURCHASED
+        (PRODUCT in purchase.products || SUBSCRIPTION in purchase.products) && purchase.purchaseState == Purchase.PurchaseState.PURCHASED
 
     private fun take(purchase: Purchase) {
         if (!isPremium(purchase)) return
         acknowledge(purchase)
-        app.runOnUiThread { set(true) }
+        app.runOnUiThread { set(true, subscribed || SUBSCRIPTION in purchase.products) }
     }
 
     /** Play gives the money back if a purchase is not acknowledged within three days. */
@@ -90,9 +156,9 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
         client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build()) { }
     }
 
-    private fun set(value: Boolean) {
-        if (app.isDestroyed || value == owned) return
-        saved.edit().putBoolean(OWNED, value).apply()
+    private fun set(value: Boolean, bySubscription: Boolean) {
+        if (app.isDestroyed || (value == owned && bySubscription == subscribed)) return
+        saved.edit().putBoolean(OWNED, value).putBoolean(SUBSCRIBED, bySubscription).apply()
         changed()
     }
 
@@ -106,5 +172,8 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
         private const val STORE = "auralis.premium"
         private const val PRODUCT = "premium"
         private const val OWNED = "owned"
+        private const val SUBSCRIBED = "subscribed"
+        /** The subscription's product ID in Play Console. */
+        private const val SUBSCRIPTION = "premium_monthly"
     }
 }

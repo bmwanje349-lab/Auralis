@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.view.Gravity
 import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
@@ -585,6 +586,36 @@ internal fun MainActivity.offerEffectsPass(opened: () -> Unit) {
         },
         MenuItem(R.drawable.ic_equalizer, "Go premium" + (premium.price?.let { " · $it" } ?: "")) { premium.buy() }
     ))
+}
+
+/** What the trial gives and what it costs, said in full before Google Play's own sheet. */
+internal fun MainActivity.offerTrial() {
+    val plan = premium.plan ?: return premium.unavailable()
+    val free = plan.freeFor
+    val cost = "${plan.price} ${PlanPeriod.every(plan.period)}"
+    sheets.show { close ->
+        setPadding(dp(22), 0, dp(22), dp(14))
+        add(text(if (free != null) "$free free" else "Auralis Premium", 26f, Theme.c.text, 780))
+        add(text(if (free != null) "Then $cost." else "$cost.", 15f, Theme.c.text, 600), top = 8)
+        for (line in listOf("No banner ads", "Bass boost and stereo widener", "Unlimited game songs",
+            "Continue games without ads")) {
+            add(row {
+                add(icon(R.drawable.ic_check, Theme.c.text), dp(18), dp(18), right = 12)
+                add(text(line, 14.5f, Theme.c.text, 550), 0, WRAP, 1f)
+            }, top = 14)
+        }
+        add(silverPill(if (free != null) "Start free trial" else "Subscribe", 24) { close(); premium.subscribe() },
+            MATCH, dp(48), top = 22)
+        add(text("Renews automatically until you cancel. Cancel any time in Google Play" +
+            if (free != null) "; cancel before the free time ends and you pay nothing." else ".",
+            12.5f, Theme.c.muted), top = 12)
+        premium.price?.let { once ->
+            add(text("Or pay once · $once", 14f, Theme.c.text, 700).apply {
+                gravity = Gravity.CENTER
+                pressable(null, 12) { close(); premium.buy() }
+            }, MATCH, dp(44), top = 8)
+        }
+    }
 }
 
 private fun MainActivity.offerMoreGameSongs(locked: List<MusicTrack>) {
