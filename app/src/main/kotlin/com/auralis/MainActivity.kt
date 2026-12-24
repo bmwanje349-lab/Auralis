@@ -905,6 +905,11 @@ class MainActivity : Activity() {
             val songs = Library.data.tracks
             when (parts[0]) {
                 "home" -> selectTab(TAB_HOME)
+                "gamefail" -> songs.firstOrNull()?.let {
+                    val n = 100
+                    openGame(it, GameChart("demo", BeatResult(60_000L, 120f, IntArray(n) { i -> 1500 + i * 500 },
+                        ByteArray(n) { 100 }, ByteArray(n) { i -> (i * 37).toByte() }, ByteArray(1200) { 100 })))
+                }
                 "library" -> openLibrary(argument)
                 "discover", "music" -> selectTab(TAB_DISCOVER)
                 "librarysearch" -> openLibrarySearch()

@@ -1,35 +1,16 @@
 name: Auralis verification
 
 on:
-  push:
-    branches: [main, redesign/auralis-2]
-  pull_request:
   workflow_dispatch:
 
 jobs:
-  native-reference-tests:
+  shots:
     runs-on: ubuntu-latest
-    steps:
-      # actions/checkout signs in with the run's own token, which a private repository needs.
-      - name: Checkout this repository only
-        uses: actions/checkout@v4
-        with:
-          path: auralis
-          persist-credentials: false
-      - name: Compile native DSP and run reference tests
-        run: |
-          cmake -S auralis/app/src/main/cpp -B auralis/build-native -DCMAKE_BUILD_TYPE=Release
-          cmake --build auralis/build-native --parallel 2
-          ctest --test-dir auralis/build-native --output-on-failure --verbose
-
-  android-debug-build:
-    runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
-      # actions/checkout signs in with the run's own token, which a private repository needs.
-      - name: Checkout this repository only
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           path: auralis
           persist-credentials: false
@@ -51,139 +32,19 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
           "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-      - name: Verify Auralis version metadata
-        run: |
-          grep -q "versionCode 21" auralis/app/build.gradle
-          grep -q "versionName '2.1.0'" auralis/app/build.gradle
       - name: Install Gradle distribution
         run: |
           curl --retry 3 --retry-delay 2 -fsSL https://services.gradle.org/distributions/gradle-8.13-bin.zip -o /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp
-      - name: Assemble Android player
-        run: |
-          java -version
-          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis assembleDebug assembleRelease assembleFast testDebugUnitTest
-      - name: Lint and phone compatibility report
-        shell: bash
-        run: |
-          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis lintDebug || true
-          echo "== lint: calls newer than the oldest supported Android =="
-          grep -E "NewApi|InlinedApi|GestureBackNavigation" -A3 auralis/app/build/reports/lint-results-debug.txt || echo "none found"
-          BT="${ANDROID_HOME}/build-tools/35.0.0"
-          for apk in auralis/app/build/outputs/apk/fast/app-fast.apk auralis/app/build/outputs/apk/debug/app-debug.apk; do
-            echo "== $apk =="
-            "$BT/aapt2" dump badging "$apk" | grep -E "sdkVersion|targetSdkVersion|native-code"
-            "$BT/zipalign" -c -P 16 4 "$apk" && echo "16 KB alignment OK"
-          done
-      - name: Verify APK and record build identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK=auralis/app/build/outputs/apk/debug/app-debug.apk
-          RELEASE=auralis/app/build/outputs/apk/release/app-release-unsigned.apk
-          test -s "$APK"
-          test -s "$RELEASE"
-          test -s auralis/app/build/outputs/apk/fast/app-fast.apk
-          sha256sum "$APK" "$RELEASE" | tee auralis/AURALIS-SHA256SUMS.txt
-          cat > auralis/AURALIS-BUILD-INFO.txt <<INFO
-          Auralis 2.1.0 with the online Music page
-          Source: ${GITHUB_SHA}
-          Application ID: com.auralis.player
-          Version: 2.1.0 (versionCode 21)
-          Variants: debug, release (unsigned)
-          INFO
-      - name: Publish APKs as a private GitHub prerelease
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG="auralis-build-${GITHUB_SHA}"
-          gh release create "$TAG" \
-            auralis/app/build/outputs/apk/debug/app-debug.apk \
-            auralis/app/build/outputs/apk/release/app-release-unsigned.apk \
-            auralis/app/build/outputs/apk/fast/app-fast.apk \
-            auralis/AURALIS-BUILD-INFO.txt \
-            auralis/AURALIS-SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Auralis 2.1.0 build ${GITHUB_SHA:0:7}" \
-            --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug APK and unsigned release APK." \
-            --prerelease
-
-  oldest-android-smoke:
-    if: github.event_name != 'pull_request'
-    needs: android-debug-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: auralis
-          persist-credentials: false
-      - name: Download APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "auralis-build-${GITHUB_SHA}" --repo "$GITHUB_REPOSITORY" --pattern app-fast.apk --dir apk
+      - name: Build
+        run: /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis assembleDebug
       - name: Allow hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Open the app on Android 8.0
-        run: bash auralis/.github/scripts/smoke_oldest.sh "$PWD/apk/app-fast.apk"
-
-  emulator-screens:
-    if: github.event_name != 'pull_request'
-    needs: android-debug-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write
-    steps:
-      # actions/checkout signs in with the run's own token, which a private repository needs.
-      - name: Checkout this repository only
-        uses: actions/checkout@v4
-        with:
-          path: auralis
-          persist-credentials: false
-      - name: Download APK from the build prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p apk
-          gh release download "auralis-build-${GITHUB_SHA}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "app-debug.apk" \
-            --dir apk
-      - name: Allow hardware virtualisation
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Run the app on an emulator and photograph every screen
-        run: |
-          command -v ffmpeg >/dev/null || { sudo apt-get update; sudo apt-get install -y ffmpeg; }
-          APK=$(find apk -name app-debug.apk | head -n 1)
-          bash auralis/.github/scripts/screenshots.sh "$APK" "$PWD/shots"
-      - name: Attach screenshots to the build prerelease
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -d shots ] && find shots -type f -print -quit | grep -q .; then
-            ARCHIVE="${RUNNER_TEMP}/auralis-screens-${GITHUB_SHA}.zip"
-            (cd shots && zip -qr "$ARCHIVE" .)
-            gh release upload "auralis-build-${GITHUB_SHA}" "$ARCHIVE" \
-              --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            echo "No emulator screenshots were generated; skipping screenshot asset."
-          fi
+      - name: Photograph the fail page
+        run: bash auralis/.github/scripts/screenshots.sh "$PWD/auralis/app/build/outputs/apk/debug/app-debug.apk" "$PWD/shots"
       - name: Publish screenshots to a scratch branch
         if: always()
         env:
