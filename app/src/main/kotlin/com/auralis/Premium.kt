@@ -30,22 +30,23 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
     val subscribed: Boolean get() = saved.getBoolean(SUBSCRIBED, false)
 
     /**
-     * The offer to show, or null until Play has answered. Play only lists a free trial for an account that may
-     * still have one.
+     * The offer to show. Once Play has answered it is Play's own, in the currency the listener will be charged in,
+     * and it has a free trial only for an account that may still have one. Until then it is the list price in USD.
      */
-    val plan: Plan?
-        get() {
-            val offers = monthly?.subscriptionOfferDetails.orEmpty()
-            val offer = offers.firstOrNull { o -> o.pricingPhases.pricingPhaseList.any { it.priceAmountMicros == 0L } }
-                ?: offers.firstOrNull() ?: return null
-            val phases = offer.pricingPhases.pricingPhaseList
-            val paid = phases.lastOrNull { it.priceAmountMicros > 0L } ?: return null
-            val free = phases.firstOrNull { it.priceAmountMicros == 0L }?.let { PlanPeriod.words(it.billingPeriod) }
-            return Plan(offer.offerToken, paid.formattedPrice, paid.billingPeriod, free)
-        }
+    val plan: Plan get() = playPlan() ?: LIST_PLAN
+
+    private fun playPlan(): Plan? {
+        val offers = monthly?.subscriptionOfferDetails.orEmpty()
+        val offer = offers.firstOrNull { o -> o.pricingPhases.pricingPhaseList.any { it.priceAmountMicros == 0L } }
+            ?: offers.firstOrNull() ?: return null
+        val phases = offer.pricingPhases.pricingPhaseList
+        val paid = phases.lastOrNull { it.priceAmountMicros > 0L } ?: return null
+        val free = phases.firstOrNull { it.priceAmountMicros == 0L }?.let { PlanPeriod.words(it.billingPeriod) }
+        return Plan(offer.offerToken, paid.formattedPrice, paid.billingPeriod, free)
+    }
 
     val owned: Boolean get() = saved.getBoolean(OWNED, false)
-    val price: String? get() = product?.oneTimePurchaseOfferDetails?.formattedPrice
+    val price: String get() = product?.oneTimePurchaseOfferDetails?.formattedPrice ?: LIST_ONCE
 
     private val client = BillingClient.newBuilder(app.applicationContext)
         .setListener { result, purchases ->
@@ -88,7 +89,7 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
     /** Opens Google Play's sheet for the subscription, with the free trial when [plan] has one. */
     fun subscribe() {
         val details = monthly
-        val offer = plan
+        val offer = playPlan()
         if (details == null || offer == null) {
             unavailable()
             return
@@ -175,5 +176,8 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
         private const val SUBSCRIBED = "subscribed"
         /** The subscription's product ID in Play Console. */
         private const val SUBSCRIPTION = "premium_monthly"
+        /** The prices to set in Play Console; change both places together. */
+        private const val LIST_ONCE = "US\$4.99"
+        private val LIST_PLAN = Plan("", "US\$0.99", "P1M", "1 month")
     }
 }

@@ -584,13 +584,13 @@ internal fun MainActivity.offerEffectsPass(opened: () -> Unit) {
                 opened()
             }
         },
-        MenuItem(R.drawable.ic_equalizer, "Go premium" + (premium.price?.let { " · $it" } ?: "")) { premium.buy() }
+        MenuItem(R.drawable.ic_equalizer, "Go premium · ${premium.price}") { premium.buy() }
     ))
 }
 
 /** What the trial gives and what it costs, said in full before Google Play's own sheet. */
 internal fun MainActivity.offerTrial() {
-    val plan = premium.plan ?: return premium.unavailable()
+    val plan = premium.plan
     val free = plan.freeFor
     val cost = "${plan.price} ${PlanPeriod.every(plan.period)}"
     sheets.show { close ->
@@ -609,12 +609,10 @@ internal fun MainActivity.offerTrial() {
         add(text("Renews automatically until you cancel. Cancel any time in Google Play" +
             if (free != null) "; cancel before the free time ends and you pay nothing." else ".",
             12.5f, Theme.c.muted), top = 12)
-        premium.price?.let { once ->
-            add(text("Or pay once · $once", 14f, Theme.c.text, 700).apply {
-                gravity = Gravity.CENTER
-                pressable(null, 12) { close(); premium.buy() }
-            }, MATCH, dp(44), top = 8)
-        }
+        add(text("Or pay once · ${premium.price}", 14f, Theme.c.text, 700).apply {
+            gravity = Gravity.CENTER
+            pressable(null, 12) { close(); premium.buy() }
+        }, MATCH, dp(44), top = 8)
     }
 }
 
@@ -628,7 +626,7 @@ private fun MainActivity.offerMoreGameSongs(locked: List<MusicTrack>) {
                 makeGameLevels(locked)
             }
         },
-        MenuItem(R.drawable.ic_game, "Go premium" + (premium.price?.let { " · $it" } ?: "")) { premium.buy() }
+        MenuItem(R.drawable.ic_game, "Go premium · ${premium.price}") { premium.buy() }
     ))
 }
 

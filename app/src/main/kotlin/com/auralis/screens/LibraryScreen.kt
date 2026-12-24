@@ -428,7 +428,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (!::content.isInitialized) return
         trial.visibility = if (app.premium.owned) View.GONE else View.VISIBLE
         // An account that has used its trial is not promised another one.
-        trial.text = if (app.premium.plan?.let { it.freeFor == null } == true) "Premium" else "Free trial"
+        trial.text = if (app.premium.plan.freeFor == null) "Premium" else "Free trial"
         if (searching) {
             runSearch()
             return

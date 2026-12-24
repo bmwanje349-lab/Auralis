@@ -124,7 +124,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 if (app.premium.subscribed) link(R.drawable.ic_refresh, "Manage subscription", "Change or cancel it in Google Play") { app.premium.manage() }
             }
             else {
-                link(R.drawable.ic_game, "Go premium" + (app.premium.price?.let { " · $it" } ?: ""),
+                link(R.drawable.ic_game, "Go premium · ${app.premium.price}",
                     "No banner, bass boost and stereo widener, unlimited game songs, continue without ads") { app.premium.buy() }
                 link(R.drawable.ic_refresh, "Restore purchase", "If you bought premium before") { app.premium.restore(true) }
             }
