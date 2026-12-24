@@ -79,7 +79,6 @@ internal fun MainActivity.onlineMenu(song: OnlineSong, fromArtist: Boolean = fal
     if (song.previewUrl.isNotEmpty()) items.add(MenuItem(R.drawable.ic_headphones,
         if (preview.isPlaying(song)) "Stop preview" else "Hear 30 second preview") { preview.toggle(song) })
     if (!fromArtist) items.add(MenuItem(R.drawable.ic_artist, "Go to artist") { openOnlineArtist(song.artistId, song.artist) })
-    items.add(MenuItem(R.drawable.ic_search, "Find full song on YouTube") { findOnYouTube("${song.artist} ${song.title}") })
     if (song.storeUrl.isNotEmpty()) {
         items.add(MenuItem(R.drawable.ic_note, "Get it on Apple Music / iTunes") { openWeb(song.storeUrl) })
         items.add(MenuItem(R.drawable.ic_share, "Share") {
