@@ -395,8 +395,6 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 add(app.text("Headphone crossfeed", 16f, Theme.c.text, 700), 0, WRAP, 1f)
                 add(toggle, WRAP, WRAP)
             })
-            add(app.text("Lets each ear hear a little of the other side's low notes, like speakers do. " +
-                "Easier on the ears over long listening.", 12.5f, Theme.c.muted), top = 6)
             add(label, top = 12)
             add(SliderView(app, 0, 100, s.crossfeedAmount, { v ->
                 s.crossfeedAmount = v

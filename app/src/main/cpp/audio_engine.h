@@ -97,7 +97,6 @@ public:
     // MBS stores the normalized width gain in its native Float32 context.
     // Return double for the public diagnostic API without changing that storage precision.
     double sideGain() const noexcept { return static_cast<double>(sideGain_); }
-    bool active() const noexcept { return enabled_ && widthActive_; }
     bool sameAs(const StereoWide& o) const noexcept {
         const bool on = enabled_ && widthActive_, otherOn = o.enabled_ && o.widthActive_;
         return on == otherOn && (!on || sideGain_ == o.sideGain_);

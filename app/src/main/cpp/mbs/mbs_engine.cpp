@@ -336,42 +336,9 @@ void Engine::refreshBorder() noexcept {
 }
 
 namespace {
-// Low notes keep the width they were recorded with: the widener reaches half its boost (in dB) here.
-constexpr double kWidenFromHz = 200.0;
 constexpr double kCrossfeedCutoffHz = 700.0;
 constexpr double kTwoPi = 6.283185307179586;
 }  // namespace
-
-// The widener boosts only the difference between the channels, through a high shelf: 1x for the low notes,
-// the knob's full width above them. The sum of the channels is never touched.
-void Engine::widen(const auralis::StereoWide& wide, SideState& state, float* x, std::size_t frames) const noexcept {
-    if (!wide.active()) {
-        state.shelf1 = state.shelf2 = 0.0f;
-        return;
-    }
-    const double amp = std::sqrt(wide.sideGain());
-    const double w = kTwoPi * std::min(kWidenFromHz, 0.45 * sampleRate_) / sampleRate_;
-    const double cosw = std::cos(w);
-    const double alpha = std::sin(w) / std::sqrt(2.0);
-    const double slope = 2.0 * std::sqrt(amp) * alpha;
-    const double a0 = (amp + 1.0) - (amp - 1.0) * cosw + slope;
-    const float b0 = static_cast<float>(amp * ((amp + 1.0) + (amp - 1.0) * cosw + slope) / a0);
-    const float b1 = static_cast<float>(-2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cosw) / a0);
-    const float b2 = static_cast<float>(amp * ((amp + 1.0) + (amp - 1.0) * cosw - slope) / a0);
-    const float a1 = static_cast<float>(2.0 * ((amp - 1.0) - (amp + 1.0) * cosw) / a0);
-    const float a2 = static_cast<float>(((amp + 1.0) - (amp - 1.0) * cosw - slope) / a0);
-    for (std::size_t i = 0; i < frames; ++i) {
-        const float l = x[2 * i], r = x[2 * i + 1];
-        const float mid = (l + r) * 0.5f, side = (l - r) * 0.5f;
-        const float out = b0 * side + state.shelf1;
-        state.shelf1 = b1 * side - a1 * out + state.shelf2;
-        state.shelf2 = b2 * side - a2 * out;
-        x[2 * i] = mid + out;
-        x[2 * i + 1] = mid - out;
-    }
-    if (std::fabs(state.shelf1) < 1e-20f) state.shelf1 = 0.0f;
-    if (std::fabs(state.shelf2) < 1e-20f) state.shelf2 = 0.0f;
-}
 
 // L' = L - a*low(L) + a*low(R), and the mirror of it for R, with a first-order low-pass.
 void Engine::crossfeed(const auralis::Crossfeed& feed, SideState& state, float* x, std::size_t frames) const noexcept {
@@ -399,12 +366,12 @@ void Engine::applySpatial(float* x, std::size_t frames) noexcept {
         blended = std::min(frames, kBlendFrames);
         std::copy_n(x, blended * 2, blend_.data());
         SideState old = side_;
-        widen(heardWide_, old, blend_.data(), blended);
+        heardWide_.process(blend_.data(), blended);
         crossfeed(heardFeed_, old, blend_.data(), blended);
         heardMono_.process(blend_.data(), blended);
         heardBalance_.process(blend_.data(), blended);
     }
-    widen(wide_, side_, x, frames);
+    wide_.process(x, frames);
     crossfeed(feed_, side_, x, frames);
     mono_.process(x, frames);
     balance_.process(x, frames);

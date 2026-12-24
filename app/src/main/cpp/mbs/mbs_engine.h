@@ -206,11 +206,10 @@ public:
 private:
     void refreshBorder() noexcept;
     void applySpatial(float* audio, std::size_t frames) noexcept;
-    // Filter memory of the widener and the crossfeed, both of which work on the difference between the channels.
+    // Filter memory of the crossfeed.
     struct SideState {
-        float shelf1 = 0.0f, shelf2 = 0.0f, feed = 0.0f;
+        float feed = 0.0f;
     };
-    void widen(const auralis::StereoWide& wide, SideState& state, float* audio, std::size_t frames) const noexcept;
     void crossfeed(const auralis::Crossfeed& feed, SideState& state, float* audio, std::size_t frames) const noexcept;
     // The width, mono and balance settings the last block was heard with, and room to blend to new ones.
     static constexpr std::size_t kBlendFrames = 1024;

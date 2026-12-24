@@ -237,19 +237,16 @@ int main() {
 
     AudioPipeline pipeline(48000);
     pipeline.setStereoWide(true,100.0);
-    // The widener leaves low notes alone, so its full 3x width is checked at the highest frequency there is: the
-    // left channel alternating 1, -1 against silence on the right.
-    float block[2*512]{};
-    for (int i = 0; i < 512; ++i) block[2 * i] = (i % 2 == 0) ? 1.0f : -1.0f;
+    float block[]={1.0f,0.0f};
     check(pipeline.setEqBand(0,false,4,90,0.8,6.0,0),"Pipeline accepts an in-range EQ update");
     check(!pipeline.setEqBand(0,true,4,90,0.01,6.0,0),"Pipeline rejects EQ Q outside recovered range");
     pipeline.setMono(false);
     pipeline.setBalance(false,0.0);
-    check(pipeline.enqueueInput(block,512),"Pipeline accepts decoded audio");
-    check(pipeline.processOne()==512,"Native DSP stage processes one block");
-    float rendered[2*512]{};
-    check(pipeline.dequeueOutput(rendered,512)==512 && near(rendered[1022],-2.0,1e-4) && near(rendered[1023],1.0,1e-4),
-          "Pipeline output matches the widener's full width above the low notes");
+    check(pipeline.enqueueInput(block,1),"Pipeline accepts decoded audio");
+    check(pipeline.processOne()==1,"Native DSP stage processes one block");
+    float rendered[2]{};
+    check(pipeline.dequeueOutput(rendered,1)==1 && near(rendered[0],2.0) && near(rendered[1],-1.0),
+          "Pipeline output matches recovered StereoWide transform");
 
     // MBS's internal DSPI callback order is StereoWide -> Mono -> Balance.
     AudioPipeline spatialOrderPipeline(48000);
