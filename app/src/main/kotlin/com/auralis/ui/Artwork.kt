@@ -263,6 +263,8 @@ internal object Artwork {
     private const val PLAYLIST_TRIES = 60
     /** Pictures up to this size are also kept on the phone. */
     private const val KEPT_MAX = 640
+    /** Kept pictures up to this size are read straight away rather than in the background. */
+    private const val NOW_MAX = 160
     /**
      * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
      * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
@@ -310,6 +312,14 @@ internal object Artwork {
         if (cached != null) {
             view.setImageBitmap(cached)
             onLoaded?.invoke(cached)
+            return
+        }
+        // A song row's small picture kept from before is read on the spot (a few kilobytes), so a list that comes
+        // back, even after the system closed the app, shows its covers at once with nothing loading in.
+        if (uri != null && size <= NOW_MAX) ThumbStore.read(view.context, uri, size)?.let {
+            cache.put(key, it)
+            view.setImageBitmap(it)
+            onLoaded?.invoke(it)
             return
         }
         view.setImageDrawable(PlaceholderCover(seed))
