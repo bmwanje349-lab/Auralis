@@ -296,7 +296,7 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
             if (band.channel != 1) x[2 * i + 1] = static_cast<float>(band.right.process(x[2 * i + 1], band.coefficients));
         }
     }
-    // As in MBS, the limiter comes right after the equalizer and its bass curve. It does nothing while the Bass
+    // As in Muso, the limiter comes right after the equalizer and its bass curve. It does nothing while the Bass
     // knob is at zero.
     bassLimiter_.process(x, frames);
     // Bass Boost stays where it always was: after the equalizer, hearing the equalized signal. Its level-aware
@@ -320,42 +320,6 @@ void AuralisDsp::insert(float* x, std::size_t frames) noexcept {
         }
     }
     reverb_.process(x, frames);
-}
-
-void HeadroomReturn::prepare(int sampleRate) noexcept {
-    sampleRate_ = static_cast<double>(std::max(8000, sampleRate));
-    release_ = 1.0 - std::exp(-1.0 / (1.0 * sampleRate_));
-    gain_ = 1.0e9f;
-    held_ = 0;
-}
-
-void HeadroomReturn::process(float* x, std::size_t frames, float mostGain, float ceiling) noexcept {
-    if (x == nullptr || frames == 0 || frames > wanted_.size()) return;
-    if (!(mostGain > 1.0f)) { gain_ = 1.0e9f; held_ = 0; return; }
-    for (std::size_t i = 0; i < frames; ++i) {
-        const float peak = std::max(std::fabs(x[2 * i]), std::fabs(x[2 * i + 1]));
-        wanted_[i] = peak * mostGain > ceiling ? std::max(1.0f, ceiling / peak) : mostGain;
-    }
-    // Backwards, so the level is on its way down before a peak arrives (3 ms).
-    const float step = static_cast<float>((mostGain - 1.0f) / (0.003 * sampleRate_));
-    for (std::size_t i = frames - 1; i-- > 0;) wanted_[i] = std::min(wanted_[i], wanted_[i + 1] + step);
-    double gain = std::min(gain_, mostGain);
-    const int hold = static_cast<int>(0.05 * sampleRate_);
-    for (std::size_t i = 0; i < frames; ++i) {
-        const double want = wanted_[i];
-        if (want < mostGain && want <= gain * 1.02) {
-            gain = std::min(gain, want);
-            held_ = hold;
-        } else if (held_ > 0) {
-            --held_;
-        } else if (gain < mostGain) {
-            gain = std::min(want, gain + (mostGain - gain) * release_);
-            if (gain > mostGain * 0.9999) gain = mostGain;
-        }
-        x[2 * i] = static_cast<float>(x[2 * i] * gain);
-        x[2 * i + 1] = static_cast<float>(x[2 * i + 1] * gain);
-    }
-    gain_ = static_cast<float>(gain);
 }
 
 AudioRing::AudioRing(std::uint32_t slots) : capacity_(slots > 0 ? slots : 1), slots_(capacity_) {}
@@ -396,7 +360,6 @@ bool AudioRing::full() const noexcept {
 AudioPipeline::AudioPipeline(int sampleRate)
     : input_(static_cast<std::uint32_t>(kInputQueueSlots)),
       output_(static_cast<std::uint32_t>(kOutputQueueSlots)), dsp_(sampleRate) {
-    headroom_.prepare(sampleRate);
     bassTone_.prepare(sampleRate);
     // The engine's own limiter stays off: what the Volume boost adds beyond what the No-DVC headroom controls goes
     // on to the output unchanged. The headroom itself is left exactly as it was.
@@ -496,8 +459,7 @@ void AudioPipeline::applyPendingControls() noexcept {
         } else if (c.kind == 12) {
             dsp_.setEqVolumeMatch(c.b0);
         } else if (c.kind == 14) {
-            noDvcMb_ = std::clamp(c.i0, -1000, 0);
-            dsp_.setNoDvcMb(noDvcMb_);
+            dsp_.setNoDvcMb(c.i0);
         } else if (c.kind == 13) {
             dsp_.setVolumeBoostDb(c.d0);
         }
@@ -531,9 +493,6 @@ int AudioPipeline::flushTail() noexcept {
 }
 int AudioPipeline::handOn(std::size_t frames) noexcept {
     dsp_.process(scratch_.data(), frames);
-    headroom_.process(scratch_.data(), frames,
-                      static_cast<float>(ReplayGain::dbToLinear(-noDvcMb_ / 100.0)),
-                      static_cast<float>(ReplayGain::dbToLinear(dsp_.volumeBoostDb())));
     return output_.push(scratch_.data(), frames) ? static_cast<int>(frames) : -1;
 }
 std::size_t AudioPipeline::dequeueOutput(float* x, std::size_t capacityFrames) noexcept {

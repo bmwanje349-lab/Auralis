@@ -163,7 +163,7 @@ public:
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
     // The Bass knob of the equalizer page, 0..1. The filter itself (BassTone) sits in front of this chain, in
-    // AudioPipeline. Here the knob switches on MBS's limiter and counts as part of the equalizer curve.
+    // AudioPipeline. Here the knob switches on Muso's limiter and counts as part of the equalizer curve.
     void setBassTone(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
@@ -194,7 +194,7 @@ private:
     std::array<EqBand, kMaxEqBands> fadingFrom_{};
     std::array<std::size_t, kMaxEqBands> fadeLeft_{};
     BassBoost bassBoost_{};
-    MbsLimiter bassLimiter_{};
+    MusoLimiter bassLimiter_{};
     double bassAmount_ = 0.0;
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
@@ -204,22 +204,6 @@ private:
     double postGain_ = 1.0;
     bool processedOnce_ = false;
     void updateEqMatch() noexcept;
-};
-
-// Gives back the No-DVC headroom whenever the sound does not need it. Everything before this runs exactly as it did,
-// with the headroom taken off; here the level is raised by the same amount again, except around peaks that would then
-// go over the ceiling. So nothing is ever quieter than with the fixed headroom, and music with room to spare is at
-// full level. The ceiling rises with the Volume boost: what the boost pushes over full scale still goes on.
-class HeadroomReturn {
-public:
-    void prepare(int sampleRate) noexcept;
-    void process(float* interleavedStereo, std::size_t frames, float mostGain, float ceiling) noexcept;
-private:
-    std::array<float, kChunkFrames> wanted_{};
-    double sampleRate_ = 48000.0;
-    double release_ = 0.0;
-    float gain_ = 1.0e9f;
-    int held_ = 0;
 };
 
 // Lock-free single-producer/single-consumer queue. Storage is allocated once during engine setup.
@@ -244,7 +228,7 @@ private:
 
 class AudioPipeline {
 public:
-    // Only the Bass knob brings a limiter with it (MBS's, right after the equalizer). The Volume boost and the
+    // Only the Bass knob brings a limiter with it (Muso's, right after the equalizer). The Volume boost and the
     // effects can push peaks past full scale and those peaks go on as they are.
     explicit AudioPipeline(int sampleRate);
     bool enqueueInput(const float* interleaved, std::size_t frames) noexcept;
@@ -289,8 +273,6 @@ private:
     BassTone bassTone_{};
     AuralisDsp dsp_;
     int handOn(std::size_t frames) noexcept;
-    HeadroomReturn headroom_{};
-    int noDvcMb_ = 0;
     std::array<float, kChunkFrames * 2> scratch_{};
 };
 
