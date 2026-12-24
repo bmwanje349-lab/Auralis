@@ -12,13 +12,16 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.TextView
 
 private const val SILVER_INK = 0xFF1C212A.toInt()
 
 /** A brushed silver pill with a crown and a shine that passes now and then; the same in every theme and accent. */
+@Suppress("ClickableViewAccessibility")
 internal fun Context.silverPill(label: String, onClick: () -> Unit): TextView =
     text(label, 13f, SILVER_INK, 780, 1).apply {
         gravity = Gravity.CENTER
@@ -34,7 +37,22 @@ internal fun Context.silverPill(label: String, onClick: () -> Unit): TextView =
             // The rim keeps its edge on the light theme too.
             setStroke(dp(1), 0xFF9AA1AD.toInt())
         }
-        pressable(silver, 18, onClick)
+        // A fine bright line just inside the rim, as light catches the edge of polished metal.
+        val edge = GradientDrawable().apply {
+            cornerRadius = dpf(17f)
+            setStroke(dp(1), 0xB3FFFFFF.toInt())
+        }
+        val face = LayerDrawable(arrayOf(silver, edge)).apply { setLayerInset(1, dp(1), dp(1), dp(1), dp(1)) }
+        pressable(face, 18, onClick)
+        // It gives a little under the finger and springs back.
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false  // the tap itself is still the pill's click
+        }
         foreground = Shine(dpf(34f), dpf(18f))
     }
 
