@@ -491,7 +491,8 @@ class PlaybackService : Service() {
                     }
                     val media = items.filter { it.uri.authority == "media" }
                     val mediaIndex = items.subList(0, index).count { it.uri.authority == "media" }
-                    val from = (mediaIndex - 20).coerceAtLeast(0)
+                    // Keep the whole list the song was tapped in; only a very long one is trimmed.
+                    val from = if (media.size <= 1500) 0 else (mediaIndex - 300).coerceAtLeast(0)
                     val window = media.drop(from).take(1500)
                     val array = org.json.JSONArray()
                     window.forEach { e ->
@@ -561,6 +562,11 @@ class PlaybackService : Service() {
             if (from !in queue.indices || to !in queue.indices || from == to) return
             val item = queue.removeAt(from)
             queue.add(to, item)
+            // With shuffle off, the dragged arrangement is now the queue's own order, so it survives shuffle on and off.
+            if (!shuffleEnabled) {
+                val orders = queue.map { it.order }.sorted()
+                for (i in queue.indices) queue[i] = queue[i].copy(order = orders[i])
+            }
             queueIndex = when {
                 queueIndex == from -> to
                 from < queueIndex && to >= queueIndex -> queueIndex - 1
@@ -644,6 +650,23 @@ class PlaybackService : Service() {
     }
 
     fun skipToNext() = advanceQueue(userInitiated = true)
+
+    /**
+     * A swipe on the mini player: the neighbouring song of the queue at once, with no crossfade to wait for.
+     * Going back always means the song before, even when this one has been playing for a while.
+     */
+    fun swipeToSong(forward: Boolean) {
+        retriedUri = null
+        failuresInRow = 0
+        val target = if (forward) nextQueueIndex(userInitiated = true) else synchronized(queueLock) {
+            when {
+                queue.isEmpty() -> -1
+                queueIndex > 0 -> queueIndex - 1
+                else -> queue.lastIndex
+            }
+        }
+        if (target >= 0) startQueueEntry(target, 0L, true)
+    }
 
     fun skipToPrevious() {
         retriedUri = null

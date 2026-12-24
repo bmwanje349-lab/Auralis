@@ -6,12 +6,13 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.abs
 
-/** The small player above the tabs. Tap or swipe up to open it; swipe sideways to change song. */
+/** The small player above the tabs. Tap or swipe up to open it; swipe right for the next song, left for the one before. */
 internal class MiniPlayer(private val app: MainActivity) {
     val view = FrameLayout(app)
     private val art = ImageView(app).apply { roundCorners(14) }
@@ -80,22 +81,45 @@ internal class MiniPlayer(private val app: MainActivity) {
             val dx = e.rawX - x
             val dy = e.rawY - y
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x = e.rawX; y = e.rawY; moved = false }
+                MotionEvent.ACTION_DOWN -> {
+                    x = e.rawX; y = e.rawY; moved = false
+                    v.animate().cancel()
+                    v.alpha = 1f
+                }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(dx) > app.dp(10) || abs(dy) > app.dp(10)) moved = true
                     if (abs(dx) > abs(dy)) v.translationX = dx
                 }
                 MotionEvent.ACTION_UP -> {
-                    v.animate().translationX(0f).setDuration(180).start()
-                    if (!moved) v.performClick()
-                    else if (abs(dx) > v.width * 0.28f) {
-                        if (dx < 0) app.service?.skipToNext() else app.service?.skipToPrevious()
-                    } else if (dy < -app.dp(28)) app.openNowPlaying()
+                    val sideways = abs(dx) > abs(dy)
+                    // A short quick flick counts as much as a long drag.
+                    val flick = e.eventTime - e.downTime < 250L && abs(dx) > app.dp(36)
+                    if (moved && sideways && (flick || abs(dx) > v.width * 0.22f)) {
+                        change(forward = dx > 0)
+                    } else {
+                        settle()
+                        if (!moved) v.performClick()
+                        else if (!sideways && dy < -app.dp(28)) app.openNowPlaying()
+                    }
                 }
-                MotionEvent.ACTION_CANCEL -> v.animate().translationX(0f).setDuration(150).start()
+                MotionEvent.ACTION_CANCEL -> settle()
             }
             true
         }
+    }
+
+    private fun settle() {
+        view.animate().translationX(0f).alpha(1f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /** Left to right plays the next song in the queue, right to left the one before. */
+    private fun change(forward: Boolean) {
+        app.service?.swipeToSong(forward)
+        update()
+        // The new song comes in from the side the finger started on.
+        view.translationX = view.width * (if (forward) -0.35f else 0.35f)
+        view.alpha = 0.35f
+        settle()
     }
 
     private var suppressed = false

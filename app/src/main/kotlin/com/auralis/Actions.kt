@@ -258,7 +258,7 @@ internal fun MainActivity.queueSheet() {
         list.setSelection((current.currentQueueIndex() - 1).coerceAtLeast(0))
         var seen = ""
         val watch = {
-            val state = "${current.currentQueueIndex()}|${current.queueSnapshot().map { it.order }.hashCode()}"
+            val state = "${current.currentQueueIndex()}|${current.queueSnapshot().map { it.uri to it.order }.hashCode()}"
             if (state != seen) {
                 seen = state
                 adapter.reload()
