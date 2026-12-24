@@ -130,7 +130,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
         if (!app.hasAudioPermission()) {
             body.add(app.emptyState(R.drawable.ic_library, "Let's find your music",
-                "MBS Player needs permission to see the audio files on this phone. Nothing leaves your device.",
+                "MBS Player needs permission to see the audio files on this phone. Your music files stay on this phone.",
                 "Allow access") { app.requestAudioPermission() })
             body.add(app.pillButton("Open a single file", R.drawable.ic_folder, false) { app.openFile() }, WRAP, WRAP,
                 left = 20).let { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }

@@ -3,6 +3,7 @@ package com.auralis
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -13,6 +14,9 @@ import com.android.billingclient.api.ProductDetails
 import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 
 /** What the subscription costs, and the free time before it when this account may still have it. */
 internal class Plan(val token: String, val price: String, val period: String, val freeFor: String?)
@@ -143,7 +147,25 @@ internal class Premium(private val app: MainActivity, private val changed: () ->
     }
 
     private fun isPremium(purchase: Purchase) =
-        (PRODUCT in purchase.products || SUBSCRIPTION in purchase.products) && purchase.purchaseState == Purchase.PurchaseState.PURCHASED
+        (PRODUCT in purchase.products || SUBSCRIPTION in purchase.products) && purchase.purchaseState == Purchase.PurchaseState.PURCHASED &&
+            signedByPlay(purchase)
+
+    /**
+     * True when Google Play signed the purchase with this app's licence key. Builds without the key (debug and
+     * fast) skip the check; a release build cannot be made without it.
+     */
+    private fun signedByPlay(purchase: Purchase): Boolean {
+        if (BuildConfig.PLAY_KEY.isEmpty()) return true
+        return runCatching {
+            val key = KeyFactory.getInstance("RSA")
+                .generatePublic(X509EncodedKeySpec(Base64.decode(BuildConfig.PLAY_KEY, Base64.DEFAULT)))
+            Signature.getInstance("SHA1withRSA").run {
+                initVerify(key)
+                update(purchase.originalJson.toByteArray(Charsets.UTF_8))
+                verify(Base64.decode(purchase.signature, Base64.DEFAULT))
+            }
+        }.getOrDefault(false)
+    }
 
     private fun take(purchase: Purchase) {
         if (!isPremium(purchase)) return

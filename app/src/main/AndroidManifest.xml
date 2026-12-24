@@ -3,7 +3,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Lyrics and covers (each can be switched off in Settings) and the online Music page. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the refresh arrow say "You're offline" at once. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

@@ -62,11 +62,13 @@ jobs:
       - name: Assemble Android player
         run: |
           java -version
-          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis assembleDebug assembleRelease assembleFast testDebugUnitTest
+          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis assembleDebug assembleFast testDebugUnitTest
       - name: Lint and phone compatibility report
         shell: bash
         run: |
-          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis lintDebug || true
+          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis lintDebug
+          echo "== lint: warnings by kind =="
+          grep -oE "Warning: .*\[[A-Za-z0-9]+\]$" auralis/app/build/reports/lint-results-debug.txt | grep -oE "\[[A-Za-z0-9]+\]$" | sort | uniq -c | sort -rn || true
           echo "== lint: calls newer than the oldest supported Android =="
           grep -E "NewApi|InlinedApi|GestureBackNavigation" -A3 auralis/app/build/reports/lint-results-debug.txt || echo "none found"
           BT="${ANDROID_HOME}/build-tools/35.0.0"
@@ -80,17 +82,15 @@ jobs:
         run: |
           set -euo pipefail
           APK=auralis/app/build/outputs/apk/debug/app-debug.apk
-          RELEASE=auralis/app/build/outputs/apk/release/app-release-unsigned.apk
           test -s "$APK"
-          test -s "$RELEASE"
           test -s auralis/app/build/outputs/apk/fast/app-fast.apk
-          sha256sum "$APK" "$RELEASE" | tee auralis/AURALIS-SHA256SUMS.txt
+          sha256sum "$APK" | tee auralis/AURALIS-SHA256SUMS.txt
           cat > auralis/AURALIS-BUILD-INFO.txt <<INFO
           Auralis 2.1.0 with the online Music page
           Source: ${GITHUB_SHA}
           Application ID: com.auralis.player
           Version: 2.1.0 (versionCode 21)
-          Variants: debug, release (unsigned)
+          Variants: debug, fast
           INFO
       - name: Publish APKs as a private GitHub prerelease
         if: github.event_name != 'pull_request'
@@ -102,14 +102,13 @@ jobs:
           TAG="auralis-build-${GITHUB_SHA}"
           gh release create "$TAG" \
             auralis/app/build/outputs/apk/debug/app-debug.apk \
-            auralis/app/build/outputs/apk/release/app-release-unsigned.apk \
             auralis/app/build/outputs/apk/fast/app-fast.apk \
             auralis/AURALIS-BUILD-INFO.txt \
             auralis/AURALIS-SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Auralis 2.1.0 build ${GITHUB_SHA:0:7}" \
-            --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug APK and unsigned release APK." \
+            --notes "Automated Auralis 2.1.0 build from commit ${GITHUB_SHA}. Debug and fast APKs." \
             --prerelease
 
   oldest-android-smoke:
@@ -196,3 +195,61 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Screens for ${GITHUB_SHA}"
           git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+
+  signed-release-bundle:
+    if: github.event_name != 'pull_request'
+    needs: [native-reference-tests, android-debug-build]
+    runs-on: ubuntu-latest
+    env:
+      AURALIS_KEYSTORE_BASE64: ${{ secrets.AURALIS_KEYSTORE_BASE64 }}
+      AURALIS_KEYSTORE_PASSWORD: ${{ secrets.AURALIS_KEYSTORE_PASSWORD }}
+      AURALIS_KEY_ALIAS: ${{ secrets.AURALIS_KEY_ALIAS }}
+      AURALIS_KEY_PASSWORD: ${{ secrets.AURALIS_KEY_PASSWORD }}
+      AURALIS_ADMOB_APP_ID: ${{ secrets.AURALIS_ADMOB_APP_ID }}
+      AURALIS_ADMOB_BANNER_ID: ${{ secrets.AURALIS_ADMOB_BANNER_ID }}
+      AURALIS_ADMOB_REWARDED_ID: ${{ secrets.AURALIS_ADMOB_REWARDED_ID }}
+      AURALIS_PLAY_KEY: ${{ secrets.AURALIS_PLAY_KEY }}
+    steps:
+      - name: Check the release secrets
+        id: secrets
+        run: |
+          missing=""
+          for name in AURALIS_KEYSTORE_BASE64 AURALIS_KEYSTORE_PASSWORD AURALIS_KEY_ALIAS AURALIS_KEY_PASSWORD AURALIS_ADMOB_APP_ID AURALIS_ADMOB_BANNER_ID AURALIS_ADMOB_REWARDED_ID AURALIS_PLAY_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::No signed bundle was built. Missing repository secrets:$missing"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          path: auralis
+          persist-credentials: false
+      - name: Build the signed AAB
+        if: steps.secrets.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo apt-get update
+          sudo apt-get install -y openjdk-17-jdk
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          curl --retry 3 -fsSL https://services.gradle.org/distributions/gradle-8.13-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          export AURALIS_KEYSTORE="$RUNNER_TEMP/auralis-release.jks"
+          echo "$AURALIS_KEYSTORE_BASE64" | base64 -d > "$AURALIS_KEYSTORE"
+          /tmp/gradle-8.13/bin/gradle --no-daemon -p auralis bundleRelease
+          rm -f "$AURALIS_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          name: auralis-release-aab
+          path: auralis/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

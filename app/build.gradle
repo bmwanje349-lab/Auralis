@@ -5,6 +5,17 @@ plugins {
 
 def useTermuxPrebuiltNative = System.getenv('AURALIS_PREBUILT_NATIVE') == '1'
 
+// A store build must not go out with test ads or without the purchase check.
+def releaseValues = ['AURALIS_ADMOB_APP_ID', 'AURALIS_ADMOB_BANNER_ID', 'AURALIS_ADMOB_REWARDED_ID', 'AURALIS_PLAY_KEY']
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        def missing = releaseValues.findAll { !System.getenv(it)?.trim() }
+        if (missing) throw new GradleException("Release build stopped. Set: ${missing.join(', ')}. See docs/RELEASING.md.")
+        def test = releaseValues.findAll { System.getenv(it).contains('3940256099942544') }
+        if (test) throw new GradleException("Release build stopped. These still hold Google's test IDs: ${test.join(', ')}")
+    }
+}
+
 android {
     namespace 'com.auralis'
     compileSdk 36
@@ -23,6 +34,7 @@ android {
         manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
         buildConfigField 'String', 'ADMOB_BANNER', '"ca-app-pub-3940256099942544/9214589741"'
         buildConfigField 'String', 'ADMOB_REWARDED', '"ca-app-pub-3940256099942544/5224354917"'
+        buildConfigField 'String', 'PLAY_KEY', '""'
         if (!useTermuxPrebuiltNative) {
             externalNativeBuild {
                 cmake {
@@ -52,7 +64,10 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            def playKey = System.getenv('AURALIS_PLAY_KEY')?.trim()
+            if (playKey) buildConfigField 'String', 'PLAY_KEY', "\"${playKey}\""
             if (System.getenv('AURALIS_KEYSTORE')) {
                 signingConfig signingConfigs.release
             }
@@ -73,6 +88,7 @@ android {
             initWith release
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
+            buildConfigField 'String', 'PLAY_KEY', '""'
             // Never real ads on the everyday build: tapping your own can get the AdMob account suspended.
             manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
             buildConfigField 'String', 'ADMOB_BANNER', '"ca-app-pub-3940256099942544/9214589741"'
