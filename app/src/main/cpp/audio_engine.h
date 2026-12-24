@@ -163,7 +163,7 @@ public:
     void setMono(bool enabled) noexcept;
     void setBassBoost(bool enabled, double amount) noexcept;
     // The Bass knob of the equalizer page, 0..1. The filter itself (BassTone) sits in front of this chain, in
-    // AudioPipeline. Here the knob switches on Muso's limiter and counts as part of the equalizer curve.
+    // AudioPipeline. Here the knob switches on MBS's limiter and counts as part of the equalizer curve.
     void setBassTone(bool enabled, double amount) noexcept;
     void setReverbEnabled(bool enabled) noexcept;
     void setReverbParameter(int index, double value) noexcept;
@@ -194,7 +194,7 @@ private:
     std::array<EqBand, kMaxEqBands> fadingFrom_{};
     std::array<std::size_t, kMaxEqBands> fadeLeft_{};
     BassBoost bassBoost_{};
-    MusoLimiter bassLimiter_{};
+    MbsLimiter bassLimiter_{};
     double bassAmount_ = 0.0;
     RoomReverb reverb_;
     bool eqVolumeMatch_ = false;
@@ -244,7 +244,7 @@ private:
 
 class AudioPipeline {
 public:
-    // Only the Bass knob brings a limiter with it (Muso's, right after the equalizer). The Volume boost and the
+    // Only the Bass knob brings a limiter with it (MBS's, right after the equalizer). The Volume boost and the
     // effects can push peaks past full scale and those peaks go on as they are.
     explicit AudioPipeline(int sampleRate);
     bool enqueueInput(const float* interleaved, std::size_t frames) noexcept;

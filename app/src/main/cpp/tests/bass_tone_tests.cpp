@@ -1,6 +1,6 @@
-// The Bass knob of the equalizer page is Muso's Bass Booster. These checks state what that means: Muso's curve,
+// The Bass knob of the equalizer page is MBS's Bass Booster. These checks state what that means: MBS's curve,
 // its FIR filter (compared with a plain sample-by-sample version of the same formulas), no shift in
-// time, an exact pass-through at zero, and Muso's limiter behind it.
+// time, an exact pass-through at zero, and MBS's limiter behind it.
 #include "audio_engine.h"
 #include "bass_tone.h"
 
@@ -73,7 +73,7 @@ std::vector<float> stream(int rate, double amount, const std::vector<float>& x, 
     return stream(t, x, chunk, [](std::size_t) {});
 }
 
-// Muso's taps written out directly from the formulas.
+// MBS's taps written out directly from the formulas.
 std::vector<double> referenceTaps(int rate, double amount) {
     const std::size_t n = 4096;
     std::vector<double> a(n / 2 + 1), h(n), sine2n(2 * n);
@@ -150,7 +150,7 @@ int main() {
         check(stream(t, x, 1024, [](std::size_t) {}) == x, "disabled: bit-exact");
     }
 
-    // Muso's curve.
+    // MBS's curve.
     {
         const double hz[4] = {32.0, 64.0, 128.0, 256.0}, db[4] = {5.0, 12.0, 9.0, 3.0};
         const double edge = std::exp(-1.0 / (2.0 * 0.40 * 0.40));
@@ -159,7 +159,7 @@ int main() {
             check(std::fabs(BassTone::curveDb(hz[i], 1.0) - db[i] - side[i]) < 1.0e-6, "band gain at its centre", BassTone::curveDb(hz[i], 1.0));
         check(std::fabs(BassTone::curveDb(64.0, 0.5) - 0.5 * BassTone::curveDb(64.0, 1.0)) < 1.0e-9, "the knob scales the curve in dB");
         const double between = std::exp(-0.25 / (2.0 * 0.40 * 0.40)) * 17.0;
-        check(std::fabs(BassTone::curveDb(32.0 * std::sqrt(2.0), 1.0) - between) < 1.0e-6, "Muso's dip between 32 and 64 Hz", between);
+        check(std::fabs(BassTone::curveDb(32.0 * std::sqrt(2.0), 1.0) - between) < 1.0e-6, "MBS's dip between 32 and 64 Hz", between);
         check(BassTone::curveDb(1000.0, 1.0) == 0.0 && BassTone::curveDb(8000.0, 1.0) == 0.0, "nothing from 1 kHz up");
     }
 
@@ -209,18 +209,18 @@ int main() {
         check(largestStep(y) < 0.01, "no click anywhere", largestStep(y));
         const double up = 20.0 * std::log10(rms(y, 32000, 38000) / rms(x, 32000, 38000));
         check(std::fabs(up - 12.04) < 0.1, "turned up mid-song: the full lift arrives", up);
-        double worst = 0.0;  // Muso's quarter turn (and half a sample), but no shift in time otherwise
+        double worst = 0.0;  // MBS's quarter turn (and half a sample), but no shift in time otherwise
         for (std::size_t i = 32000; i < 38000; ++i) worst = std::max(worst, std::fabs(y[2 * i] - 0.1 * std::pow(10.0, up / 20.0) *
                              std::sin(2.0 * kPi * 63.0 * (static_cast<double>(i) - 0.5) / 48000.0 - kPi / 2.0)));
         check(worst < 0.01, "and keeps its timing, a quarter turn behind", worst);
     }
 
-    // Muso's limiter.
+    // MBS's limiter.
     {
-        check(MusoLimiter::gainForLevel(30000.0f) == 1.0f, "limiter: nothing below the knee");
-        check(std::fabs(MusoLimiter::gainForLevel(36766.4f) - 32768.0f / 36766.4f) < 1.0e-6f, "limiter: full scale at the top");
-        check(std::fabs(MusoLimiter::gainForLevel(33819.5f) - 0.956f) < 0.005f, "limiter: inside the curve", MusoLimiter::gainForLevel(33819.5f));
-        MusoLimiter lim;
+        check(MbsLimiter::gainForLevel(30000.0f) == 1.0f, "limiter: nothing below the knee");
+        check(std::fabs(MbsLimiter::gainForLevel(36766.4f) - 32768.0f / 36766.4f) < 1.0e-6f, "limiter: full scale at the top");
+        check(std::fabs(MbsLimiter::gainForLevel(33819.5f) - 0.956f) < 0.005f, "limiter: inside the curve", MbsLimiter::gainForLevel(33819.5f));
+        MbsLimiter lim;
         lim.prepare(48000);
         lim.setEnabled(true);
         std::vector<float> quiet = sine(63.0, 0.8, 48000), loud = sine(63.0, 2.5, 48000);

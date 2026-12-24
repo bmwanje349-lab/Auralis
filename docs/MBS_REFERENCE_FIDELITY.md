@@ -18,7 +18,7 @@ This document is the implementation contract for the supplied research record. I
 
 The native `0x21CBC0` callback first invokes its registered DSP plug-in callback list, then runs its built-in DSPI stages. The recovered DSPI order is **StereoWide → Mono → Balance → Limiter**: StereoWide uses context flag bit `0x04` and gain `+0xC0`; Mono follows under flag bit `0x08`; Balance follows under its channel attenuation flags; the limiter branches follow Balance. Auralis already uses this same relative order in `AuralisDsp::process()` and now has integration tests proving that Mono/Balance see the widened samples and that the limiter detects the post-widener peak.
 
-MBS's built-in plug-in registry lists `com.maxmpz.audioplayer/plugin.reverb` as a separate hidden `PA_PLUGIN_TYPE_INTERNAL_DSP`, while `com.maxmpz.audioplayer/plugin.dspi` is the internal DSPI processor. Reverb is not part of the StereoWide algorithm; it is a separate upstream DSP plug-in callback. The recovered callback dispatch precedes the built-in DSPI operations. Auralis now has an audible, stateful experimental Reverb stage wired through its UI, service, JNI, and native audio pipeline ahead of StereoWide. Its late stereo matrix is not yet a reconstruction of MBS's native matrix; see the comparison and explicit non-claims in the Reverb section below.
+MBS's built-in plug-in registry lists `com.mbs.audioplayer/plugin.reverb` as a separate hidden `MBS_PLUGIN_TYPE_INTERNAL_DSP`, while `com.mbs.audioplayer/plugin.dspi` is the internal DSPI processor. Reverb is not part of the StereoWide algorithm; it is a separate upstream DSP plug-in callback. The recovered callback dispatch precedes the built-in DSPI operations. Auralis now has an audible, stateful experimental Reverb stage wired through its UI, service, JNI, and native audio pipeline ahead of StereoWide. Its late stereo matrix is not yet a reconstruction of MBS's native matrix; see the comparison and explicit non-claims in the Reverb section below.
 
 ### Parametric EQ — recovered six biquad equations
 
@@ -187,7 +187,7 @@ The gain law and album/track fallback are implemented in the native reference mo
 
 ### Reverb setter and initialization
 
-Java service: `com.maxmpz.audioplayer.plugin.reverb.ReverbPluginService`; base class `BaseFloatParamsPluginService`; native setter `0x16BC00`.
+Java service: `com.mbs.audioplayer.plugin.reverb.ReverbPluginService`; base class `BaseFloatParamsPluginService`; native setter `0x16BC00`.
 
 | Native index | Parameter | Destination / transform |
 |---:|---|---|
@@ -208,7 +208,7 @@ Initialization message type 1 carries enable/configuration, type 2 carries the o
 
 ### EQ Java model, JNI and serialization
 
-Recovered classes: `com.maxmpz.dsp.data.Band`, `com.maxmpz.audioplayer.equalizer.Coefs`, `hj.java`, `gj.java`, `ij.java`, `xl0.java`, and `FrequencyResponseScroller.java`.
+Recovered classes: `com.mbs.dsp.data.Band`, `com.mbs.audioplayer.equalizer.Coefs`, `hj.java`, `gj.java`, `ij.java`, `xl0.java`, and `FrequencyResponseScroller.java`.
 
 The Java model stores frequency 1–24,000 Hz, Q 0.1–12, type 0–5, channel 0–2, up to 64 bands, normalized gain −1 to +1 (nominal ×15 dB), enabled and custom-band state. Type IDs: 0 low-pass, 1 high-pass, 2 band-pass, 3 peaking, 4 low shelf, 5 high shelf. Bass default 90 Hz/Q 0.8; treble default 10,000 Hz/Q 0.6. The response display evaluates 20–24,000 Hz at nominal 48 kHz.
 

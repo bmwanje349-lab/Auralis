@@ -77,7 +77,7 @@ data class MBSTransitionSettings(
         const val MANUAL_SHORT_CROSSFADE = 1
         const val MANUAL_CROSSFADE = 2
 
-        private const val PREFS = "auralis.poweramp.transitions"
+        private const val PREFS = "auralis.mbs.transitions"
         private const val KEY_AUTO_ADVANCE = "crossfade_auto_advance"
         private const val KEY_MANUAL_ADVANCE = "fade_manual_advance"
         private const val KEY_FADE_PLAY_PAUSE = "fade_play_pause"

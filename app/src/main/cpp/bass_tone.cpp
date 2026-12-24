@@ -10,13 +10,13 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 // Below this the slider counts as zero: nothing is audible and the stage can be skipped entirely.
 constexpr double kSilentAmount = 0.001;
-// The bin spacing of Muso's filter, which runs at 48 kHz with 4096 bins.
-constexpr double kMusoBinHz = 48000.0 / 4096.0;
+// The bin spacing of MBS's filter, which runs at 48 kHz with 4096 bins.
+constexpr double kMbsBinHz = 48000.0 / 4096.0;
 constexpr std::size_t kFftSize = 2 * BassTone::kBlock;
 // Frames remembered by the stage. More than the longest filter, its delay and a few chunks together.
 constexpr std::size_t kRing = 1u << 16;
 
-#include "muso_limiter_table.inc"
+#include "mbs_limiter_table.inc"
 
 constexpr float kSaturationLevel = 36766.300710566735f;
 constexpr float kFullScale = 32767.0f;
@@ -31,7 +31,7 @@ double BassTone::sanitize(bool enabled, double amount) noexcept {
 
 double BassTone::curveDb(double frequencyHz, double amount) noexcept {
     if (!(frequencyHz > 0.0)) return 0.0;
-    // Muso's frequency coordinate: 32 Hz is band 1, then one band per octave; squeezed below 32 Hz.
+    // MBS's frequency coordinate: 32 Hz is band 1, then one band per octave; squeezed below 32 Hz.
     const double u = std::log2(frequencyHz);
     const double x = u < 5.0 ? u / 5.0 : u - 4.0;
     double db = 0.0;
@@ -101,7 +101,7 @@ void BassTone::fft(Complex* a, std::size_t n, bool inverse) const noexcept {
     }
 }
 
-// Muso's recipe: each bin takes the mean of the curve's gain there and one Muso bin (48000 / 4096 Hz) higher,
+// MBS's recipe: each bin takes the mean of the curve's gain there and one MBS bin (48000 / 4096 Hz) higher,
 // with a phase of -pi k (N-1)/N - pi/2, then an inverse FFT.
 // The taps are then cut into blocks and each block is transformed, ready for the running convolution.
 void BassTone::design(std::vector<Complex>& spectra) noexcept {
@@ -109,7 +109,7 @@ void BassTone::design(std::vector<Complex>& spectra) noexcept {
     for (std::size_t k = 0; k <= n / 2; ++k) {
         const double f = static_cast<double>(k) * sampleRate_ / static_cast<double>(n);
         const double magnitude = 0.5 * (std::pow(10.0, curveDb(f, amount_) / 20.0) +
-                                        std::pow(10.0, curveDb(f + kMusoBinHz, amount_) / 20.0));
+                                        std::pow(10.0, curveDb(f + kMbsBinHz, amount_) / 20.0));
         const double phase = -kPi * static_cast<double>(k) * static_cast<double>(n - 1) / static_cast<double>(n) - kPi / 2.0;
         design_[k] = Complex(magnitude * std::cos(phase), magnitude * std::sin(phase));
     }
@@ -251,23 +251,23 @@ std::size_t BassTone::pull(float* x, std::size_t capacity) noexcept {
     return n;
 }
 
-void MusoLimiter::prepare(int sampleRate) noexcept {
+void MbsLimiter::prepare(int sampleRate) noexcept {
     const double rate = static_cast<double>(std::max(8000, sampleRate));
-    // Muso runs it on 10 ms frames of twenty 0.5 ms parts; other sample rates keep the same times.
+    // MBS runs it on 10 ms frames of twenty 0.5 ms parts; other sample rates keep the same times.
     subFrame_ = static_cast<std::size_t>(std::llround(rate * 0.0005));
     decay_ = static_cast<float>(std::pow(0.9971259, static_cast<double>(subFrame_) / rate / 0.0005));
     level_[0] = level_[1] = 0.0f;
     gain_[0] = gain_[1] = 1.0f;
 }
 
-float MusoLimiter::gainForLevel(float level) noexcept {
+float MbsLimiter::gainForLevel(float level) noexcept {
     if (level <= kCurveX[0]) return 1.0f;
     if (level >= kSaturationLevel) return 32768.0f / level;
     const std::size_t i = static_cast<std::size_t>(std::lower_bound(kCurveX, kCurveX + 32, level) - kCurveX) - 1;
     return kCurveM[i] * level + kCurveQ[i];
 }
 
-void MusoLimiter::processFrame(float* x, std::size_t frames, int channel) noexcept {
+void MbsLimiter::processFrame(float* x, std::size_t frames, int channel) noexcept {
     const std::size_t parts = (frames + subFrame_ - 1) / subFrame_;
     float envelope[kSubFrames] = {};
     for (std::size_t i = 0; i < frames; ++i) {
@@ -304,7 +304,7 @@ void MusoLimiter::processFrame(float* x, std::size_t frames, int channel) noexce
     }
 }
 
-void MusoLimiter::process(float* x, std::size_t frames) noexcept {
+void MbsLimiter::process(float* x, std::size_t frames) noexcept {
     if (x == nullptr) return;
     // Switched off and already back at full volume: leave the sound exactly as it is.
     if (!enabled_ && gain_[0] == 1.0f && gain_[1] == 1.0f) {

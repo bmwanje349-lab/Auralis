@@ -32,11 +32,11 @@ static const Range* find(const std::vector<Range>& r, uintptr_t a) {
 }
 int main(int argc, char** argv) {
   if (argc < 8) return 9;
-  const char* r = "/data/data/com.termux/files/home/tmp/auralis_poweramp_reference/";
+  const char* r = "/data/data/com.termux/files/home/tmp/auralis_mbs_reference/";
   char path[512];
   snprintf(path, 512, "%slibffmpeg_neon.so", r);
   dlopen(path, RTLD_NOW | RTLD_GLOBAL);
-  snprintf(path, 512, "%slibpowerampcore.so", r);
+  snprintf(path, 512, "%slibmbscore.so", r);
   void* h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (!h) { puts(dlerror()); return 1; }
   Dl_info di{};

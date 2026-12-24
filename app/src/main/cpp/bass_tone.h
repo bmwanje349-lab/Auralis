@@ -9,10 +9,10 @@
 namespace auralis {
 
 /**
- * The Bass knob of the equalizer page: a reproduction of Muso's Bass Booster.
+ * The Bass knob of the equalizer page: a reproduction of MBS's Bass Booster.
  *
- * Muso's slider (0.0 to 1.0) scales a ten-band gain list, +5, +12, +9 and +3 dB at 31, 63, 125 and 250 Hz and
- * nothing above. Those ten numbers are not ten filters. Muso draws one curve from them: every frequency takes
+ * MBS's slider (0.0 to 1.0) scales a ten-band gain list, +5, +12, +9 and +3 dB at 31, 63, 125 and 250 Hz and
+ * nothing above. Those ten numbers are not ten filters. MBS draws one curve from them: every frequency takes
  * the bands within one octave of it, weighted by a narrow Gaussian (sigma 0.40 octave), and the weighted
  * decibels are added. The curve becomes one FIR filter with linear phase and a quarter-turn (-90 degree) shift, of 4096 taps (8192 or 16384 at high sample
  * rates, to keep the same resolution in hertz). This class builds that filter and runs it.
@@ -36,7 +36,7 @@ public:
 
     // The slider as it is applied: 0 when disabled, not a number or a hair above zero, else held to 0..1.
     static double sanitize(bool enabled, double amount) noexcept;
-    // Muso's curve: the gain asked for at one frequency, in dB.
+    // MBS's curve: the gain asked for at one frequency, in dB.
     static double curveDb(double frequencyHz, double amount) noexcept;
 
     void prepare(int sampleRate);
@@ -79,11 +79,11 @@ private:
 };
 
 /**
- * The limiter that follows Muso's equalizer: the WebRTC AGC2 limiter, one per channel. Below -0.75 dBFS it does
+ * The limiter that follows MBS's equalizer: the WebRTC AGC2 limiter, one per channel. Below -0.75 dBFS it does
  * nothing; above that it turns the peaks down so that they stop at full scale. Instant attack, slow release.
  * It only works while the Bass knob is up.
  */
-class MusoLimiter {
+class MbsLimiter {
 public:
     void prepare(int sampleRate) noexcept;
     void setEnabled(bool enabled) noexcept { enabled_ = enabled; }
