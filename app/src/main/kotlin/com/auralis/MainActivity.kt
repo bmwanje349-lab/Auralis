@@ -114,6 +114,8 @@ class MainActivity : Activity() {
     private var immersive = false
     private var lastInsets: WindowInsets? = null
     private lateinit var divider: View
+    internal lateinit var ads: Ads
+    private var keyboardOpen = false
 
     private val listener: () -> Unit = { playbackChanged() }
 
@@ -219,12 +221,14 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         mini = MiniPlayer(this)
         previewBar = PreviewBar(this)
+        ads = Ads(this)
         navigation = row {
             gravity = Gravity.TOP
             setBackgroundColor(Theme.c.surface)
         }
         shell = column {
             add(content, MATCH, 0, 1f)
+            add(ads.view, MATCH, WRAP, top = 4, bottom = 4)
             add(previewBar.view, MATCH, WRAP, left = 10, right = 10, top = 4)
             add(mini.view, MATCH, WRAP, left = 10, right = 10, top = 4, bottom = 8)
             divider = View(context).apply { setBackgroundColor(Theme.c.line) }
@@ -254,6 +258,14 @@ class MainActivity : Activity() {
             insets
         }
         buildNavigation()
+        ads.start()
+    }
+
+    /** The banner is for the listener's own music only: not over typing, the game, the full player or Discover. */
+    private fun updateAds(screen: Screen? = current()) {
+        if (!::ads.isInitialized || !::nowPlaying.isInitialized) return
+        ads.show(resumed && !immersive && !keyboardOpen && !nowPlaying.isOpen &&
+            (screen is HomeScreen || screen is LibraryScreen || screen is DetailScreen))
     }
 
     @Suppress("DEPRECATION")
@@ -304,6 +316,8 @@ class MainActivity : Activity() {
         }
         topInset = top
         bottomInset = bottom
+        keyboardOpen = keyboard > 0
+        updateAds()
         shell.setPadding(left, 0, right, keyboard)
         content.setPadding(0, if (immersive) 0 else top, 0, 0)
         navigation.setPadding(0, dp(6), 0, dp(6) + if (keyboard > 0) 0 else bottom)
@@ -386,6 +400,7 @@ class MainActivity : Activity() {
     private fun present(screen: Screen, animate: Boolean) {
         sheets.hideKeyboard(content)
         val view = screen.view
+        updateAds(screen)
         if (view.parent === content && view !in leaving) {
             screen.refresh()
             return
@@ -554,6 +569,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyScreenOn() {
+        updateAds()
         if (immersive || (prefs.keepScreenOn && nowPlaying.isOpen)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -919,10 +935,12 @@ class MainActivity : Activity() {
         current()?.refresh()
         playbackChanged()
         nowPlaying.startVisuals()
+        updateAds()
     }
 
     override fun onPause() {
         resumed = false
+        updateAds()
         main.removeCallbacks(ticker)
         preview.stop()
         current()?.paused()
@@ -943,6 +961,7 @@ class MainActivity : Activity() {
         LyricsStore.onChanged = null
         GameQueue.onFinished = null
         preview.stop()
+        ads.destroy()
         runCatching { contentResolver.unregisterContentObserver(mediaObserver) }
         main.removeCallbacksAndMessages(null)
         service?.removeListener(listener)

@@ -114,6 +114,10 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
             add(app.accentSwatches(), top = 12, bottom = 12)
         }
 
+        if (app.ads.privacyOptionsRequired) section("Ads") {
+            link(R.drawable.ic_check, "Ad privacy choices", "Change what you agreed to") { app.ads.showPrivacyOptions() }
+        }
+
         section("Player") {
             toggle("Visualizer", "Bars that move with the music", prefs.visualizer) { prefs.visualizer = it }
             toggle("Keep screen on", "While the full player is open", prefs.keepScreenOn) { prefs.keepScreenOn = it }

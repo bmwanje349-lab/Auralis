@@ -23,3 +23,16 @@ Debug builds come from CI on every push. A store release must be signed with a k
 3. Raise `versionCode` in `app/build.gradle` for every release you upload.
 
 Before selling: replace or license anything derived from third-party apps (see the fidelity document), and add a privacy policy URL to the store listing.
+
+## Ads
+
+Every build shows Google's test ads unless a release is built with your own AdMob IDs:
+
+```bash
+export AURALIS_ADMOB_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~NNNNNNNNNN
+export AURALIS_ADMOB_BANNER_ID=ca-app-pub-XXXXXXXXXXXXXXXX/NNNNNNNNNN
+gradle bundleRelease
+```
+
+Set both before uploading. Never tap your own live ads. Set up the consent message in AdMob under
+Privacy & messaging, and declare ads and the advertising ID in Play Console.
