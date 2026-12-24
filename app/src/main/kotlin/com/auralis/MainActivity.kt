@@ -194,6 +194,7 @@ class MainActivity : Activity() {
             else -> R.style.AppTheme
         })
         super.onCreate(savedInstanceState)
+        Artwork.prepare(this)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { handleBack() }
         }

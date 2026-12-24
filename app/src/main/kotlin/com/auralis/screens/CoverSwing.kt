@@ -22,7 +22,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
     private val frame: Runnable = object : Runnable {
         override fun run() {
             val host = cards.firstOrNull()?.view
-            if (!running || host == null || !host.isAttachedToWindow || !host.isShown || (time == 0f && !playing())) {
+            if (!running || host == null || !host.isAttachedToWindow || !host.isShown || (time == 0f && (!playing() || !onScreen(host)))) {
                 rest()
                 return
             }
@@ -42,6 +42,11 @@ internal class CoverSwing(private val playing: () -> Boolean) {
         }
     }
 
+    /** Nothing is drawn for a card that has been scrolled out of sight. */
+    private fun onScreen(view: View) = view.getGlobalVisibleRect(seen)
+
+    private val seen = android.graphics.Rect()
+
     fun clear() {
         rest()
         cards.clear()
@@ -55,7 +60,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
     fun wake() {
         if (running || !playing() || !ValueAnimator.areAnimatorsEnabled()) return
         val host = cards.firstOrNull()?.view ?: return
-        if (!host.isAttachedToWindow || !host.isShown) return
+        if (!host.isAttachedToWindow || !host.isShown || !onScreen(host)) return
         running = true
         last = 0L
         // The first deal follows the press of play almost at once.

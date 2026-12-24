@@ -148,6 +148,9 @@ internal object Library {
             val d = data
             d.searchTitles.size
             d.searchDetails.size
+            // Home sorts these as it opens; done here they do not hold up the screen.
+            d.albums.size
+            d.artists.size
         }
     }
 

@@ -141,6 +141,7 @@ internal class PlaceholderCover(private val seed: String, private val note: Bool
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     /** The drawable's own alpha, so the rings and bars fade with the colours when a cover replaces it. */
     private var fade = 255
+    private val shaderFor = android.graphics.Rect()
     private val pairs = arrayOf(
         intArrayOf(0xFFFF7A59.toInt(), 0xFF7A2E6E.toInt()), intArrayOf(0xFF8E7CFF.toInt(), 0xFF2A2475.toInt()),
         intArrayOf(0xFF34C8C0.toInt(), 0xFF15496B.toInt()), intArrayOf(0xFFFF5C8D.toInt(), 0xFF5A1E5C.toInt()),
@@ -153,7 +154,10 @@ internal class PlaceholderCover(private val seed: String, private val note: Bool
         if (w <= 0f || h <= 0f) return
         val h0 = seed.hashCode() and 0x7FFFFFFF
         val pair = pairs[h0 % pairs.size]
-        paint.shader = LinearGradient(0f, 0f, w, h, pair[0], pair[1], Shader.TileMode.CLAMP)
+        if (shaderFor != bounds) {
+            shaderFor.set(bounds)
+            paint.shader = LinearGradient(0f, 0f, w, h, pair[0], pair[1], Shader.TileMode.CLAMP)
+        }
         canvas.drawRect(bounds, paint)
         val s = minOf(w, h)
         val cx = bounds.left + w * (if (h0 / 8 % 2 == 0) 0.86f else 0.14f)
@@ -199,9 +203,55 @@ internal class SquareImage(context: Context) : ImageView(context) {
     }
 }
 
+/**
+ * Small copies of covers in the app's cache folder, so that after the system has closed the app they come back at
+ * once instead of being dug out of the music files again. Android may empty the folder when space runs low.
+ */
+private object ThumbStore {
+    private val SIZES = intArrayOf(160, 384, 640)
+    @Volatile private var folder: java.io.File? = null
+
+    private fun dir(context: Context) =
+        folder ?: java.io.File(context.cacheDir, "thumbs").also { it.mkdirs(); folder = it }
+
+    fun prepare(context: Context) {
+        dir(context.applicationContext)
+    }
+
+    private fun name(uri: Uri, size: Int): String {
+        val digest = java.security.MessageDigest.getInstance("MD5").digest(uri.toString().toByteArray())
+        return digest.joinToString("") { "%02x".format(it) } + "_" + size
+    }
+
+    fun read(context: Context, uri: Uri, size: Int): Bitmap? = runCatching {
+        val file = java.io.File(dir(context), name(uri, size))
+        if (!file.isFile) null else BitmapFactory.decodeFile(file.path)
+    }.getOrNull()
+
+    fun write(context: Context, uri: Uri, size: Int, bitmap: Bitmap) {
+        runCatching {
+            val target = java.io.File(dir(context), name(uri, size))
+            // Written aside and then renamed, so a half written file is never read.
+            val part = java.io.File.createTempFile("part", null, dir(context))
+            val kind = if (bitmap.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            part.outputStream().use { bitmap.compress(kind, 90, it) }
+            if (!part.renameTo(target)) part.delete()
+        }
+    }
+
+    fun remove(uri: Uri) {
+        val dir = folder ?: return
+        for (size in SIZES) java.io.File(dir, name(uri, size)).delete()
+    }
+
+    fun clear() {
+        folder?.listFiles()?.forEach { it.delete() }
+    }
+}
+
 /** Loads covers in the background and keeps recent ones in memory. */
 internal object Artwork {
-    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 6).toInt()) {
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 5).toInt()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024 + 1
     }
     private val missing = HashSet<String>()
@@ -211,6 +261,8 @@ internal object Artwork {
     private const val GROUP_TRIES = 24
     /** How many of a playlist's songs are tried, in order, when looking for its picture. */
     private const val PLAYLIST_TRIES = 60
+    /** Pictures up to this size are also kept on the phone. */
+    private const val KEPT_MAX = 640
     /**
      * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
      * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
@@ -218,7 +270,13 @@ internal object Artwork {
     private val executor = java.util.concurrent.ThreadPoolExecutor(3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
-        }) { r -> Thread(r, "Auralis-art").apply { isDaemon = true } }
+        }) { r ->
+            // Below the screen's own thread, so reading pictures never takes time from scrolling.
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                r.run()
+            }, "Auralis-art").apply { isDaemon = true }
+        }
     private val main = Handler(Looper.getMainLooper())
 
     /** What a view was last asked to show. It lives on the view itself, so nothing here keeps a screen alive. */
@@ -267,7 +325,9 @@ internal object Artwork {
         executor.execute {
             // Skip work for list rows that have already scrolled on to another song.
             if (keyOf(view) != key) return@execute
-            val bitmap = CoverArt.load(context, uri, size)
+            val kept = if (size <= KEPT_MAX) ThumbStore.read(context, uri, size) else null
+            val bitmap = kept ?: CoverArt.load(context, uri, size)?.let { fit(it, size) }
+                ?.also { if (size <= KEPT_MAX) ThumbStore.write(context, uri, size, it) }
             if (bitmap != null) {
                 cache.put(key, bitmap)
             } else {
@@ -277,11 +337,21 @@ internal object Artwork {
             }
             main.post {
                 if (keyOf(view) == key) {
-                    if (bitmap != null) fadeIn(view, bitmap, seed)
+                    // One kept from before is quick to read: it goes straight in, with nothing to see loading.
+                    if (kept != null) view.setImageBitmap(kept)
+                    else if (bitmap != null) fadeIn(view, bitmap, seed)
                     onLoaded?.invoke(bitmap)
                 }
             }
         }
+    }
+
+    /** The system may answer with a far bigger picture than asked for; that would push others out of memory. */
+    private fun fit(bitmap: Bitmap, px: Int): Bitmap {
+        val longest = max(bitmap.width, bitmap.height)
+        if (longest <= px * 5 / 4) return bitmap
+        return Bitmap.createScaledBitmap(bitmap, max(1, bitmap.width * px / longest),
+            max(1, bitmap.height * px / longest), true)
     }
 
     /**
@@ -381,6 +451,9 @@ internal object Artwork {
         main.postDelayed({ if (view.drawable === fade) view.setImageBitmap(bitmap) }, 180L)
     }
 
+    /** Says where the kept pictures are, so they can be thrown out before any has been read. */
+    fun prepare(context: Context) = ThumbStore.prepare(context)
+
     /** A cover was found online for [uri]: forget that it had none and show it wherever it is waiting. Main thread. */
     fun arrived(uri: Uri) {
         val prefix = "$uri@"
@@ -388,6 +461,7 @@ internal object Artwork {
             missing.removeAll { it.startsWith(prefix) }
             groupMissing.removeAll { it.startsWith(prefix) }
         }
+        ThumbStore.remove(uri)
         for (k in cache.snapshot().keys) if (k.startsWith(prefix)) cache.remove(k)
         val views = waiting.mapNotNull { it.get() }
         waiting.removeAll { it.get() == null }
@@ -402,6 +476,7 @@ internal object Artwork {
     fun forget() {
         synchronized(missing) { missing.clear(); groupMissing.clear() }
         cache.evictAll()
+        ThumbStore.clear()
     }
 }
 
