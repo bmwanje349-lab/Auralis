@@ -1752,6 +1752,7 @@ class PlaybackService : Service() {
             }
             try { Thread.sleep(1) } catch (_: InterruptedException) { break }
         }
+        stretch?.close()
     }
 
     private fun stopCurrent(changingSong: Boolean = false) {
@@ -1771,7 +1772,6 @@ class PlaybackService : Service() {
         }
         val old = pair.first
         val preload = pair.second
-        stretch?.close()
         transitionMixer?.close()
         transitionMixer = null
         outputFadeMixer?.close()
