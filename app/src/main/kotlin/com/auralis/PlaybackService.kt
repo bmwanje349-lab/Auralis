@@ -370,7 +370,7 @@ class PlaybackService : Service() {
     /** Applies and remembers the sound settings after the caller changed [sound]. */
     internal fun soundChanged(part: SoundPart) {
         synchronized(configLock) {
-            listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part, EffectsPass.open(this@PlaybackService)) }
+            listOfNotNull(session?.engine, preloadedSession?.engine).forEach { soundApplier.apply(it, sound, part, EffectsPass.open(this@PlaybackService, PaidEffect.BASS), EffectsPass.open(this@PlaybackService, PaidEffect.WIDE)) }
         }
         soundStore.save(sound)
         publishVolume()
@@ -378,11 +378,12 @@ class PlaybackService : Service() {
 
     /** Switches bass boost and the widener on or off again after the pass for them changed. */
     internal fun refreshEffects() {
-        val pass = EffectsPass.open(this)
+        val bass = EffectsPass.open(this, PaidEffect.BASS)
+        val wide = EffectsPass.open(this, PaidEffect.WIDE)
         synchronized(configLock) {
             listOfNotNull(session?.engine, preloadedSession?.engine).forEach {
-                soundApplier.apply(it, sound, SoundPart.BASS, pass)
-                soundApplier.apply(it, sound, SoundPart.WIDE, pass)
+                soundApplier.apply(it, sound, SoundPart.BASS, bass, wide)
+                soundApplier.apply(it, sound, SoundPart.WIDE, bass, wide)
             }
         }
     }
@@ -950,7 +951,7 @@ class PlaybackService : Service() {
             s.engine = nativeEngine
             synchronized(configLock) {
                 nativeEngine.setReplayGainMetadata(replayGainTags)
-                soundApplier.apply(nativeEngine, sound, SoundPart.ALL, EffectsPass.open(this@PlaybackService))
+                soundApplier.apply(nativeEngine, sound, SoundPart.ALL, EffectsPass.open(this@PlaybackService, PaidEffect.BASS), EffectsPass.open(this@PlaybackService, PaidEffect.WIDE))
             }
 
             synchronized(sessionLock) {

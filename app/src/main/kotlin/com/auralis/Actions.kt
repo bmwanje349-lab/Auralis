@@ -575,18 +575,18 @@ internal fun MainActivity.makeGameLevels(tracks: List<MusicTrack>) {
     if (locked.isNotEmpty()) offerMoreGameSongs(locked)
 }
 
-/** Bass boost and the stereo widener after the free days: one ad opens both until the app is fully closed. */
-internal fun MainActivity.offerEffectsPass(opened: () -> Unit) {
+/** One effect after the free days: its ad opens that one alone until the app is fully closed. */
+internal fun MainActivity.offerEffectsPass(effect: PaidEffect, opened: () -> Unit) {
     ads.loadRewarded()
-    sheets.menu("Bass boost and stereo widener", "Your ${UseDays.EFFECTS_FREE_DAYS} free days are over.", null, listOf(
-        MenuItem(R.drawable.ic_play, "Watch an ad to use both until you close the app") {
+    sheets.menu(effect.title, "Your ${UseDays.EFFECTS_FREE_DAYS} free days are over.", null, listOf(
+        MenuItem(R.drawable.ic_play, "Watch an ad to use it until you close the app") {
             ads.showRewarded {
-                EffectsPass.adEarned()
+                EffectsPass.adEarned(effect)
                 service?.refreshEffects()
                 opened()
             }
         },
-        MenuItem(R.drawable.ic_equalizer, "Go premium · ${premium.price}") { premium.buy() }
+        MenuItem(R.drawable.ic_equalizer, "Go premium, both for good · ${premium.price}") { premium.buy() }
     ))
 }
 

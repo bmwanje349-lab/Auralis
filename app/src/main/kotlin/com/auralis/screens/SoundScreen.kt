@@ -48,7 +48,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
     override fun refresh() {
         if (!::body.isInitialized) return
         val service = app.service
-        val state = "$tab|${System.identityHashCode(service)}|${EffectsPass.open(app)}"
+        val state = "$tab|${System.identityHashCode(service)}|${PaidEffect.values().joinToString { EffectsPass.open(app, it).toString() }}"
         if (state == built) return
         built = state
         tabs.removeAllViews()
@@ -314,11 +314,13 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
 
     private fun effects(service: PlaybackService) {
         val s = service.sound
-        val pass = EffectsPass.open(app)
-        if (!pass) app.ads.loadRewarded()
+        val bassOpen = EffectsPass.open(app, PaidEffect.BASS)
+        val wideOpen = EffectsPass.open(app, PaidEffect.WIDE)
+        if (!bassOpen || !wideOpen) app.ads.loadRewarded()
 
-        // Without the pass the card only offers the two ways in; its saved setting waits underneath.
-        fun locked(title: String, amount: Int): View = card {
+        // A locked card only offers the two ways in; its saved setting waits underneath.
+        fun locked(effect: PaidEffect, amount: Int): View = card {
+            val title = effect.title
             setPadding(dp(10), dp(16), dp(10), dp(14))
             gravity = Gravity.CENTER_HORIZONTAL
             add(app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL })
@@ -326,14 +328,17 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 active = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, dp(124), WRAP, top = 12)
-            add(app.text("Unlock", 14f, Theme.c.accent, 760).apply { gravity = Gravity.CENTER }, MATCH, dp(36), top = 8)
+            add(app.pillButton("Watch ad", R.drawable.ic_play, true) {}.apply {
+                minimumHeight = dp(36)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }, WRAP, dp(36), top = 8)
         }.let { inside ->
             FrameLayout(app).apply {
-                addView(inside, FrameLayout.LayoutParams(MATCH, WRAP))
+                addView(inside, FrameLayout.LayoutParams(MATCH, MATCH))
                 // Lies over the knob, so a touch anywhere on the card asks instead of turning it.
                 addView(View(app).apply {
-                    contentDescription = "$title is locked. Unlock"
-                    pressable(null, 24) { app.offerEffectsPass { rebuild() } }
+                    contentDescription = "${effect.title} is locked. Watch an ad to unlock"
+                    pressable(null, 24) { app.offerEffectsPass(effect) { rebuild() } }
                 }, FrameLayout.LayoutParams(MATCH, MATCH))
             }
         }
@@ -396,21 +401,19 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         }
         body.add(app.row {
             gravity = Gravity.TOP
-            if (!pass) {
-                add(locked("Bass boost", s.bassAmount), 0, WRAP, 1f, right = 6)
-                add(locked("Stereo widener", s.wideAmount), 0, WRAP, 1f, left = 6)
-                return@row
-            }
-            add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
+            // Each card stands on its own: one can be open while the other still waits for its ad.
+            if (!bassOpen) add(locked(PaidEffect.BASS, s.bassAmount), 0, MATCH, 1f, right = 6)
+            else add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
                 blinks = SoundHints.bassBlinks(app.prefs.bassHintDone), touched = { app.prefs.bassHintDone = true }),
-                0, WRAP, 1f, right = 6)
-            add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE,
+                0, MATCH, 1f, right = 6)
+            if (!wideOpen) add(locked(PaidEffect.WIDE, s.wideAmount), 0, MATCH, 1f, left = 6)
+            else add(dial("Stereo widener", s.wideOn, s.wideAmount, { s.wideOn = it }, { s.wideAmount = it }, SoundPart.WIDE,
                 blinks = SoundHints.widenerBlinks(app.prefs.wideHintDone), touched = {
                     app.prefs.wideHintDone = true
                     // The first touch of the blinking widener says what suits it; the message goes away by itself.
                     app.toast("Headphones recommended")
                 }),
-                0, WRAP, 1f, left = 6)
+                0, MATCH, 1f, left = 6)
         })
 
         // Crossfeed, for headphones
