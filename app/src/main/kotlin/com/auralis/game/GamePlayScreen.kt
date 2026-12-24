@@ -406,20 +406,22 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                 add(collect, MATCH, app.dp(54), left = 8, right = 8)
             }
             val tall = app.dp(if (won) 54 else 46)
-            val gap = if (won) 12 else 8
-            if (!won) {
+            if (won) {
+                add(gameButton("Play again", false) { startRound() }, MATCH, tall, left = 8, right = 8, top = 12)
+                add(gameButton("Back to songs", false) { leave() }, MATCH, tall, left = 8, right = 8, top = 12)
+            } else {
                 if (app.premium.owned) add(gameButton("Continue", true) { continueRound() }, MATCH, tall, left = 8, right = 8)
                 else {
                     app.ads.loadRewarded()
-                    add(gameButton("Watch an ad to continue", true) { app.ads.showRewarded { continueRound() } },
-                        MATCH, tall, left = 8, right = 8)
-                    add(gameButton("Go premium" + (app.premium.price?.let { " · $it" } ?: ""), false) { app.premium.buy() },
-                        MATCH, tall, left = 8, right = 8, top = gap)
+                    add(app.continueCard(app.premium.price, { app.ads.showRewarded { continueRound() } }) { app.premium.buy() },
+                        left = 8, right = 8)
                 }
+                // Side by side, so the offers above have room on a short phone.
+                add(app.row {
+                    add(gameButton("Try again", false) { startRound() }, 0, tall, 1f)
+                    add(gameButton("Back to songs", false) { leave() }, 0, tall, 1f, left = 10)
+                }, left = 8, right = 8, top = 10)
             }
-            add(gameButton(if (won) "Play again" else "Try again", false) { startRound() }, MATCH, tall,
-                left = 8, right = 8, top = gap)
-            add(gameButton("Back to songs", false) { leave() }, MATCH, tall, left = 8, right = 8, top = gap)
         }
     }
 
