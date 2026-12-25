@@ -341,17 +341,38 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     /** A sideways swipe changes pill, except while searching or selecting. */
     val canSwipePills: Boolean get() = !searching && !isSelecting
 
+    /** The list follows the finger, as the mini player does; past the first or last pill it gives only a little. */
+    fun dragPill(dx: Float) {
+        if (!::content.isInitialized) return
+        content.animate().cancel()
+        content.alpha = 1f
+        val there = tab + (if (dx < 0) 1 else -1) in TABS.indices
+        content.translationX = if (there) dx else dx * 0.2f
+    }
+
+    /** Lets the list glide back to its place. */
+    fun settlePill() {
+        if (!::content.isInitialized) return
+        content.animate().translationX(0f).alpha(1f).setDuration(160)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
     /** Goes to the pill beside this one: [step] is 1 for the one on the right, -1 for the left. */
     fun swipePill(step: Int) {
         val next = tab + step
-        if (next !in TABS.indices) return
-        showTab(next)
-        // The new list comes in from the side the finger pulled it from.
-        content.translationX = app.dpf(36f) * step
-        content.animate().translationX(0f)
+        if (next !in TABS.indices) {
+            settlePill()
+            return
+        }
+        showTab(next, swiped = true)
+        // As on the mini player: the new list follows the finger in from the side it was pulled from.
+        content.animate().cancel()
+        content.translationX = content.width * 0.35f * step
+        content.alpha = 0.35f
+        settlePill()
     }
 
-    fun showTab(index: Int) {
+    fun showTab(index: Int, swiped: Boolean = false) {
         if (index == SONGS) seekPlaying = true
         tab = index
         app.prefs.libraryTab = index
@@ -368,12 +389,12 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         shownPage = page
         if (page.parent === content && page !in leaving) {
             page.animate().cancel()
-            if (shownTab != tab) {
+            if (shownTab != tab && !swiped) {
                 // Artists and Folders share one list: the new contents fade in rather than cut in.
                 page.alpha = 0.4f
                 page.animate().alpha(1f).setDuration(170).start()
             } else page.alpha = 1f
-        } else showPage(page)
+        } else showPage(page, swiped)
         shownTab = tab
         pointScroller()
         refresh()
@@ -404,7 +425,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
 
     /** Puts [page] on show; whatever was showing stays until the page has faded in over it, so nothing blinks. */
-    private fun showPage(page: View) {
+    private fun showPage(page: View, atOnce: Boolean = false) {
         page.animate().cancel()
         leaving.remove(page)
         val outgoing = ArrayList<View>()
@@ -415,7 +436,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         for (old in leaving.toList()) dropLeaving(old)
         val from = if (page.parent === content) page.alpha else 0f
         if (page.parent !== content) content.addView(page)
-        if (outgoing.isEmpty()) {
+        if (outgoing.isEmpty() || atOnce) {
+            // A swipe moves the whole area itself; a fade underneath would show both lists sliding together.
+            for (old in outgoing) {
+                old.animate().cancel()
+                content.removeView(old)
+                old.alpha = 1f
+            }
             page.alpha = 1f
             return
         }

@@ -866,7 +866,8 @@ class PlaybackService : Service() {
         val relative = (heard - s.outputHeadStartFrames).coerceAtLeast(0L)
         return s.startPositionMs + relative * 1000L / s.sampleRate.coerceAtLeast(1)
     }
-    fun playbackDurationMs(): Long = session?.durationMs ?: 0L
+    // While a seek reopens the song its length is not read yet; the library's figure keeps the seek bar in place.
+    fun playbackDurationMs(): Long = session?.let { if (it.durationMs > 0L) it.durationMs else it.entry.durationMs } ?: 0L
 
     fun getTransitionSettings(): MBSTransitionSettings = transitionSettings
 
@@ -1945,7 +1946,34 @@ class PlaybackService : Service() {
         updateNowPlaying(entry)
         updateNotification()
         persistSession(positionMs.coerceAtLeast(0L))
-        if (autoPlay && positionMs <= 0L) PlayHistory.record(this, entry.uri)
+        // A seek or a restart of the same song (keepReader) is not another listen.
+        if (autoPlay && positionMs <= 0L && !keepReader) countWhenHeard(entry)
+    }
+
+    @Volatile private var hearing: QueueEntry? = null
+    @Volatile private var heardMs = 0L
+
+    /** "Jump back in", Recently played and Most played list songs that were listened to, not ones skipped past. */
+    private val listening = object : Runnable {
+        override fun run() {
+            val entry = hearing ?: return
+            val current = session ?: return
+            if (current.entry.uri != entry.uri) return
+            if (isPlaying()) heardMs += LISTEN_STEP_MS
+            val length = if (current.durationMs > 0L) current.durationMs else entry.durationMs
+            val enough = if (length > 0L) minOf(LISTEN_MS, length / 2) else LISTEN_MS
+            if (heardMs >= enough) {
+                hearing = null
+                PlayHistory.record(this@PlaybackService, entry.uri)
+            } else main.postDelayed(this, LISTEN_STEP_MS)
+        }
+    }
+
+    private fun countWhenHeard(entry: QueueEntry) {
+        main.removeCallbacks(listening)
+        hearing = entry
+        heardMs = 0L
+        main.postDelayed(listening, LISTEN_STEP_MS)
     }
 
     private fun advanceQueue(userInitiated: Boolean) {
@@ -2114,7 +2142,7 @@ class PlaybackService : Service() {
         updatePlaybackState(if (track.playState == AudioTrack.PLAYSTATE_PLAYING) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
         updateNotification()
         persistSession(0L)
-        PlayHistory.record(this, incoming.entry.uri)
+        countWhenHeard(incoming.entry)
         scheduleSessionCleanup(old)
     }
 
@@ -2457,6 +2485,8 @@ class PlaybackService : Service() {
 
     companion object {
         private const val SEEK_HOLD_MAX_MS = 5_000L
+        private const val LISTEN_MS = 5_000L
+        private const val LISTEN_STEP_MS = 500L
         private const val DRAIN_STALL_MS = 150L
         private const val READER_WAIT_MS = 1_500L
         const val REPEAT_OFF = 0

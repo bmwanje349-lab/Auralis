@@ -1,6 +1,7 @@
 package com.auralis
 
 import android.animation.ValueAnimator
+import android.view.Choreographer
 import android.view.View
 import kotlin.math.min
 
@@ -19,27 +20,36 @@ internal class CoverSwing(private val playing: () -> Boolean) {
     private var last = 0L
     private var running = false
 
-    private val frame: Runnable = object : Runnable {
-        override fun run() {
+    // The frames are asked of the screen's clock, not of a card: a request made through a view cannot be taken back
+    // once the view has left the screen, and a left-over request ran a second deal beside the first (no pauses).
+    private val clock = Choreographer.getInstance()
+
+    private val frame: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
             val host = cards.firstOrNull()?.view
             if (!running || host == null || !host.isAttachedToWindow || !host.isShown || (time == 0f && (!playing() || !onScreen(host)))) {
                 rest()
                 return
             }
-            val now = System.nanoTime()
             if (last != 0L) time += min((now - last) / 1e9f, 0.05f)
             last = now
             if (time < MOVE) {
                 apply()
-                host.postOnAnimation(this)
+                next(0L)
                 return
             }
             deals = (deals + 1) % cards.size
             time = 0f
             last = 0L
             apply()
-            if (playing()) host.postDelayed(this, HOLD_MS) else running = false
+            if (playing()) next(HOLD_MS) else running = false
         }
+    }
+
+    /** Only ever one frame is waiting. */
+    private fun next(delayMs: Long) {
+        clock.removeFrameCallback(frame)
+        clock.postFrameCallbackDelayed(frame, delayMs)
     }
 
     /** Nothing is drawn for a card that has been scrolled out of sight. */
@@ -64,7 +74,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
         running = true
         last = 0L
         // The first deal follows the press of play almost at once.
-        host.postDelayed(frame, FIRST_MS)
+        next(FIRST_MS)
     }
 
     /** Stops at once, each cover squarely in its place. */
@@ -72,7 +82,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
         running = false
         time = 0f
         last = 0L
-        cards.forEach { it.view.removeCallbacks(frame) }
+        clock.removeFrameCallback(frame)
         apply()
     }
 

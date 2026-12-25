@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.HorizontalScrollView
@@ -20,6 +21,8 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     private var favouritesLabel: TextView? = null
     private var recentBox: LinearLayout? = null
     private var recentShown = ""
+    private var albumStrip: HorizontalScrollView? = null
+    private var artistStrip: HorizontalScrollView? = null
 
     /** The covers on the shuffle card; they are dealt while music plays. */
     private val swing = CoverSwing { app.isPlaying() && !app.nowPlayingOpen() }
@@ -112,6 +115,13 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             return
         }
         signature = next
+        // A rebuild leaves every row of covers where the listener had scrolled it.
+        val recentAt = (recentBox?.getChildAt(1) as? HorizontalScrollView)?.scrollX ?: 0
+        val albumsAt = albumStrip?.scrollX ?: 0
+        val artistsAt = artistStrip?.scrollX ?: 0
+        albumStrip = null
+        artistStrip = null
+        swing.clear()
         body.removeAllViews()
         search = null
         greetingLabel = null
@@ -162,24 +172,24 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
         recentBox = app.column().also {
             body.add(it)
-            fillRecent(PlayHistory.recentTracks(app, data).take(12))
+            fillRecent(PlayHistory.recentTracks(app, data).take(12), recentAt)
         }
 
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
         if (albums.isNotEmpty()) {
             body.add(app.sectionTitle("Albums", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
-            body.add(app.strip(20, 14, albums.map { g ->
+            albumStrip = app.strip(20, 14, albums.map { g ->
                 app.coverCard(g.cover, g.name, g.subtitle, 150, onLong = { app.groupMenu(g, GroupKind.ALBUM) }) {
                     app.openGroup(g, GroupKind.ALBUM)
                 }
-            }))
+            }).also { body.add(it); keepAcross(it, albumsAt) }
         }
 
         val artists = data.artists.sortedByDescending { it.tracks.size }.take(12)
         body.add(app.sectionTitle("Your artists", "All artists") { app.openLibrary(LibraryScreen.ARTISTS) })
-        body.add(app.strip(20, 14, artists.map { g ->
+        artistStrip = app.strip(20, 14, artists.map { g ->
             app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true, songs = g.tracks) { app.openGroup(g, GroupKind.ARTIST) }
-        }))
+        }).also { body.add(it); keepAcross(it, artistsAt) }
     }
 
     private fun favouriteCount(data: LibraryData) = app.playlists.favourites().count { it in data.byId }
@@ -192,12 +202,12 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     }
 
     /** "Jump back in"; built again only when the songs in it change, and left where it was scrolled to. */
-    private fun fillRecent(recent: List<MusicTrack>) {
+    private fun fillRecent(recent: List<MusicTrack>, keptAt: Int = 0) {
         val box = recentBox ?: return
         val shown = recent.joinToString { it.id.toString() }
         if (shown == recentShown) return
         recentShown = shown
-        val across = (box.getChildAt(1) as? HorizontalScrollView)?.scrollX ?: 0
+        val across = (box.getChildAt(1) as? HorizontalScrollView)?.scrollX ?: keptAt
         box.removeAllViews()
         if (recent.isEmpty()) return
         box.add(app.sectionTitle("Jump back in", "See all") { app.openSmartList(SmartList.RECENTLY_PLAYED) })
@@ -205,7 +215,19 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             app.coverCard(t, t.title, t.artist, 128, onLong = { app.trackMenu(t) }) { app.play(recent, i) }
         })
         box.add(strip)
-        if (across > 0) strip.post { strip.scrollTo(across, 0) }
+        keepAcross(strip, across)
+    }
+
+    /** Put back before the first frame is drawn, so the row is never seen jumping from its start. */
+    private fun keepAcross(strip: HorizontalScrollView, x: Int) {
+        if (x <= 0) return
+        strip.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                strip.viewTreeObserver.removeOnPreDrawListener(this)
+                strip.scrollTo(x, 0)
+                return true
+            }
+        })
     }
 
     /** The big "just play something" card. */
@@ -219,7 +241,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         addView(View(app).apply { background = app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music, on a layer of its own under the words.
-        swing.clear()
         val deck = FrameLayout(app)
         covers.reversed().forEachIndexed { i, track ->
             val place = covers.size - 1 - i

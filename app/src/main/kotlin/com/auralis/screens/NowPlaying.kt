@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.TextUtils
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -69,6 +68,16 @@ internal class NowPlaying(private val app: MainActivity) {
     private lateinit var speedButton: TextView
     private lateinit var volumeButton: TextView
     private var soundBlink: Blink? = null
+
+    // Double tap on the cover to jump 10 seconds; every further tap on that side adds 10 more.
+    private lateinit var seekBadge: TextView
+    private var tappedAt = 0L
+    private var tappedForward = false
+    private var jumpUntil = 0L
+    private var jumped = 0
+    private val hideBadge = Runnable {
+        seekBadge.animate().alpha(0f).setDuration(180).withEndAction { seekBadge.visibility = View.GONE }.start()
+    }
 
     private var topInset = 0
     private var bottomInset = 0
@@ -223,6 +232,14 @@ internal class NowPlaying(private val app: MainActivity) {
             addView(FrameLayout(app).apply {
                 addView(lyricsBox, FrameLayout.LayoutParams(MATCH, MATCH))
             }, FrameLayout.LayoutParams(MATCH, MATCH).apply { bottomMargin = app.dp(12) })
+            seekBadge = app.text("", 16f, Color.WHITE, 780, 1).apply {
+                setPadding(app.dp(18), app.dp(12), app.dp(18), app.dp(12))
+                background = app.box(Color.argb(175, 0, 0, 0), 24)
+                // Above the cover, which is raised.
+                elevation = app.dpf(30f)
+                visibility = View.GONE
+            }
+            addView(seekBadge, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
         }
         column.clipChildren = false
         column.add(stage, MATCH, 0, 1f)
@@ -383,17 +400,7 @@ internal class NowPlaying(private val app: MainActivity) {
         var startX = 0f
         var startY = 0f
         var axis = 0
-        val taps = GestureDetector(app, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                val service = app.service ?: return true
-                val forward = e.x > artHolder.width / 2f
-                service.seekTo(service.playbackPositionMs() + if (forward) 10_000L else -10_000L)
-                app.toast(if (forward) "Forward 10 seconds" else "Back 10 seconds")
-                return true
-            }
-        })
         artHolder.setOnTouchListener { _, e ->
-            taps.onTouchEvent(e)
             val dx = e.rawX - startX
             val dy = e.rawY - startY
             when (e.actionMasked) {
@@ -407,6 +414,7 @@ internal class NowPlaying(private val app: MainActivity) {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val up = e.actionMasked == MotionEvent.ACTION_UP
+                    if (up && axis == 0 && e.eventTime - e.downTime < 300L) tapped(e.x > artHolder.width / 2f, e.eventTime)
                     if (axis == 1 && up && dx < 0 && abs(dx) > artHolder.width * 0.24f) {
                         // Swiping the cover to the left shows the lyrics.
                         art.animate().translationX(-artHolder.width * 0.3f).alpha(0f).setDuration(140).withEndAction {
@@ -434,6 +442,36 @@ internal class NowPlaying(private val app: MainActivity) {
             }
             true
         }
+    }
+
+    private fun tapped(forward: Boolean, now: Long) {
+        val sameSide = forward == tappedForward
+        val goingOn = sameSide && now < jumpUntil
+        val double = sameSide && now - tappedAt < 350L
+        tappedAt = now
+        tappedForward = forward
+        if (!goingOn && !double) return
+        val service = app.service ?: return
+        jumped = if (goingOn) jumped + 10 else 10
+        jumpUntil = now + 700L
+        val total = service.playbackDurationMs()
+        val target = service.playbackPositionMs() + if (forward) 10_000L else -10_000L
+        service.seekTo(target.coerceIn(0L, if (total > 0L) total else Long.MAX_VALUE))
+        tick()  // the bar and the time move with the tap, not at the next tick
+        showJump(forward)
+    }
+
+    private fun showJump(forward: Boolean) {
+        seekBadge.removeCallbacks(hideBadge)
+        seekBadge.animate().cancel()
+        seekBadge.text = if (forward) "+$jumped s  »" else "«  −$jumped s"
+        seekBadge.translationX = artHolder.width * (if (forward) 0.24f else -0.24f)
+        seekBadge.visibility = View.VISIBLE
+        seekBadge.alpha = 1f
+        seekBadge.scaleX = 0.85f
+        seekBadge.scaleY = 0.85f
+        seekBadge.animate().scaleX(1f).scaleY(1f).setDuration(140).withEndAction(null).start()
+        seekBadge.postDelayed(hideBadge, 700L)
     }
 
     private fun currentTrack() = app.service?.currentEntry()?.let { Library.data.byUri[it.uri] }
@@ -510,6 +548,8 @@ internal class NowPlaying(private val app: MainActivity) {
         }
         if (entry.uri != shownUri) {
             shownUri = entry.uri
+            jumpUntil = 0L
+            tappedAt = 0L
             title.text = entry.title
             title.isSelected = true
             artist.text = if (entry.album.isBlank() || entry.album == "Unknown album") entry.artist

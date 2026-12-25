@@ -18,6 +18,10 @@ internal class PageSwipe(context: Context) : FrameLayout(context) {
     var canSwipe: () -> Boolean = { false }
     /** 1 for the next pill, -1 for the one before. */
     var onSwipe: (Int) -> Unit = {}
+    /** How far the finger has pulled the page, in pixels, while the swipe is going on. */
+    var onDrag: (Float) -> Unit = {}
+    /** The swipe was let go without going anywhere. */
+    var onSettle: () -> Unit = {}
 
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop * 2
@@ -44,18 +48,23 @@ internal class PageSwipe(context: Context) : FrameLayout(context) {
         when (event.actionMasked) {
             // Only reached when nothing underneath took the touch, as on an empty part of a page.
             MotionEvent.ACTION_DOWN -> return armed
-            MotionEvent.ACTION_POINTER_DOWN -> { armed = false; dragging = false }
-            MotionEvent.ACTION_MOVE -> claim(event)
+            MotionEvent.ACTION_POINTER_DOWN -> { if (dragging) onSettle(); armed = false; dragging = false }
+            MotionEvent.ACTION_MOVE -> {
+                claim(event)
+                if (dragging) onDrag(event.x - startX)
+            }
             MotionEvent.ACTION_UP -> {
                 val moved = event.x - startX
-                val far = abs(moved) >= 64 * density && abs(moved) > abs(event.y - startY) * 1.5f
-                // A short quick flick counts too.
-                val flick = abs(moved) >= 32 * density && event.eventTime - event.downTime < 250
-                if (dragging && (far || flick)) onSwipe(if (moved < 0) 1 else -1)
+                // The same rules as the mini player: a long drag, or a short quick flick.
+                val sideways = abs(moved) > abs(event.y - startY)
+                val flick = event.eventTime - event.downTime < 250L && abs(moved) > 36 * density
+                if (dragging) {
+                    if (sideways && (flick || abs(moved) > width * 0.22f)) onSwipe(if (moved < 0) 1 else -1) else onSettle()
+                }
                 armed = false
                 dragging = false
             }
-            MotionEvent.ACTION_CANCEL -> { armed = false; dragging = false }
+            MotionEvent.ACTION_CANCEL -> { if (dragging) onSettle(); armed = false; dragging = false }
         }
         return armed || dragging
     }

@@ -244,6 +244,8 @@ class MainActivity : Activity() {
         content = PageSwipe(this).apply {
             canSwipe = { swipeAllowed() }
             onSwipe = { step -> swipeTab(step) }
+            onDrag = { dx -> (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.dragPill(dx) }
+            onSettle = { (tabScreens[TAB_LIBRARY] as? LibraryScreen)?.settlePill() }
         }
         mini = MiniPlayer(this)
         previewBar = PreviewBar(this)
