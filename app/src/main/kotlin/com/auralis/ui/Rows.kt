@@ -86,9 +86,11 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         arm = if (arm < target) minOf(target, arm + passed / 520f) else maxOf(target, arm - passed / 520f)
         if (moving) angle = (angle + passed * 0.2f) % 360f
 
-        val cx = s * 0.47f
-        val cy = s * 0.52f
-        val r = s * 0.46f
+        // Laid out like a real deck: the arm's pivot is 1.41 record radii from the spindle and the stylus 1.51 from the
+        // pivot, so the headshell lies along the groove it is playing.
+        val cx = s * 0.43f
+        val cy = s * 0.53f
+        val r = s * 0.41f
         paint.style = Paint.Style.FILL
         paint.color = 0xFF100F0E.toInt()
         canvas.drawCircle(cx, cy, r, paint)
@@ -163,9 +165,13 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val height = 1f - ease((arm - 0.65f) / 0.35f)
 
         // The base plate is fixed to the deck and does not turn with the arm.
-        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.112f * s, DARK)
-        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.100f * s, 0xFF78746E.toInt())
-        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.086f * s, 0xFF3A3734.toInt())
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.105f * s, DARK)
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.094f * s, 0xFF78746E.toInt())
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.081f * s, 0xFF3A3734.toInt())
+
+        // The rest the arm sits in when it is off the record.
+        disc(canvas, REST_X * s, REST_Y * s, 0.030f * s, DARK)
+        disc(canvas, REST_X * s, REST_Y * s, 0.019f * s, SHADE)
 
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
@@ -180,7 +186,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
             val grow = SHADOW_GROW[i]
             stroke(canvas, tube, (0.045f + grow) * s)
             line(canvas, s, WEIGHT_X0, WEIGHT_Y0, WEIGHT_X1, WEIGHT_Y1, 0.115f + grow)
-            line(canvas, s, 0.858f, 0.680f, 0.802f, 0.774f, 0.085f + grow)
+            line(canvas, s, 0.750f, 0.701f, 0.686f, 0.773f, 0.080f + grow)
         }
         canvas.restore()
 
@@ -195,19 +201,16 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         paint.strokeCap = Paint.Cap.BUTT
         paint.color = DARK
         line(canvas, s, WEIGHT_X0 + 0.001f, WEIGHT_Y0 + 0.007f, WEIGHT_X1 - 0.001f, WEIGHT_Y1 - 0.007f, 0.130f)
-        canvas.save()
-        canvas.rotate(-6.8f, WEIGHT_X0 * s, WEIGHT_Y0 * s)
-        // Drawn upright from its near end, then tilted to line up with the stub.
+        // Drawn upright, in line with the straight part of the tube behind the pivot.
         paint.style = Paint.Style.FILL
         for ((from, to, color) in WEIGHT_BANDS) {
             paint.color = color
-            canvas.drawRect((WEIGHT_X0 + 0.118f * from) * s, (WEIGHT_Y0 - 0.090f) * s,
+            canvas.drawRect((WEIGHT_X0 + 0.118f * from) * s, WEIGHT_Y1 * s,
                 (WEIGHT_X0 + 0.118f * to) * s, WEIGHT_Y0 * s, paint)
         }
         paint.color = RING
         canvas.drawRect((WEIGHT_X0 - 0.055f) * s, (WEIGHT_Y0 - 0.040f) * s,
             (WEIGHT_X0 + 0.055f) * s, (WEIGHT_Y0 - 0.028f) * s, paint)
-        canvas.restore()
 
         // The tube: dark edge, shaded side, body and a thin glint, which together read as round metal.
         paint.style = Paint.Style.STROKE
@@ -225,23 +228,23 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         stroke(canvas, tube, 0.011f * s)
         canvas.restore()
 
-        // Locking collar, then the headshell.
+        // Locking collar, then the headshell, turned in from the tube to follow the groove.
         paint.color = DARK
-        line(canvas, s, 0.865f, 0.669f, 0.848f, 0.696f, 0.066f)
+        line(canvas, s, 0.771f, 0.677f, 0.753f, 0.697f, 0.062f)
         paint.color = METAL
-        line(canvas, s, 0.864f, 0.671f, 0.849f, 0.694f, 0.050f)
-        shape(canvas, s, 0.862f, 0.673f, 0.798f, 0.781f, 0.036f, 0.053f, DARK)
-        shape(canvas, s, 0.858f, 0.680f, 0.802f, 0.774f, 0.030f, 0.047f, METAL)
-        shape(canvas, s, 0.862f, 0.684f, 0.812f, 0.766f, 0.008f, 0.012f, GLINT)
+        line(canvas, s, 0.770f, 0.678f, 0.754f, 0.696f, 0.047f)
+        shape(canvas, s, 0.754f, 0.695f, 0.682f, 0.778f, 0.032f, 0.048f, DARK)
+        shape(canvas, s, 0.750f, 0.701f, 0.686f, 0.773f, 0.026f, 0.042f, METAL)
+        shape(canvas, s, 0.750f, 0.710f, 0.698f, 0.769f, 0.007f, 0.011f, GLINT)
 
-        // Cartridge and finger lift.
-        shape(canvas, s, 0.824f, 0.740f, 0.787f, 0.802f, 0.036f, 0.033f, DARK)
-        shape(canvas, s, 0.821f, 0.749f, 0.792f, 0.796f, 0.022f, 0.019f, 0xFFB83A2A.toInt())
+        // Cartridge, with the stylus in the groove under it, and the finger lift on the outer side.
+        shape(canvas, s, 0.715f, 0.740f, 0.674f, 0.787f, 0.032f, 0.030f, DARK)
+        shape(canvas, s, 0.710f, 0.746f, 0.679f, 0.782f, 0.020f, 0.017f, 0xFFB83A2A.toInt())
         paint.style = Paint.Style.STROKE
         paint.color = DARK
-        line(canvas, s, 0.842f, 0.740f, 0.874f, 0.753f, 0.020f)
+        line(canvas, s, 0.728f, 0.752f, 0.747f, 0.798f, 0.018f)
         paint.color = GLINT
-        line(canvas, s, 0.842f, 0.740f, 0.874f, 0.753f, 0.008f)
+        line(canvas, s, 0.728f, 0.752f, 0.747f, 0.798f, 0.007f)
 
         // Gimbal cap over the pivot.
         disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.066f * s, DARK)
@@ -295,8 +298,8 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val s = minOf(w, h).toFloat()
         tube.rewind()
         tube.moveTo(PIVOT_X * s, PIVOT_Y * s)
-        tube.lineTo(0.915f * s, 0.42f * s)
-        tube.quadTo(0.932f * s, 0.56f * s, 0.852f * s, 0.690f * s)
+        tube.lineTo(0.883f * s, 0.400f * s)
+        tube.quadTo(0.881f * s, 0.551f * s, 0.769f * s, 0.679f * s)
     }
 
     private companion object {
@@ -307,13 +310,16 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val SHADE = 0xFF706B65.toInt()
         val METAL = 0xFFBEBAB2.toInt()
         val GLINT = 0xFFFAF8F3.toInt()
-        const val PIVOT_X = 0.882f
-        const val PIVOT_Y = 0.145f
+        const val PIVOT_X = 0.887f
+        const val PIVOT_Y = 0.173f
         /** The two ends of the counterweight. */
-        const val WEIGHT_X0 = 0.877f
-        const val WEIGHT_Y0 = 0.103f
-        const val WEIGHT_X1 = 0.866f
-        const val WEIGHT_Y1 = 0.015f
+        const val WEIGHT_X0 = 0.887f
+        const val WEIGHT_Y0 = 0.130f
+        const val WEIGHT_X1 = 0.887f
+        const val WEIGHT_Y1 = 0.040f
+        /** Where the parked arm rests. */
+        const val REST_X = 0.952f
+        const val REST_Y = 0.505f
         /** Degrees the parked arm sits out from the playing position. */
         const val SWING = 11f
         val SHADOW_GROW = floatArrayOf(0.050f, 0.028f, 0.008f)
