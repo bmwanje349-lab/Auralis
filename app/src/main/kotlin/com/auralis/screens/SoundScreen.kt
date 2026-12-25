@@ -191,6 +191,9 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         // Presets are for the equalizer bands only, so saving sits right under them.
         body.add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, MATCH, app.dp(48), top = 14)
 
+        // Fine tuning: the parametric bands, right under Save preset.
+        fineTuning(service)
+
         fun tone(label: String, initial: Float, set: (Float) -> Unit): KnobView = KnobView(app,
             -SoundPresets.MAX_TONE_DB.toInt(), SoundPresets.MAX_TONE_DB.toInt(), initial.roundToInt(), label,
             { v -> if (v > 0) "+$v dB" else "$v dB" },
@@ -224,13 +227,10 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 space()
             })
         }, top = 14)
-
-        // Fine tuning: the parametric bands.
-        fineTuning(service)
     }
 
     /**
-     * The parametric bands, at the foot of the Equalizer page. The header folds away the list of bands, since there can be
+     * The parametric bands, under Save preset on the Equalizer page. The header folds away the list of bands, since there can be
      * many; the Add band button is not part of the list, so it stays in view whether the bands are folded or not.
      */
     private fun fineTuning(service: PlaybackService) {
