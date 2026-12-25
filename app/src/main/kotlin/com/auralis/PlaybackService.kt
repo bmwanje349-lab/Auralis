@@ -323,6 +323,10 @@ class PlaybackService : Service() {
         persistSession()
         stopCurrent()
         inForeground = false
+        updatePlaybackState(PlaybackState.STATE_STOPPED)
+        // Not updateNotification(): that could put back the notification being removed here.
+        PlayerWidget.update(this, currentEntry()?.title, currentEntry()?.artist,
+            currentEntry()?.let { if (it.uri == notificationArtUri) notificationArt else null }, false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopSelf()
@@ -2186,6 +2190,7 @@ class PlaybackService : Service() {
                 override fun onCustomAction(action: String, extras: android.os.Bundle?) {
                     if (action == ACTION_FAVOURITE) toggleCurrentFavourite()
                     if (action == ACTION_SHUFFLE) setShuffle(!shuffleEnabled)
+                    if (action == ACTION_CLOSE) closePlayer()
                 }
             })
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
@@ -2221,8 +2226,14 @@ class PlaybackService : Service() {
             builder.addCustomAction(ACTION_FAVOURITE, if (liked) "Remove favourite" else "Favourite",
                 if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
         }
-        builder.addCustomAction(ACTION_SHUFFLE, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
-            if (shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle)
+        // Android 13 and later draw the shade and lock screen player from these, not from the notification's buttons.
+        // The second one sits in the lower right corner, so the close cross comes second; where there is no heart,
+        // shuffle takes the first place. A third one is only shown by other controllers, a watch or a car.
+        val shuffleLabel = if (shuffleEnabled) "Shuffle on" else "Shuffle off"
+        val shuffleIcon = if (shuffleEnabled) R.drawable.ic_shuffle_on else R.drawable.ic_shuffle
+        if (id < 0L) builder.addCustomAction(ACTION_SHUFFLE, shuffleLabel, shuffleIcon)
+        builder.addCustomAction(ACTION_CLOSE, "Close", R.drawable.ic_close)
+        if (id >= 0L) builder.addCustomAction(ACTION_SHUFFLE, shuffleLabel, shuffleIcon)
         mediaSession?.setPlaybackState(builder.build())
         changed()
     }
