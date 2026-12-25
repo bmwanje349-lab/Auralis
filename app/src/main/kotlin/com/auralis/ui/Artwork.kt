@@ -141,12 +141,14 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
     private var fade = 255
+    val label: Int get() = inks()[2]
+    private fun inks() = INKS[(seed.hashCode() and 0x7FFFFFFF) % INKS.size]
 
     override fun draw(canvas: Canvas) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        val ink = INKS[(seed.hashCode() and 0x7FFFFFFF) % INKS.size]
+        val ink = inks()
         val sleeve = ink[0]
         val s = minOf(w, h)
         val left = bounds.left + (w - s) / 2f
@@ -194,25 +196,18 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
             canvas.drawArc(box, angle - spread, spread * 2f, true, paint)
         }
 
-        val label = r * 0.43f
+        val disc = r * 0.43f
         paint.color = ink[2]
-        canvas.drawCircle(cx, cy, label, paint)
+        canvas.drawCircle(cx, cy, disc, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = s * 0.003f
         paint.color = CREAM
-        canvas.drawCircle(cx, cy, label * 0.9f, paint)
+        canvas.drawCircle(cx, cy, disc * 0.9f, paint)
 
-        // The Auralis mark printed on the label, and two lines where the title would be.
+        // Two printed lines where the title would be.
         paint.style = Paint.Style.FILL
-        val markY = cy - label * 0.47f
-        for (bar in BARS.indices) {
-            val x = cx + (bar - 2) * s * 0.017f
-            val half = s * BARS[bar] * 0.425f
-            box.set(x - s * 0.00475f, markY - half, x + s * 0.00475f, markY + half)
-            canvas.drawRoundRect(box, s * 0.00475f, s * 0.00475f, paint)
-        }
         for ((y, halfWidth) in LINES) {
-            box.set(cx - label * halfWidth, cy + label * y - s * 0.0035f, cx + label * halfWidth, cy + label * y + s * 0.0035f)
+            box.set(cx - disc * halfWidth, cy + disc * y - s * 0.0035f, cx + disc * halfWidth, cy + disc * y + s * 0.0035f)
             canvas.drawRoundRect(box, s * 0.0035f, s * 0.0035f, paint)
         }
         paint.color = sleeve
@@ -247,7 +242,6 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
         private val STRIPES = arrayOf(0.765f to 0.045f, 0.835f to 0.026f, 0.882f to 0.012f)
         private val SHINE_ANGLES = floatArrayOf(-58f, 122f)
         private val SHINE = arrayOf(20f to 10, 12f to 12, 5f to 14)
-        private val BARS = floatArrayOf(0.026f, 0.052f, 0.078f, 0.044f, 0.030f)
         private val LINES = arrayOf(0.45f to 0.42f, 0.64f to 0.28f)
     }
 }
