@@ -193,7 +193,8 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 val page = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_POLICY))
                 runCatching { app.startActivity(page) }.onFailure { app.toast("No app can open the page") }
             }
-            link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { fontLicence() }
+            link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { licence("licenses/PlusJakartaSans-OFL.txt", "SIL Open Font License 1.1") }
+            link(R.drawable.ic_info, "WebRTC licence", "Limiter tables, BSD licence") { licence("licenses/WebRTC-BSD.txt", "WebRTC project authors, BSD licence") }
         }
     }
 
@@ -228,9 +229,9 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    private fun fontLicence() {
-        val text = runCatching { app.assets.open("licenses/PlusJakartaSans-OFL.txt").bufferedReader().use { it.readText() } }
-            .getOrDefault("SIL Open Font License 1.1")
+    private fun licence(file: String, fallback: String) {
+        val text = runCatching { app.assets.open(file).bufferedReader().use { it.readText() } }
+            .getOrDefault(fallback)
         app.sheets.show { _ ->
             setPadding(dp(22), 0, dp(22), dp(14))
             add(app.text(text, 12f, Theme.c.muted))
