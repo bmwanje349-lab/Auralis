@@ -302,6 +302,19 @@ private object ThumbStore {
         if (!file.isFile) null else BitmapFactory.decodeFile(file.path)
     }.getOrNull()
 
+    /** A song found to have no picture is noted, so its file is not dug through again on every start. */
+    private const val NONE = 0
+    private const val NONE_FOR_MS = 3L * 24L * 3600L * 1000L
+
+    fun knownNone(context: Context, uri: Uri): Boolean = runCatching {
+        val file = java.io.File(dir(context), name(uri, NONE))
+        file.isFile && System.currentTimeMillis() - file.lastModified() < NONE_FOR_MS
+    }.getOrDefault(false)
+
+    fun writeNone(context: Context, uri: Uri) {
+        runCatching { java.io.File(dir(context), name(uri, NONE)).writeBytes(ByteArray(0)) }
+    }
+
     fun write(context: Context, uri: Uri, size: Int, bitmap: Bitmap) {
         runCatching {
             val target = java.io.File(dir(context), name(uri, size))
@@ -316,6 +329,7 @@ private object ThumbStore {
     fun remove(uri: Uri) {
         val dir = folder ?: return
         for (size in SIZES) java.io.File(dir, name(uri, size)).delete()
+        java.io.File(dir, name(uri, NONE)).delete()
     }
 
     fun clear() {
@@ -340,19 +354,26 @@ internal object Artwork {
     /** Kept pictures up to this size are read straight away rather than in the background. */
     private const val NOW_MAX = 160
     /**
-     * Three workers; the row that has just scrolled into view is served first, and covers of rows that were
-     * scrolled past while they waited are skipped, so a fling never queues up behind pictures nobody sees.
+     * The row that has just scrolled into view is served first, and covers of rows that were scrolled past while
+     * they waited are skipped, so a fling never queues up behind pictures nobody sees.
      */
-    private val executor = java.util.concurrent.ThreadPoolExecutor(3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+    private fun pool(threads: Int, label: String) = java.util.concurrent.ThreadPoolExecutor(
+        threads, threads, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable): Boolean = offerFirst(e)
         }) { r ->
-            // Below the screen's own thread, so reading pictures never takes time from scrolling.
+            // Just below the screen's own thread. Android's "background" priority is not used: it holds a
+            // thread to a small slice of the processor, which made covers arrive one by one.
             Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT +
+                    android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE)
                 r.run()
-            }, "Auralis-art").apply { isDaemon = true }
+            }, label).apply { isDaemon = true }
         }
+    /** Pictures already kept on the phone, so they never wait behind one being dug out of a music file. */
+    private val quick = pool(2, "Auralis-art-kept")
+    /** Pictures that have to be read from the music files or the media library. */
+    private val executor = pool(3, "Auralis-art")
     private val main = Handler(Looper.getMainLooper())
 
     /** What a view was last asked to show. It lives on the view itself, so nothing here keeps a screen alive. */
@@ -406,12 +427,7 @@ internal object Artwork {
             return
         }
         val context = view.context.applicationContext
-        executor.execute {
-            // Skip work for list rows that have already scrolled on to another song.
-            if (keyOf(view) != key) return@execute
-            val kept = if (size <= KEPT_MAX) ThumbStore.read(context, uri, size) else null
-            val bitmap = kept ?: CoverArt.load(context, uri, size)?.let { fit(it, size) }
-                ?.also { if (size <= KEPT_MAX) ThumbStore.write(context, uri, size, it) }
+        fun deliver(bitmap: Bitmap?, kept: Boolean) {
             if (bitmap != null) {
                 cache.put(key, bitmap)
             } else {
@@ -422,10 +438,25 @@ internal object Artwork {
             main.post {
                 if (keyOf(view) == key) {
                     // One kept from before is quick to read: it goes straight in, with nothing to see loading.
-                    if (kept != null) view.setImageBitmap(kept)
-                    else if (bitmap != null) fadeIn(view, bitmap, seed)
+                    if (bitmap != null) {
+                        if (kept) view.setImageBitmap(bitmap) else fadeIn(view, bitmap, seed)
+                    }
                     onLoaded?.invoke(bitmap)
                 }
+            }
+        }
+        quick.execute {
+            // Skip work for list rows that have already scrolled on to another song.
+            if (keyOf(view) != key) return@execute
+            val kept = if (size <= KEPT_MAX) ThumbStore.read(context, uri, size) else null
+            if (kept != null) deliver(kept, true)
+            else if (ThumbStore.knownNone(context, uri)) deliver(null, false)
+            else executor.execute slow@{
+                if (keyOf(view) != key) return@slow
+                val bitmap = CoverArt.load(context, uri, size)?.let { fit(it, size) }
+                if (bitmap == null) ThumbStore.writeNone(context, uri)
+                else if (size <= KEPT_MAX) ThumbStore.write(context, uri, size, bitmap)
+                deliver(bitmap, false)
             }
         }
     }

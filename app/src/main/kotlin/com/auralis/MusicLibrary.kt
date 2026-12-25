@@ -196,6 +196,9 @@ internal object Library {
             val result = MetaEngine.apply(app, saved)
             data = LibraryData(result, LibraryFilter(app).apply(result))
             MetaEngine.know(app, saved)
+            // Home needs these as it draws; sorted here they do not hold up the screen.
+            data.albums.size
+            data.artists.size
             scanned = true
             main.post { done(true) }
         }

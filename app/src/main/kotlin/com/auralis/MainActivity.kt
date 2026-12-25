@@ -45,11 +45,11 @@ class MainActivity : Activity() {
         /** The first run looks at the icon this long before the permission is asked. */
         private const val SPLASH_FIRST_MS = 1_300L
         /** On later runs the turning circle appears this long after the icon. */
-        private const val SPLASH_SPIN_AFTER_MS = 300L
+        private const val SPLASH_SPIN_AFTER_MS = 150L
         /** The icon and motto stay at least this long, so they do not flash by. */
-        private const val SPLASH_MIN_MS = 1_000L
+        private const val SPLASH_MIN_MS = 500L
         /** Once the circle is on show it turns at least this long. */
-        private const val SPLASH_SPIN_MIN_MS = 700L
+        private const val SPLASH_SPIN_MIN_MS = 250L
         /** Whatever happens to the scan, the cover goes after this long. */
         private const val SPLASH_LIMIT_MS = 8_000L
         private const val EXTRA_DEMO = "auralis.demo"
