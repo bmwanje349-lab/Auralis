@@ -180,7 +180,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
             val grow = SHADOW_GROW[i]
             stroke(canvas, tube, (0.045f + grow) * s)
             line(canvas, s, WEIGHT_X0, WEIGHT_Y0, WEIGHT_X1, WEIGHT_Y1, 0.115f + grow)
-            line(canvas, s, 0.828f, 0.608f, 0.772f, 0.702f, 0.085f + grow)
+            line(canvas, s, 0.858f, 0.680f, 0.802f, 0.774f, 0.085f + grow)
         }
         canvas.restore()
 
@@ -196,7 +196,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         paint.color = DARK
         line(canvas, s, WEIGHT_X0 + 0.001f, WEIGHT_Y0 + 0.007f, WEIGHT_X1 - 0.001f, WEIGHT_Y1 - 0.007f, 0.130f)
         canvas.save()
-        canvas.rotate(-8.5f, WEIGHT_X0 * s, WEIGHT_Y0 * s)
+        canvas.rotate(-6.8f, WEIGHT_X0 * s, WEIGHT_Y0 * s)
         // Drawn upright from its near end, then tilted to line up with the stub.
         paint.style = Paint.Style.FILL
         for ((from, to, color) in WEIGHT_BANDS) {
@@ -227,21 +227,21 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
 
         // Locking collar, then the headshell.
         paint.color = DARK
-        line(canvas, s, 0.835f, 0.597f, 0.818f, 0.624f, 0.066f)
+        line(canvas, s, 0.865f, 0.669f, 0.848f, 0.696f, 0.066f)
         paint.color = METAL
-        line(canvas, s, 0.834f, 0.599f, 0.819f, 0.622f, 0.050f)
-        shape(canvas, s, 0.832f, 0.601f, 0.768f, 0.709f, 0.036f, 0.053f, DARK)
-        shape(canvas, s, 0.828f, 0.608f, 0.772f, 0.702f, 0.030f, 0.047f, METAL)
-        shape(canvas, s, 0.832f, 0.612f, 0.782f, 0.694f, 0.008f, 0.012f, GLINT)
+        line(canvas, s, 0.864f, 0.671f, 0.849f, 0.694f, 0.050f)
+        shape(canvas, s, 0.862f, 0.673f, 0.798f, 0.781f, 0.036f, 0.053f, DARK)
+        shape(canvas, s, 0.858f, 0.680f, 0.802f, 0.774f, 0.030f, 0.047f, METAL)
+        shape(canvas, s, 0.862f, 0.684f, 0.812f, 0.766f, 0.008f, 0.012f, GLINT)
 
         // Cartridge and finger lift.
-        shape(canvas, s, 0.794f, 0.668f, 0.757f, 0.730f, 0.036f, 0.033f, DARK)
-        shape(canvas, s, 0.791f, 0.677f, 0.762f, 0.724f, 0.022f, 0.019f, 0xFFB83A2A.toInt())
+        shape(canvas, s, 0.824f, 0.740f, 0.787f, 0.802f, 0.036f, 0.033f, DARK)
+        shape(canvas, s, 0.821f, 0.749f, 0.792f, 0.796f, 0.022f, 0.019f, 0xFFB83A2A.toInt())
         paint.style = Paint.Style.STROKE
         paint.color = DARK
-        line(canvas, s, 0.812f, 0.668f, 0.868f, 0.690f, 0.020f)
+        line(canvas, s, 0.842f, 0.740f, 0.874f, 0.753f, 0.020f)
         paint.color = GLINT
-        line(canvas, s, 0.812f, 0.668f, 0.868f, 0.690f, 0.008f)
+        line(canvas, s, 0.842f, 0.740f, 0.874f, 0.753f, 0.008f)
 
         // Gimbal cap over the pivot.
         disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.066f * s, DARK)
@@ -295,8 +295,8 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val s = minOf(w, h).toFloat()
         tube.rewind()
         tube.moveTo(PIVOT_X * s, PIVOT_Y * s)
-        tube.lineTo(0.865f * s, 0.40f * s)
-        tube.quadTo(0.885f * s, 0.52f * s, 0.822f * s, 0.618f * s)
+        tube.lineTo(0.915f * s, 0.42f * s)
+        tube.quadTo(0.932f * s, 0.56f * s, 0.852f * s, 0.690f * s)
     }
 
     private companion object {
@@ -307,15 +307,15 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val SHADE = 0xFF706B65.toInt()
         val METAL = 0xFFBEBAB2.toInt()
         val GLINT = 0xFFFAF8F3.toInt()
-        const val PIVOT_X = 0.825f
-        const val PIVOT_Y = 0.185f
+        const val PIVOT_X = 0.882f
+        const val PIVOT_Y = 0.145f
         /** The two ends of the counterweight. */
-        const val WEIGHT_X0 = 0.817f
-        const val WEIGHT_Y0 = 0.131f
-        const val WEIGHT_X1 = 0.804f
-        const val WEIGHT_Y1 = 0.042f
+        const val WEIGHT_X0 = 0.877f
+        const val WEIGHT_Y0 = 0.103f
+        const val WEIGHT_X1 = 0.866f
+        const val WEIGHT_Y1 = 0.015f
         /** Degrees the parked arm sits out from the playing position. */
-        const val SWING = 14f
+        const val SWING = 11f
         val SHADOW_GROW = floatArrayOf(0.050f, 0.028f, 0.008f)
         val SHADOW_ALPHA = intArrayOf(22, 30, 44)
         /** Light across the counterweight: from, to (in its width) and colour. */
