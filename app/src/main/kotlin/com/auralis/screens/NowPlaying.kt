@@ -516,7 +516,8 @@ internal class NowPlaying(private val app: MainActivity) {
                 else "${entry.artist} · ${entry.album}"
             Artwork.bind(art, entry.uri, entry.uri.toString(), app.dp(360)) { bitmap ->
                 if (shownUri == entry.uri) {
-                    val found = if (bitmap != null) CoverArt.accentOf(bitmap) else 0
+                    val found = if (bitmap != null) CoverArt.accentOf(bitmap)
+                        else PlaceholderCover(entry.uri.toString()).tone
                     paint(if (found != 0) found else Theme.c.accent)
                 }
             }

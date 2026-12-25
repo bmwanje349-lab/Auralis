@@ -52,8 +52,10 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             .apply { setMargins(app.dp(12), app.dp(16), 0, 0) })
         game.load(level)
         Thread {
-            val bitmap = runCatching { CoverArt.load(app, track.uri, 160) }.getOrNull()
-            val tint = bitmap?.let { runCatching { CoverArt.accentOf(it) }.getOrDefault(0) } ?: 0
+            val own = runCatching { CoverArt.load(app, track.uri, 160) }.getOrNull()
+            val sleeve = PlaceholderCover(track.uri.toString())
+            val bitmap = own ?: PlaceholderCover.bitmap(track.uri.toString(), 160)
+            val tint = if (own == null) sleeve.tone else runCatching { CoverArt.accentOf(own) }.getOrDefault(0)
             app.runOnUiThread {
                 if (!closed && !app.isDestroyed) {
                     game.setColors(tint)

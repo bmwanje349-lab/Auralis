@@ -126,6 +126,12 @@ internal object CoverArt {
         if (weight[best] < 2.5f) return 0
         val color = Color.rgb((sum[best][0] / weight[best]).toInt(), (sum[best][1] / weight[best]).toInt(),
             (sum[best][2] / weight[best]).toInt())
+        return asTint(color)
+    }
+
+    /** [color] kept strong enough, and neither too dark nor too pale, to wash a page with. */
+    fun asTint(color: Int): Int {
+        val hsv = FloatArray(3)
         Color.colorToHSV(color, hsv)
         hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
         hsv[2] = hsv[2].coerceIn(0.55f, 0.88f)
@@ -142,6 +148,14 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
     private val box = RectF()
     private var fade = 255
     val label: Int get() = inks()[2]
+    /** The colour this sleeve gives the screens around it, as a cover's own colour would. */
+    val tone: Int get() {
+        val ink = inks()
+        val hsv = FloatArray(3)
+        Color.colorToHSV(ink[0], hsv)
+        // A cream sleeve is too pale to tint with; its printed stripes carry the colour.
+        return CoverArt.asTint(if (hsv[1] < 0.3f) ink[1] else ink[0])
+    }
     private fun inks() = INKS[(seed.hashCode() and 0x7FFFFFFF) % INKS.size]
 
     override fun draw(canvas: Canvas) {
@@ -437,14 +451,15 @@ internal object Artwork {
             return
         }
         val size = bucket(px)
+        val sleeve = first.uri.toString()
         val tries = candidates(songs)
         val known = tries.firstOrNull { cache.get("${it.uri}@$size") != null }
         if (known != null) {
-            bind(view, known.uri, seed, px)
+            bind(view, known.uri, sleeve, px)
             return
         }
         // Songs already known to have no picture are not tried again.
-        tryNext(view, tries.filterNot { isMissing("${it.uri}@$size", false) }, 0, first, seed, px)
+        tryNext(view, tries.filterNot { isMissing("${it.uri}@$size", false) }, 0, first, sleeve, px)
     }
 
     /**
@@ -455,7 +470,7 @@ internal object Artwork {
     fun bindPlaylist(view: ImageView, store: PlaylistStore, name: String, songs: List<MusicTrack>, px: Int) {
         val kept = store.cover(name)
         if (kept != null) {
-            bindInternal(view, Uri.parse(kept), name, px, false) { bitmap ->
+            bindInternal(view, Uri.parse(kept), songs.firstOrNull()?.uri?.toString() ?: name, px, false) { bitmap ->
                 // The kept song's picture is gone (the song was deleted from the phone): choose again.
                 if (bitmap == null) {
                     store.setCover(name, null)
@@ -483,10 +498,10 @@ internal object Artwork {
                             first: MusicTrack, px: Int) {
         if (i >= tries.size) {
             view.tag = null
-            bind(view, first.uri, name, px)
+            bind(view, first.uri, first.uri.toString(), px)
             return
         }
-        bindInternal(view, tries[i].uri, name, px, false) { bitmap ->
+        bindInternal(view, tries[i].uri, first.uri.toString(), px, false) { bitmap ->
             if (bitmap == null) tryPlaylist(view, store, name, tries, i + 1, first, px)
             else store.setCover(name, tries[i].uri.toString())
         }

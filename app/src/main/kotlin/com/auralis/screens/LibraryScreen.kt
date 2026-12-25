@@ -833,7 +833,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             when (kind) {
                 GroupKind.ARTIST -> Artwork.bindGroup(row.cover, g.tracks, g.name, app.dp(56))
                 GroupKind.ALBUM ->
-                    Artwork.bind(row.cover, g.cover?.uri, g.cover?.album ?: "Auralis", app.dp(56))
+                    Artwork.bind(row.cover, g.cover?.uri, g.cover?.uri?.toString() ?: g.name, app.dp(56))
                 GroupKind.FOLDER -> Unit
             }
             row.title.text = g.name
@@ -859,7 +859,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             val card = convertView as? AlbumCard ?: AlbumCard()
             val g = items[position]
             // A grid card is read at 384 px: sharp enough, and quick to load and to keep.
-            Artwork.bind(card.art, g.cover?.uri, g.name, app.dp(140))
+            Artwork.bind(card.art, g.cover?.uri, g.cover?.uri?.toString() ?: g.name, app.dp(140))
             card.title.text = g.name
             card.subtitle.text = g.subtitle
             card.setOnClickListener { app.openGroup(g, GroupKind.ALBUM) }

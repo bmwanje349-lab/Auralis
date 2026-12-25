@@ -125,7 +125,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
 
     /** Shows the first of these songs that has a picture. */
     private fun bindFirstCover(view: ImageView, songs: List<MusicTrack>, i: Int) {
-        Artwork.bind(view, songs.getOrNull(i)?.uri, title(), app.dp(200)) { bitmap ->
+        Artwork.bind(view, songs.getOrNull(i)?.uri, songs.firstOrNull()?.uri?.toString() ?: title(), app.dp(200)) { bitmap ->
             if (bitmap == null && i + 1 < minOf(songs.size, 12)) bindFirstCover(view, songs, i + 1)
         }
     }

@@ -146,7 +146,8 @@ internal class MiniPlayer(private val app: MainActivity) {
             artist.text = entry.artist
             Artwork.bind(art, entry.uri, entry.uri.toString(), app.dp(48)) { bitmap ->
                 if (shownUri == entry.uri) {
-                    val found = if (bitmap != null) CoverArt.accentOf(bitmap) else 0
+                    val found = if (bitmap != null) CoverArt.accentOf(bitmap)
+                        else PlaceholderCover(entry.uri.toString()).tone
                     tint = if (found != 0) found else Theme.c.accent
                     background()
                     line.invalidate()
