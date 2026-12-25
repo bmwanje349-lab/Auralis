@@ -121,6 +121,21 @@ internal object MetaEngine {
     fun keyFor(uri: Uri): String? = raw[uri]?.let { keyOf(it) }
     private fun fileNameOf(t: MusicTrack): String = t.path.substringAfterLast('/', "")
 
+    /** Changes whenever [apply] could read the same songs differently: a new install of the app, or new facts saved. */
+    fun stamp(context: Context): String {
+        val application = context.applicationContext
+        val installed = runCatching {
+            application.packageManager.getPackageInfo(application.packageName, 0).lastUpdateTime
+        }.getOrDefault(0L)
+        val facts = File(application.filesDir, "meta/songs.json")
+        return "$installed:${facts.lastModified()}:${facts.length()}"
+    }
+
+    /** Reads the saved facts ahead of the first time they are asked for. */
+    fun warm(context: Context) {
+        storeOf(context.applicationContext).size()
+    }
+
     /** The tracks as the listener should see them: an artist read from the title where the tags have none. */
     fun apply(context: Context, tracks: List<MusicTrack>): List<MusicTrack> {
         val s = storeOf(context.applicationContext)

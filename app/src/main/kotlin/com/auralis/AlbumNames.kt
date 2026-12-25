@@ -17,7 +17,7 @@ internal object AlbumNames {
     /** This many songs of a folder are opened to see whether the folder name is a real album tag. */
     private const val LOOK_AT = 3
 
-    fun clean(context: Context, tracks: List<MusicTrack>): List<MusicTrack> {
+    fun clean(context: Context, tracks: List<MusicTrack>, open: Boolean = true): List<MusicTrack> {
         val seen = context.getSharedPreferences("auralis.albums", Context.MODE_PRIVATE)
         val edit = seen.edit()
         val tagged = HashMap<Pair<String, String>, Boolean>()
@@ -25,6 +25,8 @@ internal object AlbumNames {
         fun carries(track: MusicTrack): Boolean {
             val key = "${track.path}|${track.sizeBytes}|${track.dateAddedSeconds}"
             if (seen.contains(key)) return seen.getBoolean(key, false)
+            // Without [open] only answers already kept are used: no song file is read.
+            if (!open) return false
             val reader = MediaMetadataRetriever()
             val found = try {
                 reader.setDataSource(context, track.uri)

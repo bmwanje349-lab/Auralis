@@ -7,23 +7,36 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 
-/** The songs of the last scan, kept in the app so they are on screen at once the next time it opens. */
+/**
+ * The library as it was last on screen, kept in the app so the next opening only has to read one file: each song as
+ * the phone lists it, plus the title and artist shown where those differ, so none of them is worked out again.
+ */
 internal object LibraryCache {
     private const val FILE = "library.bin"
-    private const val VERSION = 1
+    private const val VERSION = 2
+
+    /**
+     * [raw] is the phone's own list and [shown] the same songs as the screens had them; [shown] is null in a file from
+     * an older version of the app, which kept only the first. [stamp] is the [MetaEngine.stamp] [shown] was made under.
+     */
+    class Saved(val raw: List<MusicTrack>, val shown: List<MusicTrack>?, val stamp: String)
 
     /** Null when nothing has been saved yet or the file cannot be read; the scan then fills the library as before. */
-    fun load(context: Context): List<MusicTrack>? {
+    fun load(context: Context): Saved? {
         val file = File(context.filesDir, FILE)
         if (!file.isFile) return null
         return runCatching {
             DataInputStream(file.inputStream().buffered()).use { input ->
-                check(input.readInt() == VERSION)
+                val version = input.readInt()
+                check(version == 1 || version == VERSION)
+                val stamp = if (version == 1) "" else input.readUTF()
                 val count = input.readInt()
                 check(count in 0..200_000)
-                List(count) {
+                val raw = ArrayList<MusicTrack>(count)
+                val shown = if (version == 1) null else ArrayList<MusicTrack>(count)
+                repeat(count) {
                     val id = input.readLong()
-                    MusicTrack(
+                    val track = MusicTrack(
                         id = id,
                         uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
                         title = input.readUTF(),
@@ -39,18 +52,24 @@ internal object LibraryCache {
                         sizeBytes = input.readLong(),
                         mime = input.readUTF()
                     )
+                    raw.add(track)
+                    shown?.add(if (input.readBoolean()) track.copy(title = input.readUTF(), artist = input.readUTF()) else track)
                 }
+                Saved(raw, shown, stamp)
             }
         }.getOrNull()
     }
 
-    fun save(context: Context, tracks: List<MusicTrack>) {
+    /** [shown] holds the songs of [raw] in the same order, as [MetaEngine.apply] returns them. */
+    fun save(context: Context, raw: List<MusicTrack>, shown: List<MusicTrack>, stamp: String) {
         runCatching {
+            check(shown.size == raw.size)
             val temp = File(context.filesDir, "$FILE.tmp")
             DataOutputStream(temp.outputStream().buffered()).use { out ->
                 out.writeInt(VERSION)
-                out.writeInt(tracks.size)
-                for (t in tracks) {
+                out.writeUTF(stamp)
+                out.writeInt(raw.size)
+                for ((i, t) in raw.withIndex()) {
                     out.writeLong(t.id)
                     out.writeUTF(t.title)
                     out.writeUTF(t.artist)
@@ -64,6 +83,13 @@ internal object LibraryCache {
                     out.writeInt(t.year)
                     out.writeLong(t.sizeBytes)
                     out.writeUTF(t.mime)
+                    val seen = shown[i]
+                    val patched = seen.title != t.title || seen.artist != t.artist
+                    out.writeBoolean(patched)
+                    if (patched) {
+                        out.writeUTF(seen.title)
+                        out.writeUTF(seen.artist)
+                    }
                 }
             }
             temp.renameTo(File(context.filesDir, FILE))

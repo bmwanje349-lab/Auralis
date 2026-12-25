@@ -128,6 +128,8 @@ internal object Library {
 
     /** The songs exactly as the phone's library lists them, before any artist was read out of a title. */
     @Volatile private var rawTracks: List<MusicTrack> = emptyList()
+    /** The [MetaEngine.stamp] the titles and artists in [data] were worked out under. Scan thread only. */
+    private var shownStamp = ""
 
     /** Rescans in the background; [done] gets true when the visible library changed. */
     fun refresh(context: Context, done: (Boolean) -> Unit) {
@@ -155,52 +157,72 @@ internal object Library {
     }
 
     private fun scan(app: Context, done: (Boolean) -> Unit) {
-        run {
-            if (!scanned) showSaved(app, done)
-            val raw = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
-            if (raw == null) {
-                main.post { done(false) }
-            } else {
-                val changedOnPhone = raw != rawTracks
-                rawTracks = raw
-                val result = MetaEngine.apply(app, raw)
-                val visible = LibraryFilter(app).apply(result)
-                val changed = !scanned || visible != data.tracks || result != data.all
-                if (changed) data = LibraryData(result, visible)
-                scanned = true
-                scannedAt = SystemClock.elapsedRealtime()
-                // The engine must know the songs before any cover view asks it for one. Only that is needed now:
-                // working out which songs to look up online waits until the screens have been told.
-                MetaEngine.know(app, raw)
-                // The screens are told now. The lyrics line-up below walks every song, and nothing drawn needs it:
-                // a song that starts playing before it has finished is remembered by LyricsEngine.request and
-                // picked up by onLibrary.
-                main.post { done(changed) }
-                if (changedOnPhone) LibraryCache.save(app, raw)
-                warmSearch()
-                MetaEngine.onLibrary(app, raw)
-                LyricsEngine.onLibrary(app, visible)
-            }
+        if (!scanned) showSaved(app, done)
+        val listed = runCatching { MediaLibraryRepository.load(app) }.getOrNull()
+        if (listed == null) {
+            main.post { done(false) }
+            return
         }
+        // Nothing saved to show (the first opening): the songs go up as the phone lists them, and the slower work of
+        // reading album tags and titles follows while they can already be scrolled and played.
+        val early = !scanned
+        if (early) {
+            val quick = AlbumNames.clean(app, listed, open = false)
+            show(app, quick, quick)
+            main.post { done(true) }
+        }
+        val raw = AlbumNames.clean(app, listed)
+        val stamp = MetaEngine.stamp(app)
+        val changedOnPhone = raw != rawTracks
+        // Reading titles and artists is the slow part with many songs. It is only done again when the phone's list,
+        // or what is known about its songs, has changed.
+        val stale = changedOnPhone || stamp != shownStamp
+        rawTracks = raw
+        val result = if (stale) MetaEngine.apply(app, raw) else data.all
+        shownStamp = stamp
+        val visible = LibraryFilter(app).apply(result)
+        val changed = visible != data.tracks || result != data.all
+        if (changed) data = LibraryData(result, visible)
+        scanned = true
+        scannedAt = SystemClock.elapsedRealtime()
+        // The engine must know the songs before any cover view asks it for one. Only that is needed now:
+        // working out which songs to look up online waits until the screens have been told.
+        MetaEngine.know(app, raw)
+        // The screens are told now. The lyrics line-up below walks every song, and nothing drawn needs it:
+        // a song that starts playing before it has finished is remembered by LyricsEngine.request and
+        // picked up by onLibrary.
+        if (!early || changed) main.post { done(changed) }
+        if (stale) LibraryCache.save(app, raw, result, stamp)
+        warmSearch()
+        MetaEngine.onLibrary(app, raw)
+        LyricsEngine.onLibrary(app, visible)
+    }
+
+    /** Makes [all] the library the screens read. */
+    private fun show(app: Context, raw: List<MusicTrack>, all: List<MusicTrack>) {
+        data = LibraryData(all, LibraryFilter(app).apply(all))
+        MetaEngine.know(app, raw)
+        // Home needs these as it draws; sorted here they do not hold up the screen.
+        data.albums.size
+        data.artists.size
+        scanned = true
     }
 
     /**
-     * The first scan after opening takes a while on a phone with many songs, so the list saved last time is
-     * shown first. The scan that follows then adds new songs and drops deleted ones.
+     * The list saved last time is shown first, just as it was, so opening does not depend on how many songs there
+     * are beyond reading one file. The scan that follows then adds new songs and drops deleted ones.
      */
     private fun showSaved(app: Context, done: (Boolean) -> Unit) {
         runCatching {
-            val saved = LibraryCache.load(app)
-            if (saved.isNullOrEmpty()) return
-            rawTracks = saved
-            val result = MetaEngine.apply(app, saved)
-            data = LibraryData(result, LibraryFilter(app).apply(result))
-            MetaEngine.know(app, saved)
-            // Home needs these as it draws; sorted here they do not hold up the screen.
-            data.albums.size
-            data.artists.size
-            scanned = true
+            val saved = LibraryCache.load(app) ?: return
+            if (saved.raw.isEmpty()) return
+            val all = saved.shown ?: MetaEngine.apply(app, saved.raw)
+            rawTracks = saved.raw
+            shownStamp = if (saved.shown != null) saved.stamp else ""
+            show(app, saved.raw, all)
             main.post { done(true) }
+            // Read here, so the first cover asked for does not read it on the main thread.
+            MetaEngine.warm(app)
         }
     }
 
@@ -210,9 +232,12 @@ internal object Library {
         executor.execute {
             val raw = rawTracks
             if (raw.isNotEmpty()) {
+                val stamp = MetaEngine.stamp(app)
                 val result = MetaEngine.apply(app, raw)
+                shownStamp = stamp
                 val visible = LibraryFilter(app).apply(result)
                 if (visible != data.tracks || result != data.all) data = LibraryData(result, visible)
+                LibraryCache.save(app, raw, result, stamp)
                 LyricsEngine.onLibrary(app, visible)
             }
             main.post { done() }
@@ -272,7 +297,7 @@ internal object MediaLibraryRepository {
                 ))
             }
         } ?: throw IllegalStateException("The media library is unavailable")
-        return AlbumNames.clean(context, result)
+        return result
     }
 
     private fun legacyGenres(context: Context): Map<Long, String> = runCatching {
