@@ -317,11 +317,16 @@ class PlaybackService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    /** Where the song was when the player was closed, so that playing again carries on from there. */
+    @Volatile private var heldPositionMs = 0L
+
     private fun closePlayer() {
         // Swiped away and now silent: the app is closed, though Android may keep its process for a while.
         if (EffectsPass.swipedAway) EffectsPass.end()
-        persistSession()
+        val at = playbackPositionMs()
+        persistSession(at)
         stopCurrent()
+        heldPositionMs = at
         inForeground = false
         updatePlaybackState(PlaybackState.STATE_STOPPED)
         // Not updateNotification(): that could put back the notification being removed here.
@@ -627,7 +632,7 @@ class PlaybackService : Service() {
         val active = session
         if (active == null) {
             val index = synchronized(queueLock) { queueIndex }
-            if (index >= 0) startQueueEntry(index, 0L)
+            if (index >= 0) startQueueEntry(index, heldPositionMs)
             return
         }
         active.autoPlay = true
@@ -853,7 +858,7 @@ class PlaybackService : Service() {
         val seeking = seekTargetMs
         // Held only while the fade before the seek runs; if the seek never happens the real position shows again.
         if (seeking >= 0L && SystemClock.elapsedRealtime() - seekAskedAt < SEEK_HOLD_MAX_MS) return seeking
-        val s = session ?: return 0L
+        val s = session ?: return heldPositionMs
         val track = outputTrack ?: return s.startPositionMs
         val frames = (track.playbackHeadPosition.toLong() and 0xffffffffL)
         val heard = speedClock?.takeIf { it.first === track }?.second?.sourceAt(frames) ?: frames
@@ -1925,6 +1930,7 @@ class PlaybackService : Service() {
         // Taken before the old session is cleared away, which would otherwise close it.
         val reader = if (keepReader) session?.reader?.takeIf { it.uri == entry.uri && !it.broken }?.share() else null
         stopCurrent(changingSong = true)
+        heldPositionMs = 0L
         if (autoPlay) acquireWakeLock() else releaseWakeLock()
         preloadBlockedUntil = 0L
         val next = PlaybackSession(entry, positionMs.coerceAtLeast(0L), autoPlay)
