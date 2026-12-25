@@ -12,6 +12,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +24,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SectionIndexer
 import android.widget.TextView
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /** One page of the app. */
 internal abstract class Screen(protected val app: MainActivity) {
@@ -62,6 +65,8 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val box = RectF()
+    private val tube = Path()
+    private val piece = Path()
     private val crop = Matrix()
     private var shaderOf: Bitmap? = null
     private var angle = 0f
@@ -78,7 +83,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val passed = if (last == 0L) 0L else (now - last).coerceAtMost(50L)
         last = now
         val target = if (moving) 1f else 0f
-        arm = if (arm < target) minOf(target, arm + passed / 260f) else maxOf(target, arm - passed / 260f)
+        arm = if (arm < target) minOf(target, arm + passed / 520f) else maxOf(target, arm - passed / 520f)
         if (moving) angle = (angle + passed * 0.2f) % 360f
 
         val cx = s * 0.47f
@@ -105,7 +110,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         box.set(cx - shine, cy - shine, cx + shine, cy + shine)
         canvas.drawArc(box, -68f, 26f, true, paint)
         canvas.drawArc(box, 112f, 26f, true, paint)
-        paint.color = ARM
+        paint.color = SPINDLE
         canvas.drawCircle(cx, cy, s * 0.035f, paint)
         paint.color = 0xFF100F0E.toInt()
         canvas.drawCircle(cx, cy, s * 0.016f, paint)
@@ -146,37 +151,180 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         canvas.restore()
     }
 
+    /**
+     * A tonearm seen from above: counterweight, gimbal, bent metal tube, headshell, cartridge and finger lift.
+     * [arm] runs from 0 (parked off the record) to 1 (stylus in the groove). Going down it swings in first and then
+     * lowers; on pause it lifts first and then swings out. The shadow drifts away as it rises.
+     */
     private fun drawArm(canvas: Canvas, s: Float) {
-        val px = s * 0.89f
-        val py = s * 0.13f
-        canvas.save()
-        canvas.rotate(-13f * (1f - arm), px, py)
+        // In the groove the arm rides the record's slight warp, once a turn.
+        val ride = if (moving && arm == 1f) 0.25f * sin(Math.toRadians(angle.toDouble())).toFloat() else 0f
+        val swing = ride - SWING * (1f - ease(arm / 0.75f))
+        val height = 1f - ease((arm - 0.65f) / 0.35f)
+
+        // The base plate is fixed to the deck and does not turn with the arm.
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.112f * s, DARK)
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.100f * s, 0xFF78746E.toInt())
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.086f * s, 0xFF3A3734.toInt())
+
+        paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-        paint.style = Paint.Style.STROKE
-        // Each part is laid on a dark edge first, so it reads over the record and over a light page.
-        for ((color, extra) in arrayOf(0xFF100F0E.toInt() to 0.032f, ARM to 0f)) {
-            paint.color = color
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = s * (0.038f + extra)
-            canvas.drawLine(px, py, s * 0.905f, s * 0.45f, paint)
-            canvas.drawLine(s * 0.905f, s * 0.45f, s * 0.82f, s * 0.65f, paint)
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeWidth = s * (0.095f + extra)
-            canvas.drawLine(s * 0.825f, s * 0.638f, s * 0.792f, s * 0.718f, paint)
+
+        // A soft shadow: three faint layers, each a little tighter than the last.
+        canvas.save()
+        canvas.translate(-(0.018f + 0.04f * height) * s, (0.026f + 0.045f * height) * s)
+        canvas.rotate(swing, PIVOT_X * s, PIVOT_Y * s)
+        for (i in SHADOW_GROW.indices) {
+            paint.color = Color.argb(SHADOW_ALPHA[i], 0, 0, 0)
+            val grow = SHADOW_GROW[i]
+            stroke(canvas, tube, (0.045f + grow) * s)
+            line(canvas, s, WEIGHT_X0, WEIGHT_Y0, WEIGHT_X1, WEIGHT_Y1, 0.115f + grow)
+            line(canvas, s, 0.828f, 0.608f, 0.772f, 0.702f, 0.085f + grow)
         }
+        canvas.restore()
+
+        canvas.save()
+        canvas.rotate(swing, PIVOT_X * s, PIVOT_Y * s)
+
+        // Counterweight on its stub: a turned cylinder, lit along one side, with a dark ring.
+        paint.color = DARK
+        line(canvas, s, PIVOT_X, PIVOT_Y, WEIGHT_X0, WEIGHT_Y0, 0.040f)
+        paint.color = METAL
+        line(canvas, s, PIVOT_X, PIVOT_Y, WEIGHT_X0, WEIGHT_Y0, 0.022f)
+        paint.strokeCap = Paint.Cap.BUTT
+        paint.color = DARK
+        line(canvas, s, WEIGHT_X0 + 0.001f, WEIGHT_Y0 + 0.007f, WEIGHT_X1 - 0.001f, WEIGHT_Y1 - 0.007f, 0.130f)
+        canvas.save()
+        canvas.rotate(-8.5f, WEIGHT_X0 * s, WEIGHT_Y0 * s)
+        // Drawn upright from its near end, then tilted to line up with the stub.
         paint.style = Paint.Style.FILL
-        paint.color = 0xFF100F0E.toInt()
-        canvas.drawCircle(px, py, s * 0.085f, paint)
-        paint.color = ARM
-        canvas.drawCircle(px, py, s * 0.068f, paint)
-        paint.color = 0xFF5A5650.toInt()
-        canvas.drawCircle(px, py, s * 0.028f, paint)
+        for ((from, to, color) in WEIGHT_BANDS) {
+            paint.color = color
+            canvas.drawRect((WEIGHT_X0 + 0.118f * from) * s, (WEIGHT_Y0 - 0.090f) * s,
+                (WEIGHT_X0 + 0.118f * to) * s, WEIGHT_Y0 * s, paint)
+        }
+        paint.color = RING
+        canvas.drawRect((WEIGHT_X0 - 0.055f) * s, (WEIGHT_Y0 - 0.040f) * s,
+            (WEIGHT_X0 + 0.055f) * s, (WEIGHT_Y0 - 0.028f) * s, paint)
+        canvas.restore()
+
+        // The tube: dark edge, shaded side, body and a thin glint, which together read as round metal.
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = DARK
+        stroke(canvas, tube, 0.056f * s)
+        paint.color = SHADE
+        stroke(canvas, tube, 0.046f * s)
+        canvas.save()
+        canvas.translate(0.004f * s, -0.001f * s)
+        paint.color = METAL
+        stroke(canvas, tube, 0.030f * s)
+        canvas.translate(0.005f * s, -0.002f * s)
+        paint.color = GLINT
+        stroke(canvas, tube, 0.011f * s)
+        canvas.restore()
+
+        // Locking collar, then the headshell.
+        paint.color = DARK
+        line(canvas, s, 0.835f, 0.597f, 0.818f, 0.624f, 0.066f)
+        paint.color = METAL
+        line(canvas, s, 0.834f, 0.599f, 0.819f, 0.622f, 0.050f)
+        shape(canvas, s, 0.832f, 0.601f, 0.768f, 0.709f, 0.036f, 0.053f, DARK)
+        shape(canvas, s, 0.828f, 0.608f, 0.772f, 0.702f, 0.030f, 0.047f, METAL)
+        shape(canvas, s, 0.832f, 0.612f, 0.782f, 0.694f, 0.008f, 0.012f, GLINT)
+
+        // Cartridge and finger lift.
+        shape(canvas, s, 0.794f, 0.668f, 0.757f, 0.730f, 0.036f, 0.033f, DARK)
+        shape(canvas, s, 0.791f, 0.677f, 0.762f, 0.724f, 0.022f, 0.019f, 0xFFB83A2A.toInt())
+        paint.style = Paint.Style.STROKE
+        paint.color = DARK
+        line(canvas, s, 0.812f, 0.668f, 0.868f, 0.690f, 0.020f)
+        paint.color = GLINT
+        line(canvas, s, 0.812f, 0.668f, 0.868f, 0.690f, 0.008f)
+
+        // Gimbal cap over the pivot.
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.066f * s, DARK)
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.055f * s, SHADE)
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.043f * s, METAL)
+        disc(canvas, (PIVOT_X + 0.012f) * s, (PIVOT_Y - 0.012f) * s, 0.020f * s, GLINT)
+        disc(canvas, PIVOT_X * s, PIVOT_Y * s, 0.012f * s, RING)
         canvas.restore()
     }
 
+    private fun ease(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    private fun disc(canvas: Canvas, x: Float, y: Float, radius: Float, color: Int) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        canvas.drawCircle(x, y, radius, paint)
+    }
+
+    private fun stroke(canvas: Canvas, path: Path, width: Float) {
+        paint.strokeWidth = width
+        canvas.drawPath(path, paint)
+    }
+
+    /** A line given in fractions of the view's side [s]. */
+    private fun line(canvas: Canvas, s: Float, x0: Float, y0: Float, x1: Float, y1: Float, width: Float) {
+        paint.strokeWidth = width * s
+        canvas.drawLine(x0 * s, y0 * s, x1 * s, y1 * s, paint)
+    }
+
+    /** A tapered four-sided piece from one end to the other, with a half width at each. */
+    private fun shape(canvas: Canvas, s: Float, x0: Float, y0: Float, x1: Float, y1: Float,
+                      half0: Float, half1: Float, color: Int) {
+        val length = hypot(x1 - x0, y1 - y0)
+        val nx = -(y1 - y0) / length
+        val ny = (x1 - x0) / length
+        piece.rewind()
+        piece.moveTo((x0 + nx * half0) * s, (y0 + ny * half0) * s)
+        piece.lineTo((x1 + nx * half1) * s, (y1 + ny * half1) * s)
+        piece.lineTo((x1 - nx * half1) * s, (y1 - ny * half1) * s)
+        piece.lineTo((x0 - nx * half0) * s, (y0 - ny * half0) * s)
+        piece.close()
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        canvas.drawPath(piece, paint)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val s = minOf(w, h).toFloat()
+        tube.rewind()
+        tube.moveTo(PIVOT_X * s, PIVOT_Y * s)
+        tube.lineTo(0.865f * s, 0.40f * s)
+        tube.quadTo(0.885f * s, 0.52f * s, 0.822f * s, 0.618f * s)
+    }
+
     private companion object {
-        val ARM = 0xFFD6D1C8.toInt()
+        /** The cap on the spindle. */
+        val SPINDLE = 0xFFD6D1C8.toInt()
+        val DARK = 0xFF100F0E.toInt()
+        val RING = 0xFF3E3B37.toInt()
+        val SHADE = 0xFF706B65.toInt()
+        val METAL = 0xFFBEBAB2.toInt()
+        val GLINT = 0xFFFAF8F3.toInt()
+        const val PIVOT_X = 0.825f
+        const val PIVOT_Y = 0.185f
+        /** The two ends of the counterweight. */
+        const val WEIGHT_X0 = 0.817f
+        const val WEIGHT_Y0 = 0.131f
+        const val WEIGHT_X1 = 0.804f
+        const val WEIGHT_Y1 = 0.042f
+        /** Degrees the parked arm sits out from the playing position. */
+        const val SWING = 14f
+        val SHADOW_GROW = floatArrayOf(0.050f, 0.028f, 0.008f)
+        val SHADOW_ALPHA = intArrayOf(22, 30, 44)
+        /** Light across the counterweight: from, to (in its width) and colour. */
+        val WEIGHT_BANDS = arrayOf(
+            Triple(-0.50f, -0.28f, 0xFF706B65.toInt()),
+            Triple(-0.28f, 0.02f, 0xFFBEBAB2.toInt()),
+            Triple(0.02f, 0.24f, 0xFFFAF8F3.toInt()),
+            Triple(0.24f, 0.50f, 0xFF96918A.toInt()),
+        )
     }
 }
 
