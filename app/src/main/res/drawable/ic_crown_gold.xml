@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- A golden crown with its own colours: show it without a tint. -->
+    <path
+        android:strokeColor="#FFB07A12"
+        android:strokeWidth="0.8"
+        android:strokeLineJoin="round"
+        android:pathData="M4,16L2,7L8,11L12,4.5L16,11L22,7L20,16ZM4,18h16v3h-16ZM0.5,6a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0ZM10.5,3.5a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0ZM20.5,6a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="4" android:startY="3" android:endX="20" android:endY="21">
+                <item android:offset="0" android:color="#FFFFE9A3" />
+                <item android:offset="0.5" android:color="#FFF6C453" />
+                <item android:offset="1" android:color="#FFD8961F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -66,10 +66,10 @@ internal fun MainActivity.trackMenu(track: MusicTrack, inPlaylist: String? = nul
     if (!fromPlayer) items.add(when {
         GameQueue.current?.id == track.id ->
             MenuItem(R.drawable.ic_game, "Making game… ${(GameQueue.progress * 100).toInt().coerceIn(0, 100)}%") {
-                toast("This song's game is being made. It will appear in Songs with game.")
+                showGameSongs()
             }
         GameQueue.isQueued(track) ->
-            MenuItem(R.drawable.ic_game, "Waiting to make game") { toast("This song is waiting for its turn to be made.") }
+            MenuItem(R.drawable.ic_game, "Waiting to make game") { showGameSongs() }
         GameStore.isReady(this, track) -> MenuItem(R.drawable.ic_game, "Play the game") { playGame(track) }
         else -> MenuItem(R.drawable.ic_game, "Make a game level") { makeGameLevels(listOf(track)) }
     })

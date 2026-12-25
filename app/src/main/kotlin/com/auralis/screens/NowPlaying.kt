@@ -453,7 +453,11 @@ internal class NowPlaying(private val app: MainActivity) {
 
     private fun gameTapped() {
         val track = currentTrack() ?: return
-        if (GameQueue.isQueued(track)) return
+        // Being made or waiting its turn: show where it is in the queue.
+        if (GameQueue.isQueued(track)) {
+            app.showGameSongs()
+            return
+        }
         if (GameStore.isReady(app, track)) {
             close()
             app.playGame(track)

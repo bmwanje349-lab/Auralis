@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -80,10 +81,12 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         }, top = 4, bottom = 4)
     }
 
-    private fun LinearLayout.link(icon: Int, title: String, detail: String, onClick: () -> Unit) {
+    /** [tint] is null for an icon that brings its own colours. */
+    private fun LinearLayout.link(icon: Int, title: String, detail: String, tint: Int? = Theme.c.accent,
+                                  onClick: () -> Unit) {
         add(app.row {
             minimumHeight = dp(56)
-            add(app.icon(icon, Theme.c.accent), dp(22), dp(22), right = 16)
+            add(app.icon(icon).apply { imageTintList = tint?.let { ColorStateList.valueOf(it) } }, dp(22), dp(22), right = 16)
             add(app.column {
                 add(app.text(title, 15f, Theme.c.text, 700))
                 if (detail.isNotEmpty()) add(app.text(detail, 12.5f, Theme.c.muted, 400, 2), top = 4)
@@ -124,8 +127,8 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 if (app.premium.subscribed) link(R.drawable.ic_refresh, "Manage subscription", "Change or cancel it in Google Play") { app.premium.manage() }
             }
             else {
-                link(R.drawable.ic_game, "Go premium · ${app.premium.price}",
-                    "No banner, bass boost and stereo widener, unlimited game songs, continue without ads") { app.premium.buy() }
+                link(R.drawable.ic_crown_gold, "Go premium · ${app.premium.price}",
+                    "No banner, bass boost and stereo widener, unlimited game songs, continue without ads", tint = null) { app.premium.buy() }
                 link(R.drawable.ic_refresh, "Restore purchase", "If you bought premium before") { app.premium.restore(true) }
             }
         }

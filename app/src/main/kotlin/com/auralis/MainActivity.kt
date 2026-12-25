@@ -588,6 +588,13 @@ class MainActivity : Activity() {
     internal fun insetBottom() = bottomInset
 
     internal fun openGameFolder() = push(GameFolderScreen(this))
+
+    /** Lands on "Songs with game" from wherever the listener is, the full player or a menu included. */
+    internal fun showGameSongs() {
+        sheets.closeAll()
+        if (nowPlaying.isOpen) nowPlaying.close()
+        if (stack.lastOrNull() !is GameFolderScreen) openGameFolder()
+    }
     internal fun openGame(track: MusicTrack, chart: GameChart) = push(GamePlayScreen(this, track, chart))
 
     /** Leaves the game and lands on "Songs with game". */
