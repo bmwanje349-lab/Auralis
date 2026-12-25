@@ -139,7 +139,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
             number.text = if (current) "▶" else if (n > 0) "$n" else "·"
             number.setTextColor(if (current) Theme.c.accent else Theme.c.muted)
         } else {
-            Artwork.bind(art, track.uri, track.album, dp(50))
+            Artwork.bind(art, track.uri, track.uri.toString(), dp(50))
         }
         shade.visibility = if (current) VISIBLE else GONE
         bars.visibility = if (current) VISIBLE else GONE

@@ -514,7 +514,7 @@ internal class NowPlaying(private val app: MainActivity) {
             title.isSelected = true
             artist.text = if (entry.album.isBlank() || entry.album == "Unknown album") entry.artist
                 else "${entry.artist} · ${entry.album}"
-            Artwork.bind(art, entry.uri, entry.album, app.dp(360)) { bitmap ->
+            Artwork.bind(art, entry.uri, entry.uri.toString(), app.dp(360)) { bitmap ->
                 if (shownUri == entry.uri) {
                     val found = if (bitmap != null) CoverArt.accentOf(bitmap) else 0
                     paint(if (found != 0) found else Theme.c.accent)

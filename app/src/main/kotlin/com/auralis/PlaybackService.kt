@@ -273,6 +273,7 @@ class PlaybackService : Service() {
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Auralis:Playback").apply { setReferenceCounted(false) }
         createNotificationChannel()
         createMediaSession()
+        MetaEngine.addListener(coverFound)
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(noisyReceiver, noisyFilter)
@@ -2319,13 +2320,20 @@ class PlaybackService : Service() {
     @Volatile private var notificationArtUri: Uri? = null
     @Volatile private var notificationArt: Bitmap? = null
 
+    private val coverFound = object : MetaListener {
+        override fun onArtworkReady(uri: Uri) {
+            if (notificationArtUri == uri) loadNotificationArt(uri)
+        }
+    }
+
     private fun loadNotificationArt(uri: Uri) {
         notificationArtUri = uri
         notificationArt = null
         runCatching {
             artExecutor.execute {
-                val bitmap = CoverArt.load(this, uri, 512)
-                if (bitmap != null && notificationArtUri == uri) {
+                // A song with no cover of its own gets its sleeve here too, not a blank lock screen.
+                val bitmap = CoverArt.load(this, uri, 512) ?: PlaceholderCover.bitmap(uri.toString(), 512)
+                if (notificationArtUri == uri) {
                     notificationArt = bitmap
                     main.post {
                         currentEntry()?.takeIf { it.uri == uri }?.let { publishMetadata(it, bitmap) }
@@ -2388,6 +2396,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
+        MetaEngine.removeListener(coverFound)
         if (noisyReceiverRegistered) {
             runCatching { unregisterReceiver(noisyReceiver) }
             noisyReceiverRegistered = false

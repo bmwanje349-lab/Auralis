@@ -7,13 +7,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.TransitionDrawable
@@ -135,55 +133,123 @@ internal object CoverArt {
     }
 }
 
-/** Drawn when a song has no cover: a colour pair chosen from its name, with sound rings. */
-internal class PlaceholderCover(private val seed: String, private val note: Boolean = true) : Drawable() {
+/**
+ * Drawn when a song has no cover: a record in a printed company sleeve, as records without their own artwork were
+ * sold. Flat inks only; the colours are chosen from [seed], so a song keeps its sleeve everywhere it is shown.
+ */
+internal class PlaceholderCover(private val seed: String) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    /** The drawable's own alpha, so the rings and bars fade with the colours when a cover replaces it. */
+    private val box = RectF()
     private var fade = 255
-    private val shaderFor = android.graphics.Rect()
-    private val pairs = arrayOf(
-        intArrayOf(0xFFFF7A59.toInt(), 0xFF7A2E6E.toInt()), intArrayOf(0xFF8E7CFF.toInt(), 0xFF2A2475.toInt()),
-        intArrayOf(0xFF34C8C0.toInt(), 0xFF15496B.toInt()), intArrayOf(0xFFFF5C8D.toInt(), 0xFF5A1E5C.toInt()),
-        intArrayOf(0xFFFFB347.toInt(), 0xFF8A3B25.toInt()), intArrayOf(0xFF7BD66F.toInt(), 0xFF1D5552.toInt()),
-        intArrayOf(0xFF4CB3FF.toInt(), 0xFF2C2F86.toInt()), intArrayOf(0xFFC98BFF.toInt(), 0xFF45256B.toInt()))
 
     override fun draw(canvas: Canvas) {
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
-        val h0 = seed.hashCode() and 0x7FFFFFFF
-        val pair = pairs[h0 % pairs.size]
-        if (shaderFor != bounds) {
-            shaderFor.set(bounds)
-            paint.shader = LinearGradient(0f, 0f, w, h, pair[0], pair[1], Shader.TileMode.CLAMP)
-        }
-        canvas.drawRect(bounds, paint)
+        val ink = INKS[(seed.hashCode() and 0x7FFFFFFF) % INKS.size]
+        val sleeve = ink[0]
         val s = minOf(w, h)
-        val cx = bounds.left + w * (if (h0 / 8 % 2 == 0) 0.86f else 0.14f)
-        val cy = bounds.top + h * (if (h0 / 16 % 2 == 0) 0.88f else 0.12f)
-        line.strokeWidth = s * 0.018f
-        for (i in 1..5) {
-            line.color = Color.argb((58 - i * 8) * fade / 255, 255, 255, 255)
-            canvas.drawCircle(cx, cy, s * 0.2f * i, line)
+        val left = bounds.left + (w - s) / 2f
+        val top = bounds.top + (h - s) / 2f
+        val cx = left + s * 0.5f
+        val cy = top + s * 0.41f
+        val r = s * 0.31f
+        // Faded as one picture, so the layers never show through each other while a cover replaces it.
+        val layer = if (fade < 255) canvas.saveLayerAlpha(bounds.left.toFloat(), bounds.top.toFloat(),
+            bounds.right.toFloat(), bounds.bottom.toFloat(), fade) else -1
+
+        paint.style = Paint.Style.FILL
+        paint.color = sleeve
+        canvas.drawRect(bounds, paint)
+        paint.color = ink[1]
+        for ((y, height) in STRIPES) {
+            canvas.drawRect(bounds.left.toFloat(), top + s * y, bounds.right.toFloat(), top + s * (y + height), paint)
         }
-        if (note) {
-            // Five rounded level bars: the Auralis mark.
-            line.color = Color.argb(225 * fade / 255, 255, 255, 255)
-            line.strokeWidth = s * 0.052f
-            val heights = floatArrayOf(0.12f, 0.26f, 0.40f, 0.22f, 0.14f)
-            val x0 = bounds.exactCenterX() - s * 0.18f
-            for (i in heights.indices) {
-                val x = x0 + i * s * 0.09f
-                canvas.drawLine(x, bounds.exactCenterY() - s * heights[i] / 2f, x, bounds.exactCenterY() + s * heights[i] / 2f, line)
-            }
+
+        // The hole cut in the sleeve, its edge, and the record seen through it.
+        paint.color = Color.rgb(Color.red(sleeve) * 18 / 25, Color.green(sleeve) * 18 / 25, Color.blue(sleeve) * 18 / 25)
+        canvas.drawCircle(cx, cy, r + s * 0.012f, paint)
+        paint.color = VINYL
+        canvas.drawCircle(cx, cy, r, paint)
+
+        // Grooves. Small pictures get fewer, so they do not turn to grey mush.
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = maxOf(1f, s * 0.0016f)
+        val step = r * (if (s >= 400f) 0.028f else 0.09f)
+        var groove = r * 0.955f
+        var i = 0
+        while (groove > r * 0.47f) {
+            paint.color = if (i % 4 == 0) GROOVE_LIGHT else GROOVE
+            canvas.drawCircle(cx, cy, groove, paint)
+            groove -= step
+            i++
         }
+
+        // Light caught across the record.
+        paint.style = Paint.Style.FILL
+        val shine = r * 0.955f
+        box.set(cx - shine, cy - shine, cx + shine, cy + shine)
+        for (angle in SHINE_ANGLES) for ((spread, strength) in SHINE) {
+            paint.color = Color.argb(strength, 255, 245, 225)
+            canvas.drawArc(box, angle - spread, spread * 2f, true, paint)
+        }
+
+        val label = r * 0.43f
+        paint.color = ink[2]
+        canvas.drawCircle(cx, cy, label, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = s * 0.003f
+        paint.color = CREAM
+        canvas.drawCircle(cx, cy, label * 0.9f, paint)
+
+        // The Auralis mark printed on the label, and two lines where the title would be.
+        paint.style = Paint.Style.FILL
+        val markY = cy - label * 0.47f
+        for (bar in BARS.indices) {
+            val x = cx + (bar - 2) * s * 0.017f
+            val half = s * BARS[bar] * 0.425f
+            box.set(x - s * 0.00475f, markY - half, x + s * 0.00475f, markY + half)
+            canvas.drawRoundRect(box, s * 0.00475f, s * 0.00475f, paint)
+        }
+        for ((y, halfWidth) in LINES) {
+            box.set(cx - label * halfWidth, cy + label * y - s * 0.0035f, cx + label * halfWidth, cy + label * y + s * 0.0035f)
+            canvas.drawRoundRect(box, s * 0.0035f, s * 0.0035f, paint)
+        }
+        paint.color = sleeve
+        canvas.drawCircle(cx, cy, s * 0.013f, paint)
+
+        if (layer >= 0) canvas.restoreToCount(layer)
     }
 
-    override fun setAlpha(alpha: Int) { fade = alpha; paint.alpha = alpha; invalidateSelf() }
+    override fun setAlpha(alpha: Int) { fade = alpha; invalidateSelf() }
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.OPAQUE
+
+    companion object {
+        /** The sleeve as a picture, for places that take no drawable: the notification, lock screen and widget. */
+        fun bitmap(seed: String, px: Int): Bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also {
+            PlaceholderCover(seed).apply { setBounds(0, 0, px, px) }.draw(Canvas(it))
+        }
+
+        /** Sleeve, stripes, record label. */
+        private val INKS = arrayOf(
+            intArrayOf(0xFFC44832.toInt(), 0xFFF0E2C8.toInt(), 0xFFE2A63A.toInt()),
+            intArrayOf(0xFF235256.toInt(), 0xFFE8D6B2.toInt(), 0xFFD05C3E.toInt()),
+            intArrayOf(0xFFD69C34.toInt(), 0xFF342620.toInt(), 0xFFB23E2C.toInt()),
+            intArrayOf(0xFF283456.toInt(), 0xFFE2CDAA.toInt(), 0xFFC44E3A.toInt()),
+            intArrayOf(0xFFDED0B6.toInt(), 0xFFB2422E.toInt(), 0xFF265658.toInt()),
+            intArrayOf(0xFF5C6840.toInt(), 0xFFEADCBC.toInt(), 0xFFD88E36.toInt()))
+        private val VINYL = 0xFF141312.toInt()
+        private val GROOVE = 0xFF2E2B28.toInt()
+        private val GROOVE_LIGHT = 0xFF3A3632.toInt()
+        private val CREAM = 0xFFF0E6D0.toInt()
+        private val STRIPES = arrayOf(0.765f to 0.045f, 0.835f to 0.026f, 0.882f to 0.012f)
+        private val SHINE_ANGLES = floatArrayOf(-58f, 122f)
+        private val SHINE = arrayOf(20f to 10, 12f to 12, 5f to 14)
+        private val BARS = floatArrayOf(0.026f, 0.052f, 0.078f, 0.044f, 0.030f)
+        private val LINES = arrayOf(0.45f to 0.42f, 0.64f to 0.28f)
+    }
 }
 
 internal fun View.roundCorners(radiusDp: Int) {
@@ -492,7 +558,7 @@ internal object Artwork {
 
 internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
-    Artwork.bind(this, track?.uri, track?.album ?: "Auralis", dp(sizeDp))
+    Artwork.bind(this, track?.uri, track?.uri?.toString() ?: "Auralis", dp(sizeDp))
 }
 
 /** A playlist's picture, kept from the first of its songs that has one. */
