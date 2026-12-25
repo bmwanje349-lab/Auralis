@@ -324,7 +324,7 @@ internal fun MainActivity.volumeSheet() {
     sheets.show(onClose = { volumeListener = null; volumeChanged() }) { _ ->
         setPadding(dp(22), 0, dp(22), dp(18))
         val percent = text("", 30f, Theme.c.text, 800, 1)
-        // The colour is the only sign of how loud it is: green to 100, orange to 150, red past it. No warning text.
+        // The colour is the only sign of how loud it is: green melting into orange and then red. No warning text.
         fun showValue(value: Int) {
             percent.text = "$value%"
             percent.setTextColor(VolumeScale.colorAt(value))
@@ -335,8 +335,7 @@ internal fun MainActivity.volumeSheet() {
             setVolumePercent(v)
             showValue(v)
         }, onDone = { volumeChanged() })  // when the finger lifts, show where the phone volume really settled
-        slider.zoneEdges = intArrayOf(VolumeScale.FULL_PERCENT, VolumeScale.HALFWAY_PERCENT)
-        slider.zoneColor = { VolumeScale.colorAt(it) }
+        slider.blendColor = { VolumeScale.colorAt(it) }
         add(slider, top = 14)
         showValue(volumePercent())
         // The phone's buttons, its volume panel and other apps change the volume too: the slider follows them.

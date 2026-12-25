@@ -162,16 +162,11 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
         headerBox.add(app.text(parts.joinToString(" · "), 13f, Theme.c.muted, 500, 2).apply { gravity = Gravity.CENTER_HORIZONTAL },
             left = 24, right = 24, top = 8)
         if (songs.isEmpty()) {
-            val hint = when {
-                s is DetailSource.Playlist -> "Use the ⋮ menu on any song and choose “Add to playlist”."
-                s is DetailSource.Smart && s.list == SmartList.FAVOURITES -> "Tap the heart while a song plays to keep it here."
-                s is DetailSource.Smart && s.list == SmartList.WITH_LYRICS -> "Songs appear here as their lyrics are found."
-                else -> "Songs will appear here as you listen."
-            }
+            // An empty list says nothing more: no picture, no words. A playlist of the listener's own keeps its button.
             if (s is DetailSource.Playlist) {
-                headerBox.add(app.emptyState(null, "No songs yet", "",
-                    "Add songs") { app.addSongsTo(s.name) })
-            } else headerBox.add(app.emptyState(R.drawable.ic_note, "Nothing here yet", hint))
+                headerBox.add(app.pillButton("Add songs", R.drawable.ic_add, true) { app.addSongsTo(s.name) },
+                    WRAP, WRAP, top = 22).let { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
+            }
             return
         }
         headerBox.add(app.row {

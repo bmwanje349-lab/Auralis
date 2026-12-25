@@ -3,8 +3,10 @@ package com.auralis
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -67,6 +69,8 @@ internal class SliderView(
     context: Context, private val min: Int, private val max: Int, initial: Int,
     private val onChange: (Int) -> Unit, private val onDone: () -> Unit = {}
 ) : View(context) {
+    private companion object { const val BLEND_STOPS = 33 }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -78,27 +82,54 @@ internal class SliderView(
     var value = initial.coerceIn(min, max)
         set(v) { field = v.coerceIn(min, max); invalidate() }
 
-    /** Values that get a tick on the track and start a new stretch of it. Only used together with [zoneColor]. */
-    var zoneEdges: IntArray = IntArray(0)
-        set(v) { field = v; invalidate() }
-
     /**
-     * The colour of the stretch that ends at a value. When set, the filled part of the track is drawn stretch by
-     * stretch, each in its own colour, and the knob takes the colour of where it is. Only for ranges from zero up.
+     * The colour at each value. When set, the track is one thick band whose colours melt into each other, pale ahead
+     * of the knob and full behind it, with no marks on it. Only for ranges from zero up.
      */
-    var zoneColor: ((Int) -> Int)? = null
-        set(v) { field = v; invalidate() }
+    var blendColor: ((Int) -> Int)? = null
+        set(v) { field = v; shader = null; invalidate() }
+    private var shader: LinearGradient? = null
+    private var shaderWidth = 0
+
+    private fun drawBlend(canvas: Canvas, color: (Int) -> Int) {
+        val y = height / 2f
+        val half = dpf(7f)
+        val from = xOf(min)
+        val to = xOf(max)
+        if (shader == null || shaderWidth != width) {
+            val colors = IntArray(BLEND_STOPS) { color(min + (max - min) * it / (BLEND_STOPS - 1)) }
+            shader = LinearGradient(from, 0f, to, 0f, colors, null, Shader.TileMode.CLAMP)
+            shaderWidth = width
+        }
+        val x = xOf(value)
+        paint.shader = shader
+        paint.color = -1
+        paint.alpha = if (isEnabled) 56 else 30
+        canvas.drawRoundRect(from - half, y - half, to + half, y + half, half, half, paint)
+        paint.alpha = if (isEnabled) 255 else 90
+        canvas.drawRoundRect(from - half, y - half, x + half, y + half, half, half, paint)
+        paint.shader = null
+        // A white knob rimmed in the colour it stands on.
+        paint.color = if (isEnabled) color(value) else Theme.c.muted
+        canvas.drawCircle(x, y, if (dragging) dpf(12.5f) else dpf(11f), paint)
+        paint.color = -1
+        canvas.drawCircle(x, y, if (dragging) dpf(9f) else dpf(7.5f), paint)
+    }
 
     init { isFocusable = true }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(40))
 
     private fun xOf(v: Int): Float {
-        val pad = dpf(11f)
+        val pad = dpf(if (blendColor != null) 13f else 11f)
         return pad + (width - pad * 2) * (v - min) / (max - min).toFloat()
     }
 
     override fun onDraw(canvas: Canvas) {
+        blendColor?.let {
+            drawBlend(canvas, it)
+            return
+        }
         val y = height / 2f
         val track = dpf(5f)
         paint.color = Theme.c.line
@@ -106,29 +137,7 @@ internal class SliderView(
         paint.color = if (isEnabled) Theme.c.accent else Theme.c.muted
         val origin = if (min < 0 && max > 0) xOf(0) else xOf(min)
         val x = xOf(value)
-        val zones = zoneColor
-        if (zones != null) {
-            fun colorOf(v: Int) = if (isEnabled) zones(v) else Theme.c.muted
-            if (value > min) {
-                // Each stretch is coloured by where it ends, so 100 to 150 is orange and 150 and up is red.
-                val stops = zoneEdges.filter { it > min && it < value }.sorted() + value
-                var from = min
-                paint.color = colorOf(stops[0])
-                canvas.drawCircle(xOf(min), y, track / 2, paint)
-                for (to in stops) {
-                    paint.color = colorOf(to)
-                    canvas.drawRect(xOf(from), y - track / 2, xOf(to), y + track / 2, paint)
-                    from = to
-                }
-            }
-            paint.color = Theme.c.muted
-            for (edge in zoneEdges) if (edge > min && edge < max) {
-                canvas.drawRect(xOf(edge) - dpf(1f), y - dpf(8f), xOf(edge) + dpf(1f), y + dpf(8f), paint)
-            }
-            paint.color = colorOf(value)
-        } else {
-            canvas.drawRoundRect(minOf(origin, x) - track / 2, y - track / 2, maxOf(origin, x) + track / 2, y + track / 2, track, track, paint)
-        }
+        canvas.drawRoundRect(minOf(origin, x) - track / 2, y - track / 2, maxOf(origin, x) + track / 2, y + track / 2, track, track, paint)
         if (min < 0 && max > 0) {
             paint.color = Theme.c.muted
             canvas.drawCircle(origin, y, dpf(2.5f), paint)
@@ -138,7 +147,7 @@ internal class SliderView(
     }
 
     private fun move(x: Float) {
-        val pad = dpf(11f)
+        val pad = dpf(if (blendColor != null) 13f else 11f)
         var v = (min + (x - pad) / (width - pad * 2) * (max - min)).roundToInt().coerceIn(min, max)
         if (min < 0 && max > 0 && abs(v) <= (max - min) / 40) v = 0
         if (v != value) {

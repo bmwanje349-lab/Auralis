@@ -77,12 +77,9 @@ internal class GameFolderScreen(app: MainActivity) : Screen(app), GameQueue.List
         val parts = ArrayList<String>()
         if (songs.isNotEmpty()) parts.add(songCount(songs.size) + " ready to play")
         if (pending.isNotEmpty()) parts.add(pending.size.toString() + " being made")
-        headerBox.add(app.text(if (parts.isEmpty()) "No games yet" else parts.joinToString(" · "),
-            13f, Theme.c.muted, 500, 2).apply { gravity = Gravity.CENTER_HORIZONTAL }, left = 24, right = 24, top = 8)
-
-        if (songs.isEmpty() && pending.isEmpty()) {
-            headerBox.add(app.text("Open a song and tap “Make this song a game”.", 13f, Theme.c.muted, 400)
-                .apply { gravity = Gravity.CENTER_HORIZONTAL }, left = 32, right = 32, top = 18, bottom = 18)
+        if (parts.isNotEmpty()) {
+            headerBox.add(app.text(parts.joinToString(" · "), 13f, Theme.c.muted, 500, 2)
+                .apply { gravity = Gravity.CENTER_HORIZONTAL }, left = 24, right = 24, top = 8)
         }
         if (pending.isNotEmpty()) {
             headerBox.add(app.sectionTitle("Being made"))

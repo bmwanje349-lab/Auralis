@@ -84,10 +84,16 @@ class VolumeScaleTest {
         assertEquals(0f, VolumeScale.steppedBoostDb(boost, false, 15), 0f)
     }
 
-    @Test fun theVolumeIsGreenUpToOneHundredOrangeUpToOneFiftyAndRedPastIt() {
-        for (p in 0..100) assertEquals(VolumeScale.SAFE_COLOR, VolumeScale.colorAt(p))
-        for (p in 101..150) assertEquals(VolumeScale.BOOST_COLOR, VolumeScale.colorAt(p))
-        for (p in 151..200) assertEquals(VolumeScale.LOUD_COLOR, VolumeScale.colorAt(p))
+    @Test fun theVolumeColourMeltsFromGreenThroughOrangeToRed() {
+        for (p in 0..75) assertEquals(VolumeScale.SAFE_COLOR, VolumeScale.colorAt(p))
+        assertEquals(VolumeScale.BOOST_COLOR, VolumeScale.colorAt(125))
+        for (p in 175..200) assertEquals(VolumeScale.LOUD_COLOR, VolumeScale.colorAt(p))
+        // No step anywhere: neighbouring percents are all but the same colour.
+        for (p in 1..200) for (shift in intArrayOf(16, 8, 0)) {
+            val before = (VolumeScale.colorAt(p - 1) shr shift) and 0xFF
+            val here = (VolumeScale.colorAt(p) shr shift) and 0xFF
+            assertTrue(Math.abs(here - before) <= 5)
+        }
     }
 
     @Test fun theThreeColoursAreDifferent() {

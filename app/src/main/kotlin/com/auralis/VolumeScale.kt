@@ -30,11 +30,26 @@ internal object VolumeScale {
     /** Colour past 150 percent, up to 200: the loudest stretch. The colour is the only warning; no message is shown. */
     val LOUD_COLOR: Int = 0xFFFF453A.toInt()
 
-    /** The colour of [percent] on the scale: green up to 100, orange up to 150 and red past 150. */
+    /** Where the colours are pure; between two of these places one melts into the next. */
+    private const val GREEN_UNTIL = 75
+    private const val ORANGE_AT = 125
+    private const val RED_FROM = 175
+
+    /** The colour of [percent] on the scale: green, melting into orange above the phone's volume and then into red. */
     fun colorAt(percent: Int): Int = when {
-        percent > HALFWAY_PERCENT -> LOUD_COLOR
-        percent > FULL_PERCENT -> BOOST_COLOR
-        else -> SAFE_COLOR
+        percent <= GREEN_UNTIL -> SAFE_COLOR
+        percent <= ORANGE_AT -> mix(SAFE_COLOR, BOOST_COLOR, (percent - GREEN_UNTIL) / (ORANGE_AT - GREEN_UNTIL).toFloat())
+        percent < RED_FROM -> mix(BOOST_COLOR, LOUD_COLOR, (percent - ORANGE_AT) / (RED_FROM - ORANGE_AT).toFloat())
+        else -> LOUD_COLOR
+    }
+
+    private fun mix(from: Int, to: Int, t: Float): Int {
+        fun channel(shift: Int): Int {
+            val a = (from ushr shift) and 0xFF
+            val b = (to ushr shift) and 0xFF
+            return (a + (b - a) * t).roundToInt() shl shift
+        }
+        return (0xFF shl 24) or channel(16) or channel(8) or channel(0)
     }
 
     private const val FIRST_STRETCH_PERCENT = (HALFWAY_PERCENT - FULL_PERCENT).toFloat()
