@@ -1,11 +1,45 @@
 package com.auralis
 
+import android.widget.ImageView
+import android.widget.FrameLayout
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
+
+/** One picture card for each app theme. */
+internal fun MainActivity.themeCards(): View = row {
+    Theme.styleNames.forEachIndexed { i, name ->
+        val chosen = prefs.style == i
+        val picture = FrameLayout(context).apply {
+            clipToOutline = true
+            background = when (i) {
+                0 -> gradient(Theme.swatch(prefs.accent), Theme.partner(prefs.accent), 14)
+                else -> box(0xFF101010.toInt(), 14)
+            }
+            fun layer(res: Int, scale: ImageView.ScaleType, inset: Int) = addView(ImageView(context).apply {
+                scaleType = scale
+                setImageBitmap(Art.get(context, res))
+                setPadding(dp(inset), dp(inset), dp(inset), dp(inset))
+            }, FrameLayout.LayoutParams(MATCH, MATCH))
+            when (i) {
+                1 -> { layer(R.drawable.bg_aurum, ImageView.ScaleType.CENTER_CROP, 0); layer(R.drawable.vinyl, ImageView.ScaleType.FIT_CENTER, 9); layer(R.drawable.knob_brass, ImageView.ScaleType.FIT_CENTER, 26) }
+                2 -> { layer(R.drawable.bg_deck, ImageView.ScaleType.CENTER_CROP, 0); layer(R.drawable.cassette_shell, ImageView.ScaleType.FIT_CENTER, 7) }
+                3 -> layer(R.drawable.bg_aurora, ImageView.ScaleType.CENTER_CROP, 0)
+                else -> {}
+            }
+            foreground = box(0, 14, if (chosen) Theme.c.accent else Theme.c.line)
+        }
+        add(column {
+            add(picture, MATCH, dp(96))
+            add(text(name, 12.5f, if (chosen) Theme.c.accent else Theme.c.muted, if (chosen) 780 else 600, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }, top = 7)
+            contentDescription = "$name theme"
+            pressable(null, 14) { if (prefs.style != i) { prefs.style = i; restyle() } }
+        }, 0, WRAP, 1f, left = 3, right = 3)
+    }
+}
 
 /** Theme and colour choices for Settings. */
 internal fun MainActivity.themeChips(): View {
@@ -111,10 +145,8 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         val prefs = app.prefs
 
         section("Look") {
-            label("App theme", "Aurum: brass and vinyl. Cassette: a retro tape deck. Aurora: glass over northern lights")
-            add(app.strip(0, 8, Theme.styleNames.mapIndexed { i, name ->
-                app.chip(name, prefs.style == i) { if (prefs.style != i) { prefs.style = i; app.restyle() } }
-            }), top = 10, bottom = 12)
+            label("App theme", "Aurum is a walnut turntable, Cassette a tape deck, Aurora the northern lights")
+            add(app.themeCards(), top = 12, bottom = 12)
             if (prefs.style == 0) {
                 label("Brightness")
                 add(app.themeChips(), top = 10)

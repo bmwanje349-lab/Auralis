@@ -143,6 +143,17 @@ open "mini:3";      shot 21-dark-home 7
 open "play:6";      shot 22-dark-now-playing 9
 open "sound:0";     shot 23-dark-equalizer 6
 
+# The painted app themes.
+for style in 1 2 3; do
+  prefs 0 0 ug
+  adb shell "run-as $PKG sed -i 's#</map>#<int name=\"style\" value=\"$style\" /></map>#' shared_prefs/auralis.prefs.xml"
+  open "play:0";      shot 4$style-a-player 9
+  open "mini:1";      shot 4$style-b-home 7
+  open "library:0";   shot 4$style-c-songs 6
+  open "settings";    shot 4$style-d-settings 5
+done
+prefs 0 0 ug
+
 # Playback must really be moving, and nothing may have crashed.
 open "play:0"; sleep 8
 adb shell dumpsys media_session | grep -E "state=PlaybackState" > "$OUT/state-a.txt" || true

@@ -450,28 +450,6 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.raised, 19), 19) { showTab(i) }
             }
         }
-        if (Theme.aurum) chipViews.forEachIndexed { i, chip ->
-            // Underlined brass tabs in place of pills.
-            val on = i == tab
-            chip.setTextColor(if (on) Theme.c.accent else Theme.c.muted)
-            val bar = android.graphics.drawable.LayerDrawable(arrayOf(app.box(if (on) Theme.c.accent else 0, 2)))
-            bar.setLayerInset(0, app.dp(12), app.dp(35), app.dp(12), 0)
-            chip.pressable(bar, 4) { showTab(i) }
-        }
-        if (Theme.tape) chipViews.forEachIndexed { i, chip ->
-            // Tabs are deck keys: the chosen one stays pushed down.
-            val on = i == tab
-            chip.setTextColor(if (on) Theme.c.onAccent else Theme.c.text)
-            chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.surface, 4, Theme.c.line), 4) { showTab(i) }
-            chip.animate().translationY(if (on) app.dpf(4f) else 0f).setDuration(160).start()
-        }
-        if (Theme.aurora) {
-            (chips.parent as? View)?.let { if (it.background !is AuroraDrawable) it.background = AuroraDrawable() }
-            chipViews.forEachIndexed { i, chip ->
-                val s = if (i == tab) 1.12f else 0.94f
-                chip.animate().scaleX(s).scaleY(s).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
-            }
-        }
         val strip = chipStrip ?: return
         strip.post {
             val x = (chipViews[tab].left - app.dp(40)).coerceAtLeast(0)

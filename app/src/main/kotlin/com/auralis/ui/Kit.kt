@@ -45,25 +45,19 @@ internal object Theme {
     val styleNames = arrayOf("Auralis", "Aurum", "Cassette", "Aurora")
     var aurum = false
         private set
-    private val gold = Palette(false, 0xFF0E0B08.toInt(), 0xFF19140E.toInt(), 0xFF262017.toInt(), 0xFF6B5630.toInt(),
-        0xFFF6EBD3.toInt(), 0xFFB3A383.toInt(), 0xFFE2B65C.toInt(), 0xFFA8742A.toInt(), 0xFF1A1206.toInt())
+    private val gold = Palette(false, 0xFF100A06.toInt(), 0xFF22170E.toInt(), 0xFF332314.toInt(), 0xFF4A361F.toInt(),
+        0xFFF7EEDC.toInt(), 0xFFB9A88B.toInt(), 0xFFDDB366.toInt(), 0xFFB07C32.toInt(), 0xFF2A1B06.toInt())
     var tape = false
         private set
-    private val deck = Palette(true, 0xFFF1E7D3.toInt(), 0xFFFBF5E8.toInt(), 0xFFE8DABF.toInt(), 0xFF2B2622.toInt(),
-        0xFF2B2622.toInt(), 0xFF6F6353.toInt(), 0xFFC93F17.toInt(), 0xFF1F7A74.toInt(), Color.WHITE)
-    private val tapeIcons = mapOf(R.drawable.ic_play to R.drawable.ic_cs_play, R.drawable.ic_pause to R.drawable.ic_cs_pause, R.drawable.ic_next to R.drawable.ic_cs_next, R.drawable.ic_previous to R.drawable.ic_cs_previous, R.drawable.ic_home to R.drawable.ic_cs_home, R.drawable.ic_library to R.drawable.ic_cs_library, R.drawable.ic_search to R.drawable.ic_cs_search, R.drawable.ic_settings to R.drawable.ic_cs_settings, R.drawable.ic_heart to R.drawable.ic_cs_heart, R.drawable.ic_back to R.drawable.ic_cs_back)
+    private val deck = Palette(false, 0xFF161719.toInt(), 0xFF222428.toInt(), 0xFF303338.toInt(), 0xFF3D4046.toInt(),
+        0xFFF3EDE0.toInt(), 0xFFA9A59C.toInt(), 0xFFEE9440.toInt(), 0xFFC4552B.toInt(), 0xFF1B1D20.toInt())
     var aurora = false
         private set
-    private val north = Palette(false, 0xFF060A1C.toInt(), 0x2EFFFFFF, 0x3DFFFFFF, 0x38FFFFFF,
-        0xFFF2F6FF.toInt(), 0xFFAEB9DA.toInt(), 0xFF5CF2C4.toInt(), 0xFF9B7CFF.toInt(), 0xFF04121A.toInt())
-    private val northIcons = mapOf(R.drawable.ic_play to R.drawable.ic_ar_play, R.drawable.ic_pause to R.drawable.ic_ar_pause, R.drawable.ic_next to R.drawable.ic_ar_next, R.drawable.ic_previous to R.drawable.ic_ar_previous, R.drawable.ic_home to R.drawable.ic_ar_home, R.drawable.ic_library to R.drawable.ic_ar_library, R.drawable.ic_search to R.drawable.ic_ar_search, R.drawable.ic_settings to R.drawable.ic_ar_settings, R.drawable.ic_heart to R.drawable.ic_ar_heart, R.drawable.ic_back to R.drawable.ic_ar_back)
-    private val goldIcons = mapOf(
-        R.drawable.ic_play to R.drawable.ic_au_play, R.drawable.ic_pause to R.drawable.ic_au_pause,
-        R.drawable.ic_next to R.drawable.ic_au_next, R.drawable.ic_previous to R.drawable.ic_au_previous,
-        R.drawable.ic_home to R.drawable.ic_au_home, R.drawable.ic_library to R.drawable.ic_au_library,
-        R.drawable.ic_search to R.drawable.ic_au_search, R.drawable.ic_settings to R.drawable.ic_au_settings,
-        R.drawable.ic_heart to R.drawable.ic_au_heart, R.drawable.ic_back to R.drawable.ic_au_back)
-    fun icon(res: Int): Int = if (aurum) goldIcons[res] ?: res else if (tape) tapeIcons[res] ?: res else if (aurora) northIcons[res] ?: res else res
+    private val north = Palette(false, 0xFF04101C.toInt(), 0xFF0F1E31.toInt(), 0xFF1A2C45.toInt(), 0xFF263A57.toInt(),
+        0xFFF1F7FF.toInt(), 0xFFA3B4CF.toInt(), 0xFF63EBC0.toInt(), 0xFF6F8CFF.toInt(), 0xFF052019.toInt())
+    val painted: Boolean get() = aurum || tape || aurora
+    private var serifFace: Typeface? = null
+    private var labelFace: Typeface? = null
 
     var c = palette(LIGHT, 0)
         private set
@@ -106,6 +100,10 @@ internal object Theme {
             regularFace = face(context, 470)
             mediumFace = face(context, 600)
             boldFace = face(context, 780)
+            serifFace = runCatching {
+                Typeface.Builder(context.assets, "fonts/playfair.ttf").setFontVariationSettings("'wght' 650").build()
+            }.getOrNull()
+            labelFace = runCatching { Typeface.createFromAsset(context.assets, "fonts/barlow.ttf") }.getOrNull()
         }
     }
 
@@ -114,8 +112,8 @@ internal object Theme {
     }.getOrNull() ?: Typeface.DEFAULT
 
     fun font(weight: Int): Typeface = when {
-        tape && weight >= 700 -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        aurum && weight >= 700 -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        tape && weight >= 700 -> labelFace
+        aurum && weight >= 700 -> serifFace
         weight >= 700 -> boldFace
         weight >= 550 -> mediumFace
         else -> regularFace
@@ -136,14 +134,14 @@ internal fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
 
 internal fun Context.box(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
     setColor(color)
-    cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else if (Theme.tape) radiusDp.coerceAtMost(8) else if (Theme.aurora) radiusDp * 2 else radiusDp).toFloat()
-    if (stroke != null) setStroke(dp(if (Theme.tape) 2 else 1), stroke)
+    cornerRadius = dp(if (Theme.aurum) radiusDp * 2 / 3 else if (Theme.tape) radiusDp * 3 / 4 else radiusDp).toFloat()
+    if (stroke != null) setStroke(dp(1), stroke)
 }
 
 internal fun Context.gradient(from: Int, to: Int, radiusDp: Int,
                               direction: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR) =
     GradientDrawable(direction, intArrayOf(from, to)).apply {
-        cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else radiusDp).toFloat()
+        cornerRadius = dp(if (Theme.aurum) radiusDp * 2 / 3 else radiusDp).toFloat()
     }
 
 /** Gives a view a touch ripple on top of an optional background. */
@@ -188,7 +186,7 @@ internal fun LinearLayout.space(weight: Float = 1f) = addView(View(context), Lin
     if (orientation == LinearLayout.HORIZONTAL) 0 else 1, if (orientation == LinearLayout.HORIZONTAL) 1 else 0, weight))
 
 internal fun Context.icon(res: Int, tint: Int = Theme.c.text): ImageView = ImageView(this).apply {
-    setImageResource(Theme.icon(res))
+    setImageResource(res)
     imageTintList = ColorStateList.valueOf(tint)
     scaleType = ImageView.ScaleType.FIT_CENTER
 }

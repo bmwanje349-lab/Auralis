@@ -400,45 +400,6 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
     private val check: ImageView
     val more: ImageView
 
-    private val plate = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val round = object : android.view.ViewOutlineProvider() {
-        override fun getOutline(view: View, outline: android.graphics.Outline) = outline.setOval(0, 0, view.width, view.height)
-    }
-
-    /** Aurum: each song sits on a brass-edged plate with a round cover. */
-    override fun dispatchDraw(canvas: Canvas) {
-        if (Theme.aurum) {
-            if (art.outlineProvider !== round) { art.outlineProvider = round; art.clipToOutline = true }
-            val x = dpf(10f); val y = dpf(3f); val r = dpf(6f)
-            plate.style = android.graphics.Paint.Style.FILL; plate.color = Theme.c.surface
-            canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
-            plate.style = android.graphics.Paint.Style.STROKE; plate.strokeWidth = dpf(1f); plate.color = Theme.c.line
-            canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
-        }
-        if (Theme.tape) {
-            // A tape spine: outlined label with a coloured end.
-            val x = dpf(10f); val y = dpf(3f)
-            plate.style = android.graphics.Paint.Style.FILL; plate.color = Theme.c.surface
-            canvas.drawRect(x, y, width - x, height - y, plate)
-            plate.color = if ((title.text.hashCode() and 1) == 0) Theme.c.accent else Theme.c.accent2
-            canvas.drawRect(x, y, x + dpf(7f), height - y, plate)
-            plate.style = android.graphics.Paint.Style.STROKE; plate.strokeWidth = dpf(1.5f); plate.color = Theme.c.line
-            canvas.drawRect(x, y, width - x, height - y, plate)
-        }
-        if (Theme.aurora) {
-            if (art.outlineProvider !== round) { art.outlineProvider = round; art.clipToOutline = true }
-            val x = dpf(10f); val y = dpf(3f); val r = height / 2f
-            plate.style = android.graphics.Paint.Style.FILL; plate.color = Theme.c.surface
-            canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
-        }
-        super.dispatchDraw(canvas)
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (Theme.aurora) { scaleX = 0.86f; scaleY = 0.86f; alpha = 0f; animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(260).start() }
-        if (Theme.tape) { rotationX = -50f; alpha = 0.2f; animate().rotationX(0f).alpha(1f).setDuration(220).start() }
-    }
 
     init {
         orientation = HORIZONTAL

@@ -127,8 +127,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
-                add(app.text("MBS Player", 30f, if (Theme.aurum || Theme.tape || Theme.aurora) Theme.c.accent else Theme.c.text, 760))
-                if (Theme.aurum) add(View(app).apply { setBackgroundColor(Theme.c.accent) }, dp(72), dp(2), top = 8)
+                add(app.text("MBS Player", 30f, if (Theme.painted) Theme.c.accent else Theme.c.text, 760))
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
         })
@@ -163,31 +162,12 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             add(liked, 0, app.dp(112), 1f, right = 5)
             add(tile(SmartList.MOST_PLAYED, "Most played", "Your top songs"), 0, app.dp(112), 1f, left = 5, right = 5)
             add(tile(SmartList.RECENTLY_ADDED, "Just added", "Newest first"), 0, app.dp(112), 1f, left = 5)
-            // Aurum stacks the three collections as wide plates.
-            if (Theme.aurum) {
-                orientation = LinearLayout.VERTICAL
-                for (i in 0 until childCount) getChildAt(i).layoutParams = LinearLayout.LayoutParams(MATCH, app.dp(92)).apply { topMargin = app.dp(if (i == 0) 0 else 10) }
-            }
         }, left = 20, right = 20, top = 10)
 
         recentBox = app.column().also {
             body.add(it)
             fillRecent(PlayHistory.recentTracks(app, data).take(12), recentAt)
         }
-
-        // Cassette leads with what you last played, and its three tiles drop into place.
-        val recent = recentBox
-        if (Theme.tape && recent != null) {
-            body.removeView(recent); body.addView(recent, 2)
-            val tiles = favouritesLabel?.parent?.parent as? LinearLayout
-            if (tiles != null) for (i in 0 until tiles.childCount) tiles.getChildAt(i).apply {
-                translationY = -app.dpf(40f); alpha = 0f; rotation = -5f
-                animate().translationY(0f).alpha(1f).rotation(0f).setStartDelay(90L * i).setDuration(320)
-                    .setInterpolator(android.view.animation.OvershootInterpolator()).start()
-            }
-        }
-
-        if (Theme.aurora) (body.parent as? View)?.background = AuroraDrawable()
 
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
         if (albums.isNotEmpty()) {
@@ -204,19 +184,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         artistStrip = app.strip(20, 14, artists.map { g ->
             app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true, songs = g.tracks) { app.openGroup(g, GroupKind.ARTIST) }
         }).also { body.add(it); keepAcross(it, artistsAt) }
-        // Aurora opens on a ring of artists, straight under the search box.
-        val ring = artistStrip
-        if (Theme.aurora && ring != null) {
-            val at = body.indexOfChild(ring) - 1
-            val label = body.getChildAt(at)
-            body.removeView(label); body.removeView(ring); body.addView(label, 2); body.addView(ring, 3)
-        }
-        // Aurum puts artists ahead of albums.
-        val albumRow = albumStrip
-        if (Theme.aurum && albumRow != null) {
-            val at = body.indexOfChild(albumRow) - 1
-            repeat(2) { i -> val v = body.getChildAt(body.childCount - 2 + i); body.removeView(v); body.addView(v, at + i) }
-        }
     }
 
     private fun favouriteCount(data: LibraryData) = app.playlists.favourites().count { it in data.byId }

@@ -164,8 +164,8 @@ internal class NowPlaying(private val app: MainActivity) {
             add(app.iconButton(R.drawable.ic_more, "More options") { more() }, dp(48), dp(48))
         })
 
-        art = (if (Theme.aurum) VinylView(app) else if (Theme.tape) CassetteView(app) else if (Theme.aurora) OrbitView(app) else ImageView(app)).apply {
-            if (!Theme.aurum && !Theme.tape && !Theme.aurora) roundCorners(26)
+        art = (if (Theme.aurum) VinylView(app) else if (Theme.tape) CassetteView(app) else if (Theme.aurora) GlowCoverView(app) else ImageView(app)).apply {
+            if (!Theme.painted) roundCorners(26)
             elevation = app.dpf(18f)
             contentDescription = "Album cover"
         }
@@ -373,33 +373,11 @@ internal class NowPlaying(private val app: MainActivity) {
             addView(timerButton, FrameLayout.LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER_HORIZONTAL))
             addView(timerLabel, FrameLayout.LayoutParams(app.dp(48), WRAP, Gravity.BOTTOM))
         }
-        if (Theme.aurum) {
-            // Aurum layout: heart on the left, centred titles, transport in a brass-edged console.
-            val names = heart.parent as LinearLayout
-            names.removeView(heart); names.addView(heart, 0)
-            title.gravity = Gravity.CENTER_HORIZONTAL; artist.gravity = Gravity.CENTER_HORIZONTAL
-            val from = column.indexOfChild(seek)
-            val console = app.column { setPadding(0, dp(8), 0, dp(10)); background = app.box(Theme.c.surface, 30, Theme.c.line) }
-            repeat(3) { val v = column.getChildAt(from); column.removeViewAt(from); console.addView(v) }
-            column.addView(console, from, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(app.dp(12), app.dp(8), app.dp(12), app.dp(4)) })
-        }
-        if (Theme.tape) {
-            // Cassette layout: the keys sit right under the deck, the song card follows.
-            val keys = play.parent as LinearLayout
-            column.removeView(keys)
-            keys.background = app.box(Theme.c.raised, 8, Theme.c.line)
-            keys.setPadding(0, app.dp(6), 0, app.dp(6))
-            column.addView(keys, column.indexOfChild(stage) + 1, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(app.dp(14), 0, app.dp(14), app.dp(10)) })
-        }
-        if (Theme.aurora) {
-            // Aurora layout: the song is named above its orbit, the keys float in a glass pill.
-            column.background = AuroraDrawable()
-            val names = heart.parent as LinearLayout
-            column.removeView(names); column.addView(names, 1)
-            val keys = play.parent as LinearLayout
-            keys.background = app.box(Theme.c.surface, 36, Theme.c.line)
-            keys.setPadding(0, app.dp(4), 0, app.dp(4))
-            (keys.layoutParams as LinearLayout.LayoutParams).setMargins(app.dp(12), app.dp(6), app.dp(12), app.dp(6))
+        if (Theme.painted) {
+            view.background = Art.backdrop(app)
+            seek.color = Theme.c.accent
+            spectrum.color = Theme.c.accent
+            dressPlay()
         }
         column.add(app.row {
             add(timerBox, dp(48), dp(54))
@@ -553,9 +531,20 @@ internal class NowPlaying(private val app: MainActivity) {
         ))
     }
 
+    /** The painted themes' play button is a solid object, not a coloured circle. */
+    private fun dressPlay() {
+        play.pressable(Art.playFace(app), 38) { app.togglePlayback() }
+        play.outlineProvider = null
+        play.tint(Theme.c.onAccent)
+    }
+
     /** Colours the page from the cover. */
     private fun paint(color: Int) {
         tint = color
+        if (Theme.painted) {
+            (art as? ThemedCover)?.glow = color
+            return
+        }
         val strength = if (Theme.c.light) 0.34f else 0.46f
         view.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(blend(Theme.c.bg, color, strength), blend(Theme.c.bg, color, strength * 0.34f), Theme.c.bg))
@@ -597,10 +586,8 @@ internal class NowPlaying(private val app: MainActivity) {
         source.text = "${service.currentQueueIndex() + 1} of ${service.queueSize()}" +
             if (service.isShuffleEnabled()) " · shuffled" else ""
         val playing = service.isPlaying()
-        (art as? VinylView)?.spinning = playing
-        (art as? CassetteView)?.spinning = playing
-        (art as? OrbitView)?.spinning = playing
-        play.setImageResource(com.auralis.Theme.icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
+        (art as? ThemedCover)?.spinning = playing
+        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         play.contentDescription = if (playing) "Pause" else "Play"
         shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
         shuffle.alpha = if (service.isShuffleEnabled()) 1f else 0.62f
@@ -612,7 +599,7 @@ internal class NowPlaying(private val app: MainActivity) {
         val id = service.currentMediaId()
         heart.visibility = if (id >= 0L) View.VISIBLE else View.INVISIBLE
         val liked = id >= 0L && app.playlists.isFavourite(id)
-        heart.setImageResource(com.auralis.Theme.icon(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart))
+        heart.setImageResource(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
         heart.tint(if (liked) Theme.c.accent else Theme.c.text)
         updateGameChip()
         val speed = service.playbackSpeed()
@@ -634,6 +621,11 @@ internal class NowPlaying(private val app: MainActivity) {
             position.show(formatTime(at))
         }
         duration.show(if (total > 0L) formatTime(total) else "--:--")
+        (art as? ThemedCover)?.let {
+            it.progress = seek.progress
+            val name = title.text.toString(); val by = artist.text.toString()
+            if (it.songTitle != name || it.songArtist != by) it.label(name, by)
+        }
         val remaining = service.sleepTimerRemainingMs()
         val sleeping = remaining > 0L || service.sleepsAtEndOfTrack()
         timerLabel.show(when {

@@ -237,7 +237,7 @@ class MainActivity : Activity() {
 
     private fun buildWindow() {
         root = FrameLayout(this).apply {
-            setBackgroundColor(Theme.c.bg)
+            background = Art.backdrop(context, 0x66000000) ?: android.graphics.drawable.ColorDrawable(Theme.c.bg)
             // Somewhere for the focus to go when typing is over, see stopTyping().
             isFocusableInTouchMode = true
         }
@@ -612,7 +612,8 @@ class MainActivity : Activity() {
         if (immersive == on) return
         immersive = on
         divider.visibility = if (on) View.GONE else View.VISIBLE
-        root.setBackgroundColor(if (on) Color.BLACK else Theme.c.bg)
+        root.background = if (on) android.graphics.drawable.ColorDrawable(Color.BLACK)
+            else Art.backdrop(this, 0x66000000) ?: android.graphics.drawable.ColorDrawable(Theme.c.bg)
         styleSystemBars(on)
         lastInsets?.let { readInsets(it) }
         applyScreenOn()
