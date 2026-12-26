@@ -233,7 +233,7 @@ internal class GameScores(context: Context) {
     fun bought(s: GameSkin) = s.price == 0 || p.getBoolean("skin_" + s.name, false)
     /** Spends the coins and keeps the skin for good; false when there are not enough. */
     fun buy(s: GameSkin): Boolean {
-        if (coins < s.price) return false
+        if (s.price < 0 || coins < s.price) return false
         p.edit().putInt("coins", coins - s.price).putBoolean("skin_" + s.name, true).apply()
         return true
     }

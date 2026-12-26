@@ -347,7 +347,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     add(SkinPreview(app, skin, skin == game.skin), app.dp(66), app.dp(84))
                     add(app.text(skin.title, 11f, Color.WHITE, 700, 1), WRAP, WRAP, top = 4)
                     val open = app.premium.owned || scores.bought(skin)
-                    add(app.text(if (open) " " else "%,d coins".format(skin.price), 10f, 0xFFFFC53D.toInt(), 600, 1), WRAP, WRAP)
+                    add(app.text(if (open) " " else if (skin.price < 0) "Premium" else "%,d coins".format(skin.price), 10f, 0xFFFFC53D.toInt(), 600, 1), WRAP, WRAP)
                     contentDescription = skin.title + " skin"
                     setOnClickListener { chooseSkin(skin) }
                 }
@@ -513,6 +513,9 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             showReady()
         }
         if (app.premium.owned || scores.bought(skin)) use()
+        else if (skin.price < 0) app.sheets.confirm("Get ${skin.title}",
+            "This skin comes with premium (${app.premium.price}), along with every other skin.",
+            "Go premium") { app.premium.buy() }
         else if (scores.coins >= skin.price) app.sheets.confirm("Unlock ${skin.title}?",
             "It costs ${"%,d".format(skin.price)} coins and is yours to keep.", "Unlock") { if (scores.buy(skin)) use() }
         else app.sheets.confirm("Get ${skin.title}",
