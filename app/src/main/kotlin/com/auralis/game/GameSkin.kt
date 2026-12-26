@@ -238,11 +238,11 @@ internal class SkinPainter {
             val x = hash(i + 200) * w + sin(time * z + i) * w * 0.04f
             val tw = 0.55f + 0.45f * sin(time * 3f * z + i * 2f)
             dot(c, x, y, w * size * z, tint(color, (220 * z * tw).toInt()))
-            if (i % 5 == 0) glow(c, color, x, y, w * size * z * 6f, (120 * tw).toInt())
+            if (i % 5 == 0) glowOf(c, color, x, y, w * size * z * 6f, (120 * tw).toInt())
         }
     }
 
-    private fun glow(c: Canvas, color: Int, x: Float, y: Float, r: Float, a: Int) =
+    private fun glowOf(c: Canvas, color: Int, x: Float, y: Float, r: Float, a: Int) =
         glow(c, skin.lanes.indexOf(color).let { if (it < 0) 4 else it }, x, y, r, a)
 
     private fun jelly(c: Canvas, x: Float, y: Float, r: Float, lane: Int, time: Float) {
