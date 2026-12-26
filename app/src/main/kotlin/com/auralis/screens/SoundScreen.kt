@@ -149,8 +149,26 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             eq.active = on
             fillPresets()
         }
-        body.add(card { switchRow("Equalizer", "", toggle) })
-        body.add(presetBox, top = 14)
+        // Puts the ten bands back to zero. Bass and treble have their own reset.
+        fun resetBands() {
+            s.gains = FloatArray(SoundPresets.BAND_COUNT)
+            s.preset = SoundPresets.CUSTOM
+            service.soundChanged(SoundPart.EQ)
+            eq.setGains(s.gains)
+            fillPresets()
+        }
+        // The reset shares the switch's card, so the bands start higher and their frequencies show as the page opens.
+        body.add(card {
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            add(app.row {
+                gravity = Gravity.CENTER_VERTICAL
+                add(app.text("Equalizer", 16f, Theme.c.text, 700), 0, WRAP, 1f)
+                add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
+                    dp(34), dp(34), right = 12)
+                add(toggle, WRAP, WRAP)
+            })
+        })
+        body.add(presetBox, top = 10)
 
         fun touched() {
             if (!s.eqOn) {
@@ -171,25 +189,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         eq.active = s.eqOn
         fillPresets()
 
-        // Puts the ten bands back to zero. Bass and treble have their own reset.
-        fun resetBands() {
-            s.gains = FloatArray(SoundPresets.BAND_COUNT)
-            s.preset = SoundPresets.CUSTOM
-            service.soundChanged(SoundPart.EQ)
-            eq.setGains(s.gains)
-            fillPresets()
-        }
-        // Wider than the other cards so the ten bands have room. The reset sits above the bands, in the corner.
+        // Wider than the other cards so the ten bands have room.
         body.add(card {
             setPadding(dp(4), dp(6), dp(4), dp(4))
-            add(app.row {
-                gravity = Gravity.CENTER_VERTICAL
-                add(app.text("Ten bands", 14f, Theme.c.text, 700), 0, WRAP, 1f, left = 14)
-                add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
-                    dp(34), dp(34), right = 10)
-            }, MATCH, dp(34))
             add(eq)
-        }, left = -12, right = -12, top = 14)
+        }, left = -12, right = -12, top = 10)
 
         // Presets are for the equalizer bands only, so saving sits right under them.
         body.add(app.pillButton("Save preset", R.drawable.ic_save, true) { savePreset(service) }, MATCH, app.dp(48), top = 14)

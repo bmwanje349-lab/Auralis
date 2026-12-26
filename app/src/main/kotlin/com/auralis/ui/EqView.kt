@@ -45,7 +45,7 @@ internal class EqView(
         invalidate()
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(290))
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(250))
 
     private val topPad get() = dpf(36f)
     private val bottomPad get() = dpf(30f)
