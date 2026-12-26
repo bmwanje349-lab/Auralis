@@ -318,47 +318,99 @@ internal class LivePainter {
         for (k in 0..24) glow(c, w * (1.2f - f * 1.6f) + k * w * 0.014f, h * (0.04f + f * 0.45f) - k * w * 0.008f, w * 0.025f * (1f - k / 26f), rgb(0xBFE9FF), 230 - k * 9)
     }
 
-    /** Glass capsule with a coloured halo, bevel and emblem; baked once for each lane. */
+    /** The still part of a matte tile: washi slip, boarding pass, water frame or star chart. */
     private fun makeTile(s: GameSkin, lane: Int): Bitmap {
         val pad = tw * 0.3f; val color = s.lanes[lane]
         val b = Bitmap.createBitmap((tw + pad * 2).toInt(), (th + pad * 2).toInt(), Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val r = RectF(pad, pad, pad + tw, pad + th)
-        val round = tw * when (s) { GameSkin.FLAP -> 0.12f; GameSkin.CRANES -> 0.2f; else -> 0.46f }
-        grad(r.top, r.bottom, mix(color, Color.WHITE, 0.55f), color, mix(color, Color.BLACK, 0.45f), mix(color, Color.BLACK, 0.15f)).setShadowLayer(pad * 0.7f, 0f, 0f, color)
-        c.drawRoundRect(r, round, round, p); p.clearShadowLayer()
-        c.drawRoundRect(r, round, round, line(tint(Color.WHITE, 220), tw * 0.025f))
-        val inner = RectF(r); inner.inset(tw * 0.09f, tw * 0.09f)
-        c.drawRoundRect(inner, round * 0.8f, round * 0.8f, grad(r.top, r.bottom, tint(Color.BLACK, 40), tint(Color.BLACK, 170)))
-        c.drawRoundRect(inner, round * 0.8f, round * 0.8f, line(tint(mix(color, Color.WHITE, 0.4f), 200), tw * 0.012f))
-        val x = r.centerX(); val y = r.centerY(); val u = tw * 0.3f
-        when (s) {
-            GameSkin.CRANES -> { crane(c, x, y + u * 0.3f, u * 0.85f, 0.7f, color) }
-            GameSkin.FLAP -> { for (k in -1..1) { path.rewind(); path.moveTo(x - u, y + k * u * 0.7f - u * 0.35f); path.lineTo(x, y + k * u * 0.7f + u * 0.15f); path.lineTo(x + u, y + k * u * 0.7f - u * 0.35f); c.drawPath(path, line(mix(color, Color.WHITE, 0.55f + k * 0.3f), tw * 0.07f)) }
-                c.drawLine(r.left, y, r.right, y, line(Color.BLACK, tw * 0.035f)) }
-            GameSkin.STORM -> { path.rewind(); path.moveTo(x + u * 0.35f, y - u * 1.3f); path.lineTo(x - u * 0.65f, y + u * 0.2f); path.lineTo(x, y + u * 0.15f); path.lineTo(x - u * 0.35f, y + u * 1.3f); path.lineTo(x + u * 0.7f, y - u * 0.3f); path.lineTo(x + u * 0.05f, y - u * 0.25f); path.close()
-                fill(Color.WHITE).setShadowLayer(u * 0.6f, 0f, 0f, color); c.drawPath(path, p); p.clearShadowLayer() }
-            else -> { c.drawCircle(x, y, u, ball(x, y, u, color)); box.set(x - u * 1.45f, y - u * 0.4f, x + u * 1.45f, y + u * 0.4f); c.drawArc(box, -15f, 210f, false, line(Color.WHITE, tw * 0.035f)) }
+        val x = r.centerX(); val y = r.centerY()
+        fun sheet(base: Int, round: Float) {
+            fill(base).setShadowLayer(pad * 0.4f, 0f, pad * 0.18f, 0xAA000000.toInt())
+            c.drawRoundRect(r, round, round, p); p.clearShadowLayer()
         }
-        box.set(r.left + tw * 0.12f, r.top + th * 0.035f, r.right - tw * 0.12f, r.top + th * 0.3f)
-        c.drawRoundRect(box, round * 0.7f, round * 0.7f, grad(box.top, box.bottom, tint(Color.WHITE, 170), tint(Color.WHITE, 0)))
+        fun speckle(a: Int, d: Int) { for (i in 0..260) c.drawCircle(r.left + hash(i) * tw, r.top + hash(i + 7) * th, tw * 0.005f, fill(if (i % 2 == 0) tint(a, 70) else tint(d, 45))) }
+        when (s) {
+            GameSkin.CRANES -> {
+                path.rewind(); path.moveTo(r.left, r.top)
+                path.lineTo(r.right, r.top)
+                for (i in 0..16) path.lineTo(r.right - tw * i / 16f, r.bottom - hash(i + lane) * th * 0.06f)
+                path.close()
+                fill(rgb(0xF4EADA)).setShadowLayer(pad * 0.4f, 0f, pad * 0.18f, 0xAA000000.toInt()); c.drawPath(path, p); p.clearShadowLayer()
+                c.drawCircle(x, r.top + th * 0.34f, tw * 0.33f, fill(color))
+                for (k in 0..2) { path.rewind(); val top = r.top + th * (0.62f + k * 0.09f)
+                    path.moveTo(r.left, top); path.cubicTo(x - tw * 0.2f, top - th * (0.14f - k * 0.03f), x + tw * 0.1f, top + th * 0.06f, r.right, top - th * 0.05f)
+                    c.drawPath(path, line(tint(rgb(0x1E1830), 230 - k * 60), tw * (0.07f - k * 0.015f))) }
+                box.set(x + tw * 0.16f, r.bottom - th * 0.19f, x + tw * 0.36f, r.bottom - th * 0.08f); c.drawRect(box, fill(rgb(0xC8362B)))
+                c.drawCircle(x, r.top + th * 0.06f, tw * 0.035f, fill(rgb(0x3A2A40)))
+                speckle(rgb(0xFFFFFF), rgb(0x8A7458))
+            }
+            GameSkin.FLAP -> {
+                sheet(rgb(0xEFE6D0), tw * 0.1f)
+                c.drawRect(r.left, r.top + th * 0.04f, r.right, r.top + th * 0.22f, fill(color))
+                p.textAlign = Paint.Align.CENTER; p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                fill(rgb(0x14151A)).textSize = tw * 0.14f; c.drawText("BOARDING", x, r.top + th * 0.17f, p)
+                p.textSize = tw * 0.36f; c.drawText(arrayOf("KLA", "NBO", "LOS", "TYO")[lane], x, r.top + th * 0.45f, p)
+                p.textSize = tw * 0.14f; c.drawText("GATE " + (lane * 3 + 4), x, r.top + th * 0.57f, p)
+                for (i in 0..10) c.drawCircle(r.left + tw * (0.08f + i * 0.084f), r.top + th * 0.68f, tw * 0.014f, fill(rgb(0x8C8470)))
+                var bx = r.left + tw * 0.14f; var i = 0
+                while (bx < r.right - tw * 0.14f) { val bw = tw * (0.012f + hash(i++ + lane) * 0.03f); c.drawRect(bx, r.top + th * 0.74f, bx + bw, r.bottom - th * 0.07f, fill(rgb(0x14151A))); bx += bw + tw * 0.022f }
+                for (side in floatArrayOf(r.left, r.right)) c.drawCircle(side, r.top + th * 0.68f, tw * 0.09f, fill(rgb(0x0C0D11)))
+                speckle(rgb(0xFFFFFF), rgb(0x9A8E70))
+            }
+            GameSkin.STORM -> sheet(rgb(0x0A1226), tw * 0.16f)
+            else -> {
+                sheet(rgb(0x171A3A), tw * 0.06f)
+                val brass = rgb(0xD9B36A)
+                box.set(r); box.inset(tw * 0.06f, tw * 0.06f); c.drawRect(box, line(brass, tw * 0.014f))
+                box.inset(tw * 0.035f, tw * 0.035f); c.drawRect(box, line(tint(brass, 120), tw * 0.006f))
+                for (k in 0..2) c.drawCircle(x, y, tw * (0.16f + k * 0.09f), line(tint(color, 210 - k * 55), tw * 0.012f))
+                for (k in 0 until 36) { val a = k * 0.17453f; val q = tw * if (k % 3 == 0) 0.29f else 0.32f
+                    c.drawLine(x + cos(a) * q, y + sin(a) * q, x + cos(a) * tw * 0.35f, y + sin(a) * tw * 0.35f, line(brass, tw * 0.006f)) }
+                path.rewind(); for (k in 0 until 16) { val a = k * 0.3927f - 1.5708f; val q = tw * if (k % 2 != 0) 0.04f else if (k % 4 == 0) 0.2f else 0.11f
+                    if (k == 0) path.moveTo(x + cos(a) * q, y + sin(a) * q) else path.lineTo(x + cos(a) * q, y + sin(a) * q) }
+                path.close(); c.drawPath(path, fill(color))
+                speckle(rgb(0xC8D0FF), rgb(0x05061A))
+            }
+        }
         return b
     }
 
     fun tile(c: Canvas, s: GameSkin, r: RectF, lane: Int, near: Float, time: Float, failing: Boolean) {
         if (r.width() != tw || abs(r.height() - th) > 1f || s != tileSkin) { tw = r.width(); th = r.height(); tileSkin = s; tiles.fill(null) }
-        val color = s.lanes[lane]; val x = r.centerX(); val pad = tw * 0.3f
+        val color = s.lanes[lane]; val x = r.centerX(); val y = r.centerY(); val pad = tw * 0.3f
         val sprite = tiles[lane] ?: makeTile(s, lane).also { tiles[lane] = it }
-        // Light trail, then halo, then the capsule and its moving sparks.
-        for (k in 1..7) glow(c, x + sin(time * 8f - k + lane) * tw * 0.07f, r.top - th * 0.11f * k, tw * (0.5f - k * 0.045f), color, 150 - k * 18)
-        glow(c, x, r.centerY(), th * (0.68f + near * 0.25f), color, 80 + (near * 140).toInt())
+        glow(c, x, y, th * (0.6f + near * 0.2f), color, 25 + (near * 90).toInt())
+        c.save()
+        // Paper slips swing on their cord; tickets flutter.
+        if (s == GameSkin.CRANES) c.rotate(sin(time * 3f + lane * 1.7f) * 3f, x, r.top)
+        if (s == GameSkin.FLAP) c.rotate(sin(time * 5f + lane) * 1.6f, x, y)
         c.drawBitmap(sprite, r.left - pad, r.top - pad, fill(-1))
-        val f = frac(time * 0.7f + lane * 0.27f)
-        glow(c, x, r.top + th * f, tw * 0.42f, Color.WHITE, (90 * sin(f * PI.toFloat())).toInt())
-        for (k in 0..3) {
-            val q = frac(time * 0.9f + k * 0.25f)
-            glow(c, x + sin(k * 2.4f + time * 3f) * tw * 0.62f, r.bottom - th * q * 1.2f, tw * 0.09f, Color.WHITE, (230 * (1f - q)).toInt())
+        when (s) {
+            GameSkin.STORM -> {
+                c.save(); path.rewind(); box.set(r); path.addRoundRect(box, tw * 0.16f, tw * 0.16f, Path.Direction.CW); c.clipPath(path)
+                for (layer in 0..2) {
+                    path.rewind(); path.moveTo(r.left, r.bottom)
+                    for (i in 0..12) path.lineTo(r.left + tw * i / 12f, r.top + th * (0.3f + layer * 0.19f - near * 0.08f) + sin(i * 0.55f + time * (4f + layer) + layer * 2f + lane) * th * 0.045f)
+                    path.lineTo(r.right, r.bottom); path.close()
+                    c.drawPath(path, fill(mix(color, rgb(0x0A1226), 0.15f + layer * 0.27f)))
+                }
+                for (i in 0..5) { val dy = r.top + frac(time * 1.6f + hash(i)) * th * 0.4f; val dx = r.left + tw * (0.1f + i * 0.16f)
+                    c.drawLine(dx, dy, dx - tw * 0.03f, dy + th * 0.08f, line(tint(Color.WHITE, 170), tw * 0.022f)) }
+                c.restore()
+                box.set(r); c.drawRoundRect(box, tw * 0.16f, tw * 0.16f, line(color, tw * 0.035f))
+            }
+            GameSkin.ORRERY -> {
+                for (k in 0..1) { val a = time * (1.4f + k) + k * 3f + lane; val q = tw * (0.25f + k * 0.09f)
+                    c.drawCircle(x + cos(a) * q, y + sin(a) * q, tw * (0.045f - k * 0.012f), fill(rgb(0xFFF1CF))) }
+                for (i in 0..3) { val sx = r.left + tw * (0.2f + hash(i + lane) * 0.6f); val sy = r.top + th * (if (i < 2) 0.1f + i * 0.08f else 0.74f + (i - 2) * 0.1f)
+                    val nx = r.left + tw * (0.2f + hash(i + lane + 1) * 0.6f); val ny = sy + th * 0.07f
+                    c.drawLine(sx, sy, nx, ny, line(tint(Color.WHITE, 90), tw * 0.008f))
+                    c.drawCircle(sx, sy, tw * 0.022f * (1f + 0.4f * sin(time * 4f + i)), fill(Color.WHITE)) }
+            }
+            else -> Unit
         }
-        if (failing) { box.set(r); c.drawRoundRect(box, tw * 0.2f, tw * 0.2f, fill(if ((time * 8f).toInt() % 2 == 0) 0xCCFF3B5C.toInt() else 0x99B3122E.toInt())) }
+        if (failing) { box.set(r); c.drawRoundRect(box, tw * 0.1f, tw * 0.1f, fill(if ((time * 8f).toInt() % 2 == 0) 0xCCFF3B5C.toInt() else 0x99B3122E.toInt())) }
+        c.restore()
     }
 }
