@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SectionIndexer
 import android.widget.TextView
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -66,6 +67,10 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val box = RectF()
     private val tube = Path()
+    /** The arm's outline for each shadow layer, each joined into one shape so no part darkens another. */
+    private val shadows = List(SHADOW_GROW.size) { Path() }
+    private val lean = Matrix()
+    private val tilt = FloatArray(9)
     private val piece = Path()
     private val crop = Matrix()
     private var shaderOf: Bitmap? = null
@@ -177,16 +182,31 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
 
-        // A soft shadow: three faint layers, each a little tighter than the last.
+        // The shadow leans with the arm's tilt: fixed under the pivot, drifting furthest under the headshell as it
+        // lifts, and closing up a little under the counterweight, which dips as the other end rises.
+        val turn = Math.toRadians(swing.toDouble())
+        val dx = (TIP_X - PIVOT_X) * s
+        val dy = (TIP_Y - PIVOT_Y) * s
+        val ux = dx * cos(turn).toFloat() - dy * sin(turn).toFloat()
+        val uy = dx * sin(turn).toFloat() + dy * cos(turn).toFloat()
+        val ex = -0.04f * height * s / (ux * ux + uy * uy)
+        val ey = 0.045f * height * s / (ux * ux + uy * uy)
+        tilt[0] = 1f + ex * ux
+        tilt[1] = ex * uy
+        tilt[3] = ey * ux
+        tilt[4] = 1f + ey * uy
+        tilt[8] = 1f
+        lean.setValues(tilt)
+        lean.preTranslate(-PIVOT_X * s, -PIVOT_Y * s)
+        lean.postTranslate(PIVOT_X * s, PIVOT_Y * s)
         canvas.save()
-        canvas.translate(-(0.018f + 0.04f * height) * s, (0.026f + 0.045f * height) * s)
+        canvas.translate(-0.018f * s, 0.026f * s)
+        canvas.concat(lean)
         canvas.rotate(swing, PIVOT_X * s, PIVOT_Y * s)
-        for (i in SHADOW_GROW.indices) {
+        paint.style = Paint.Style.FILL
+        for (i in shadows.indices) {
             paint.color = Color.argb(SHADOW_ALPHA[i], 0, 0, 0)
-            val grow = SHADOW_GROW[i]
-            stroke(canvas, tube, (0.045f + grow) * s)
-            line(canvas, s, WEIGHT_X0, WEIGHT_Y0, WEIGHT_X1, WEIGHT_Y1, 0.115f + grow)
-            line(canvas, s, 0.750f, 0.701f, 0.686f, 0.773f, 0.080f + grow)
+            canvas.drawPath(shadows[i], paint)
         }
         canvas.restore()
 
@@ -294,12 +314,44 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         canvas.drawPath(piece, paint)
     }
 
+    private fun buildShadows(s: Float) {
+        val pen = Paint().apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+        val part = Path()
+        val solid = Path()
+        for (i in shadows.indices) {
+            val grow = SHADOW_GROW[i]
+            val whole = shadows[i]
+            fun add(from: Path, width: Float, cap: Paint.Cap) {
+                pen.strokeWidth = width * s
+                pen.strokeCap = cap
+                solid.rewind()
+                pen.getFillPath(from, solid)
+                whole.op(solid, Path.Op.UNION)
+            }
+            fun bar(x0: Float, y0: Float, x1: Float, y1: Float, width: Float, cap: Paint.Cap = Paint.Cap.ROUND) {
+                part.rewind()
+                part.moveTo(x0 * s, y0 * s)
+                part.lineTo(x1 * s, y1 * s)
+                add(part, width, cap)
+            }
+            whole.rewind()
+            add(tube, 0.045f + grow, Paint.Cap.ROUND)
+            bar(PIVOT_X, PIVOT_Y, WEIGHT_X0, WEIGHT_Y0, 0.040f + grow)
+            bar(WEIGHT_X0, WEIGHT_Y0, WEIGHT_X1, WEIGHT_Y1, 0.120f + grow, Paint.Cap.BUTT)
+            bar(0.750f, 0.701f, 0.686f, 0.773f, 0.080f + grow)
+            part.rewind()
+            part.addCircle(PIVOT_X * s, PIVOT_Y * s, (0.066f + grow / 2f) * s, Path.Direction.CW)
+            whole.op(part, Path.Op.UNION)
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         val s = minOf(w, h).toFloat()
         tube.rewind()
         tube.moveTo(PIVOT_X * s, PIVOT_Y * s)
         tube.lineTo(0.883f * s, 0.400f * s)
         tube.quadTo(0.881f * s, 0.551f * s, 0.769f * s, 0.679f * s)
+        buildShadows(s)
     }
 
     private companion object {
@@ -310,6 +362,8 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         val SHADE = 0xFF706B65.toInt()
         val METAL = 0xFFBEBAB2.toInt()
         val GLINT = 0xFFFAF8F3.toInt()
+        const val TIP_X = 0.695f
+        const val TIP_Y = 0.765f
         const val PIVOT_X = 0.887f
         const val PIVOT_Y = 0.173f
         /** The two ends of the counterweight. */
