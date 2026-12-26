@@ -164,8 +164,8 @@ internal class NowPlaying(private val app: MainActivity) {
             add(app.iconButton(R.drawable.ic_more, "More options") { more() }, dp(48), dp(48))
         })
 
-        art = ImageView(app).apply {
-            roundCorners(26)
+        art = (if (Theme.aurum) VinylView(app) else ImageView(app)).apply {
+            if (!Theme.aurum) roundCorners(26)
             elevation = app.dpf(18f)
             contentDescription = "Album cover"
         }
@@ -373,6 +373,16 @@ internal class NowPlaying(private val app: MainActivity) {
             addView(timerButton, FrameLayout.LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER_HORIZONTAL))
             addView(timerLabel, FrameLayout.LayoutParams(app.dp(48), WRAP, Gravity.BOTTOM))
         }
+        if (Theme.aurum) {
+            // Aurum layout: heart on the left, centred titles, transport in a brass-edged console.
+            val names = heart.parent as LinearLayout
+            names.removeView(heart); names.addView(heart, 0)
+            title.gravity = Gravity.CENTER_HORIZONTAL; artist.gravity = Gravity.CENTER_HORIZONTAL
+            val from = column.indexOfChild(seek)
+            val console = app.column { setPadding(0, dp(8), 0, dp(10)); background = app.box(Theme.c.surface, 30, Theme.c.line) }
+            repeat(3) { val v = column.getChildAt(from); column.removeViewAt(from); console.addView(v) }
+            column.addView(console, from, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(app.dp(12), app.dp(8), app.dp(12), app.dp(4)) })
+        }
         column.add(app.row {
             add(timerBox, dp(48), dp(54))
             space()
@@ -569,6 +579,7 @@ internal class NowPlaying(private val app: MainActivity) {
         source.text = "${service.currentQueueIndex() + 1} of ${service.queueSize()}" +
             if (service.isShuffleEnabled()) " · shuffled" else ""
         val playing = service.isPlaying()
+        (art as? VinylView)?.spinning = playing
         play.setImageResource(com.auralis.Theme.icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
         play.contentDescription = if (playing) "Pause" else "Play"
         shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
