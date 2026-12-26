@@ -465,6 +465,13 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.surface, 4, Theme.c.line), 4) { showTab(i) }
             chip.animate().translationY(if (on) app.dpf(4f) else 0f).setDuration(160).start()
         }
+        if (Theme.aurora) {
+            (chips.parent as? View)?.let { if (it.background !is AuroraDrawable) it.background = AuroraDrawable() }
+            chipViews.forEachIndexed { i, chip ->
+                val s = if (i == tab) 1.12f else 0.94f
+                chip.animate().scaleX(s).scaleY(s).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+            }
+        }
         val strip = chipStrip ?: return
         strip.post {
             val x = (chipViews[tab].left - app.dp(40)).coerceAtLeast(0)
