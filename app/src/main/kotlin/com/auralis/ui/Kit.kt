@@ -232,7 +232,10 @@ internal fun Context.scroller(content: LinearLayout): ScrollView = ScrollView(th
 
 internal fun Context.sectionTitle(title: String, action: String? = null, onAction: () -> Unit = {}): LinearLayout = row {
     setPadding(dp(20), dp(26), dp(12), dp(12))
-    add(text(title, 19f, Theme.c.text, 760, 1), 0, WRAP, 1f)
+    if (Theme.aurum) {
+        add(text(title, 20f, Theme.c.accent, 760, 1), WRAP, WRAP)
+        add(View(context).apply { setBackgroundColor(Theme.c.line) }, 0, dp(1), 1f, left = 14, right = 6)
+    } else add(text(title, 19f, Theme.c.text, 760, 1), 0, WRAP, 1f)
     if (action != null) add(text(action, 13f, Theme.c.accent, 700).apply {
         setPadding(dp(10), dp(6), dp(8), dp(6))
         pressable(null, 10, onAction)
