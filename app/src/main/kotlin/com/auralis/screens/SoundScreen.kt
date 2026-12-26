@@ -181,7 +181,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         body.add(card {
             setPadding(dp(4), dp(6), dp(4), dp(4))
             add(app.row {
-                space()
+                gravity = Gravity.CENTER_VERTICAL
+                add(app.text("Ten bands", 14f, Theme.c.text, 700), 0, WRAP, 1f, left = 14)
                 add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
                     dp(34), dp(34), right = 10)
             }, MATCH, dp(34))

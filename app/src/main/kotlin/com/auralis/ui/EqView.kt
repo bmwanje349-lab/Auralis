@@ -19,10 +19,6 @@ internal class EqView(
     private val onDone: () -> Unit
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val CURVE_RATE = 48_000
-    // Working the filters out is done only when a slider has moved, not on every frame.
-    private var fittedFor = FloatArray(0)
-    private var fitted = DoubleArray(0)
     private val line = Path()
     private val fill = Path()
     private var gains = FloatArray(SoundPresets.BAND_COUNT)
@@ -50,66 +46,92 @@ internal class EqView(
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(290))
 
-    private val topPad get() = dpf(28f)
+    private val topPad get() = dpf(36f)
     private val bottomPad get() = dpf(30f)
     private fun x(i: Int) = width / SoundPresets.BAND_COUNT.toFloat() * (i + 0.5f)
     private fun y(db: Float) = topPad + (height - topPad - bottomPad) * (0.5f - db / (SoundPresets.MAX_GAIN_DB * 2f))
 
+    /** A smooth curve through every dot. It never swings past a dot, so line and dots cannot come apart. */
+    private fun traceCurve() {
+        val last = gains.size - 1
+        val rise = FloatArray(last) { y(gains[it + 1]) - y(gains[it]) }
+        val slope = FloatArray(gains.size) { i ->
+            when {
+                i == 0 -> rise[0]
+                i == last -> rise[last - 1]
+                rise[i - 1] * rise[i] <= 0f -> 0f
+                else -> 2f * rise[i - 1] * rise[i] / (rise[i - 1] + rise[i])
+            }
+        }
+        line.reset()
+        line.moveTo(x(0), y(gains[0]))
+        val third = (x(1) - x(0)) / 3f
+        for (i in 0 until last) {
+            line.cubicTo(x(i) + third, y(gains[i]) + slope[i] / 3f,
+                x(i + 1) - third, y(gains[i + 1]) - slope[i + 1] / 3f,
+                x(i + 1), y(gains[i + 1]))
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         val accent = if (active) Theme.c.accent else Theme.c.muted
+        val accent2 = if (active) Theme.c.accent2 else Theme.c.muted
+        val top = y(SoundPresets.MAX_GAIN_DB)
+        val bottom = y(-SoundPresets.MAX_GAIN_DB)
+        val zero = y(0f)
         paint.shader = null
         paint.style = Paint.Style.STROKE
         paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = dpf(1f)
-        paint.color = Theme.c.line
-        canvas.drawLine(0f, y(0f), width.toFloat(), y(0f), paint)
-        paint.strokeWidth = dpf(5f)
-        for (i in gains.indices) canvas.drawLine(x(i), y(SoundPresets.MAX_GAIN_DB), x(i), y(-SoundPresets.MAX_GAIN_DB), paint)
 
-        line.reset()
-        // What the filters really do, not a line drawn from dot to dot.
-        if (!gains.contentEquals(fittedFor)) {
-            fitted = GraphicEq.fit(gains, CURVE_RATE)
-            fittedFor = gains.copyOf()
-        }
-        val pieces = (SoundPresets.BAND_COUNT - 1) * 8
-        for (n in 0..pieces) {
-            val position = n / 8.0
-            val db = GraphicEq.responseDb(fitted, GraphicEq.frequencyAt(position), CURVE_RATE).toFloat()
-                .coerceIn(-SoundPresets.MAX_GAIN_DB, SoundPresets.MAX_GAIN_DB)
-            val across = x(0) + (x(1) - x(0)) * position.toFloat()
-            if (n == 0) line.moveTo(0f, y(db))
-            line.lineTo(across, y(db))
-            if (n == pieces) line.lineTo(width.toFloat(), y(db))
-        }
+        // Quiet tracks and a single zero line behind everything.
+        paint.color = Theme.c.line
+        paint.strokeWidth = dpf(3f)
+        for (i in gains.indices) canvas.drawLine(x(i), top, x(i), bottom, paint)
+        paint.strokeWidth = dpf(1f)
+        canvas.drawLine(x(0), zero, x(gains.size - 1), zero, paint)
+
+        traceCurve()
+        // The glow sits between the curve and zero, so boosts and cuts read the same way.
         fill.set(line)
-        fill.lineTo(width.toFloat(), height - bottomPad)
-        fill.lineTo(0f, height - bottomPad)
+        fill.lineTo(x(gains.size - 1), zero)
+        fill.lineTo(x(0), zero)
         fill.close()
         paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(0f, topPad, 0f, height - bottomPad, alpha(accent, 80), alpha(accent, 0), Shader.TileMode.CLAMP)
+        paint.shader = LinearGradient(0f, top, 0f, bottom,
+            intArrayOf(alpha(accent, 70), alpha(accent, 6), alpha(accent, 70)), null, Shader.TileMode.CLAMP)
         canvas.drawPath(fill, paint)
-        paint.shader = null
+
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dpf(2.5f)
-        paint.color = accent
+        paint.shader = LinearGradient(x(0), 0f, x(gains.size - 1), 0f, accent, accent2, Shader.TileMode.CLAMP)
         canvas.drawPath(line, paint)
+        paint.shader = null
 
-        paint.style = Paint.Style.FILL
         paint.textAlign = Paint.Align.CENTER
+        paint.textSize = dpf(11f)
         for (i in gains.indices) {
-            val big = i == touched
-            paint.color = Theme.c.bg
-            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 13f else 10f), paint)
+            val held = i == touched
+            val cy = y(gains[i])
+            paint.style = Paint.Style.FILL
+            if (held) {
+                paint.color = alpha(accent, 45)
+                canvas.drawCircle(x(i), cy, dpf(17f), paint)
+            }
+            paint.color = if (held) accent else Theme.c.surface
+            canvas.drawCircle(x(i), cy, dpf(if (held) 9f else 7.5f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dpf(2.5f)
             paint.color = accent
-            canvas.drawCircle(x(i), y(gains[i]), dpf(if (big) 9.5f else 7f), paint)
+            canvas.drawCircle(x(i), cy, dpf(if (held) 9f else 7.5f), paint)
+
+            paint.style = Paint.Style.FILL
+            val value = gains[i].roundToInt()
+            paint.typeface = Theme.font(if (value != 0 || held) 700 else 500)
+            paint.color = if (value != 0 || held) Theme.c.text else Theme.c.muted
+            canvas.drawText(if (value > 0) "+$value" else "$value", x(i), dpf(13f), paint)
             paint.typeface = Theme.font(600)
-            paint.textSize = dpf(12f)
-            paint.color = Theme.c.muted
-            canvas.drawText(SoundPresets.BAND_LABELS[i], x(i), height - dpf(9f), paint)
-            val v = gains[i].roundToInt()
-            paint.color = if (big) Theme.c.text else Theme.c.muted
-            canvas.drawText(if (v > 0) "+$v" else "$v", x(i), dpf(13f), paint)
+            paint.color = if (held) accent else Theme.c.muted
+            canvas.drawText(SoundPresets.BAND_LABELS[i], x(i), height - dpf(8f), paint)
         }
     }
 
