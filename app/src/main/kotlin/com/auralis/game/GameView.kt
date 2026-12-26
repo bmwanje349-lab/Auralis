@@ -564,7 +564,7 @@ internal class GameView(context: Context) : View(context) {
                 } else blend(laneColor[lane], laneBright[lane], near * 0.55f + fever * 0.2f)
                 rect.set(left, y - tileH / 2f, right, y + tileH / 2f)
                 if (skin != GameSkin.CLASSIC) {
-                    painter.tile(canvas, skin, rect, body, near, clockTime)
+                    painter.tile(canvas, skin, rect, lane, near, clockTime, failing)
                     i++
                     continue
                 }

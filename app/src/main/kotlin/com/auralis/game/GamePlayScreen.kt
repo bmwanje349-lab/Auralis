@@ -17,6 +17,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     private lateinit var game: GameView
     private lateinit var pauseButton: View
     private var overlay: View? = null
+    private var choosingTheme = false
     private var levelIndex = scores.level
     private var level: Level = chart.level(levelIndex)
     private var entered = false
@@ -61,7 +62,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     game.setColors(tint)
                     game.setCover(bitmap)
                     // The page was built with the app's colours; show the ready page again in the cover's.
-                    if (game.phase == GameView.IDLE && overlay != null) showReady()
+                    if (game.phase == GameView.IDLE && overlay != null && !choosingTheme) showReady()
                 }
             }
         }.apply { isDaemon = true }.start()
@@ -159,6 +160,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     // Rounds ----------------------------------------------------------------------
 
     private fun startRound() {
+        choosingTheme = false
         hideOverlay()
         app.preview.stop()
         game.load(level)
@@ -232,7 +234,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     /** Premium was bought from the page shown after a miss. */
     fun premiumChanged() {
         if (!closed && overlay != null && game.phase == GameView.FAILED) showResult(false, game.stats())
-        else if (!closed && overlay != null && game.phase == GameView.IDLE) showReady()
+        else if (!closed && overlay != null && game.phase == GameView.IDLE) { if (choosingTheme) showThemes() else showReady() }
     }
 
     private fun completed() {
@@ -264,6 +266,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     override fun back(): Boolean {
         when {
             closed -> return true
+            choosingTheme -> showReady()
             overlay == null && game.phase == GameView.PLAY -> pause()
             overlay == null && game.phase == GameView.COUNTDOWN -> pause()
             game.phase == GameView.PAUSED -> resume()
@@ -286,7 +289,8 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         val old = overlay
         pauseButton.visibility = View.GONE
         val scrim = FrameLayout(app).apply {
-            setBackgroundColor(alpha(0xFF0B0712.toInt(), 215))
+            // A theme's moving backdrop stays in view behind the ready page.
+            setBackgroundColor(alpha(0xFF0B0712.toInt(), if (choosingTheme) 250 else if (game.phase == GameView.IDLE && game.skin != GameSkin.CLASSIC) 120 else 215))
             isClickable = true
         }
         val column = app.column {
@@ -307,6 +311,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     }
 
     private fun showReady() {
+        choosingTheme = false
         game.phase = GameView.IDLE
         game.countdown = 0f
         // A skin that came with premium goes back to Classic if premium ends.
@@ -341,18 +346,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     }, WRAP, app.dp(40), left = if (i == 0) 0 else 8)
                 }
             }, top = 22)
-            val cards = GameSkin.values().map<GameSkin, View> { skin ->
-                app.column {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    add(SkinPreview(app, skin, skin == game.skin), app.dp(66), app.dp(84))
-                    add(app.text(skin.title, 11f, Color.WHITE, 700, 1), WRAP, WRAP, top = 4)
-                    val open = app.premium.owned || scores.bought(skin)
-                    add(app.text(if (open) " " else if (skin.price < 0) "Premium" else "%,d coins".format(skin.price), 10f, 0xFFFFC53D.toInt(), 600, 1), WRAP, WRAP)
-                    contentDescription = skin.title + " skin"
-                    setOnClickListener { chooseSkin(skin) }
-                }
-            }
-            add(app.strip(0, 10, cards), top = 16)
+            add(gameButton("✦  Select theme  ·  ${game.skin.title}", false) { showThemes() }, MATCH, app.dp(50), left = 8, right = 8, top = 18)
             space()
             add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
             add(app.text("Touch each tile to hit it; on the line scores most. Miss one and it is over.", 12f,
@@ -505,6 +499,35 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         gravity = Gravity.CENTER_HORIZONTAL
         add(app.text(value, 22f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER })
         add(app.text(label, 10.5f, alpha(Color.WHITE, 130), 700, 1).apply { gravity = Gravity.CENTER }, top = 6)
+    }
+
+    /** Every theme as a large live window, two to a row. */
+    private fun showThemes() {
+        choosingTheme = true
+        page {
+            add(app.iconButton(R.drawable.ic_back, "Back", Color.WHITE, 44, 22) { showReady() }, app.dp(44), app.dp(44))
+            add(app.text("Select theme", 24f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER }, top = 4)
+            val list = app.column {
+                GameSkin.values().filter { it != GameSkin.CLASSIC }.plus(GameSkin.CLASSIC).chunked(2).forEach { pair ->
+                    add(app.row {
+                        for ((i, skin) in pair.withIndex()) {
+                            add(app.column {
+                                gravity = Gravity.CENTER_HORIZONTAL
+                                add(SkinPreview(app, skin, skin == game.skin), MATCH, app.dp(230))
+                                add(app.text(skin.title, 14f, Color.WHITE, 780, 1), WRAP, WRAP, top = 8)
+                                val open = app.premium.owned || scores.bought(skin)
+                                add(app.text(if (skin == game.skin) "In use" else if (open) "Tap to use" else if (skin.price < 0) "Premium" else "%,d coins or premium".format(skin.price),
+                                    11f, 0xFFFFC53D.toInt(), 600, 1), WRAP, WRAP)
+                                contentDescription = skin.title + " theme"
+                                setOnClickListener { chooseSkin(skin) }
+                            }, 0, WRAP, 1f, left = if (i == 0) 0 else 12)
+                        }
+                        if (pair.size == 1) add(View(app), 0, 1, 1f, left = 12)
+                    }, top = 16)
+                }
+            }
+            add(android.widget.ScrollView(app).apply { isVerticalScrollBarEnabled = false; addView(list) }, MATCH, 0, 1f, top = 8)
+        }
     }
 
     private fun chooseSkin(skin: GameSkin) {
