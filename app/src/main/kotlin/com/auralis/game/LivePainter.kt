@@ -203,9 +203,14 @@ internal class LivePainter {
     }
 
     private fun knob(c: Canvas, x: Float, y: Float, r: Float) {
-        c.drawCircle(x + r * 0.2f, y + r * 0.35f, r * 1.1f, fill(0x99000000.toInt()))
-        c.drawCircle(x, y, r, ball(x, y, r, rgb(0x4A4E57)))
-        c.drawLine(x, y, x, y - r * 0.85f, line(Color.WHITE, r * 0.16f))
+        c.drawCircle(x + r * 0.25f, y + r * 0.45f, r * 1.15f, fill(0x88000000.toInt()))
+        c.drawCircle(x, y, r, ball(x, y, r, rgb(0x3A3D45)))
+        for (i in 0 until 24) {
+            val a = i * 0.2618f
+            c.drawLine(x + cos(a) * r * 0.78f, y + sin(a) * r * 0.78f, x + cos(a) * r, y + sin(a) * r, line(rgb(0x14151A), r * 0.1f))
+        }
+        c.drawCircle(x, y, r * 0.66f, ball(x, y, r * 0.66f, rgb(0x5A5F6A)))
+        c.drawLine(x, y - r * 0.15f, x, y - r * 0.6f, line(Color.WHITE, r * 0.12f))
     }
 
     /** Everything that never moves, with the windscreen panes cut out. */
@@ -238,6 +243,39 @@ internal class LivePainter {
         for (x in floatArrayOf(0.44f, 0.56f)) c.drawRoundRect(w * (x - 0.012f), h * 0.775f, w * (x + 0.012f), h * 0.91f, w * 0.012f, w * 0.012f, fill(rgb(0x030304)))
         for (i in 0..4) knob(c, w * (0.36f + i * 0.07f), h * 0.955f, w * 0.022f)
         for (i in 0..11) for (side in 0..1) screw(c, w * (if (side == 0) 0.015f else 0.985f), h * (0.57f + i * 0.036f))
+        // Paint grain, only where there is already metal, so the windows stay clear.
+        val atop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+        for (i in 0 until 5000) {
+            val dot = fill(if (i % 2 == 0) 0x16FFFFFF else 0x2A000000).apply { xfermode = atop }
+            c.drawCircle(hash(i) * w, hash(i + 7001) * h, w * 0.0016f, dot)
+        }
+        p.xfermode = null
+        // Stitched leather along the glareshield.
+        val stitch = line(rgb(0xA8865C), w * 0.0028f)
+        stitch.pathEffect = DashPathEffect(floatArrayOf(w * 0.012f, w * 0.009f), 0f)
+        path.rewind(); path.moveTo(0f, h * 0.482f); path.lineTo(w * 0.25f, h * 0.469f); path.lineTo(w * 0.75f, h * 0.469f); path.lineTo(w, h * 0.482f)
+        c.drawPath(path, stitch); p.pathEffect = null
+        // Engraved placards.
+        p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); p.textAlign = Paint.Align.CENTER
+        fun label(text: String, x: Float, y: Float) { fill(rgb(0xD5D9E2)).textSize = w * 0.021f; c.drawText(text, x * w, y * h, p) }
+        for ((i, n) in arrayOf("SPD", "HDG", "ALT", "V/S").withIndex()) label(n, 0.2f + i * 0.2f, 0.484f)
+        label("PFD", 0.17f, 0.748f); label("NAV", 0.5f, 0.748f); label("ENG", 0.83f, 0.748f)
+        label("IDLE", 0.5f, 0.904f); label("GEAR", 0.71f, 0.905f); label("FLAPS", 0.29f, 0.905f)
+        // Throttle detents, gear lever with its wheel, flap lever with its wedge.
+        for (i in 0..6) c.drawLine(w * 0.47f, h * (0.79f + i * 0.017f), w * 0.53f, h * (0.79f + i * 0.017f), line(rgb(0x8B909C), w * 0.0025f))
+        for (x in floatArrayOf(0.29f, 0.71f)) c.drawRoundRect(w * (x - 0.008f), h * 0.79f, w * (x + 0.008f), h * 0.888f, w * 0.008f, w * 0.008f, fill(rgb(0x030304)))
+        c.drawLine(w * 0.71f, h * 0.87f, w * 0.71f, h * 0.81f, line(rgb(0xB9BEC8), w * 0.012f))
+        c.drawCircle(w * 0.71f, h * 0.81f, w * 0.026f, ball(w * 0.71f, h * 0.81f, w * 0.026f, rgb(0xD8D8D2)))
+        c.drawCircle(w * 0.71f, h * 0.81f, w * 0.009f, fill(rgb(0x2A2C33)))
+        c.drawLine(w * 0.29f, h * 0.87f, w * 0.29f, h * 0.83f, line(rgb(0xB9BEC8), w * 0.012f))
+        c.drawPath(poly(0.262f, 0.822f, 0.318f, 0.816f, 0.318f, 0.84f, 0.262f, 0.834f), fill(rgb(0xE4E1D8)))
+        // Gear-down lamps.
+        for (i in -1..1) c.drawCircle(w * (0.71f + i * 0.026f), h * 0.775f, w * 0.009f, ball(w * (0.71f + i * 0.026f), h * 0.775f, w * 0.009f, rgb(0x2FD673)))
+        // Reflections on the windscreen.
+        for (x in floatArrayOf(0.24f, 0.6f)) {
+            c.drawPath(poly(x, 0.47f, x + 0.13f, 0.06f, x + 0.18f, 0.06f, x + 0.05f, 0.47f), fill(0x12FFFFFF))
+            c.drawPath(poly(x + 0.08f, 0.47f, x + 0.21f, 0.06f, x + 0.22f, 0.06f, x + 0.09f, 0.47f), fill(0x0EFFFFFF))
+        }
         return b
     }
 
@@ -328,6 +366,10 @@ internal class LivePainter {
             c.drawLine(w * px, h * 0.905f, w * px, y, line(rgb(0x9AA0AC), w * 0.022f))
             box.set(w * (px - 0.045f), y - h * 0.018f, w * (px + 0.045f), y + h * 0.014f)
             c.drawRoundRect(box, w * 0.02f, w * 0.02f, grad(box.top, box.bottom, rgb(0x5A5E68), rgb(0x0B0C0F)))
+        }
+        // Curved glass over each screen.
+        for (l in floatArrayOf(0.041f, 0.371f, 0.701f)) {
+            c.drawPath(poly(l, 0.572f, l + 0.15f, 0.572f, l + 0.045f, 0.728f, l, 0.728f), grad(h * 0.572f, h * 0.728f, 0x2AFFFFFF, 0x05FFFFFF))
         }
         // Both yokes turn together with the bank.
         for (yx in floatArrayOf(0.14f, 0.86f)) {
