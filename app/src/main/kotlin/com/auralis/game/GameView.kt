@@ -186,17 +186,24 @@ internal class GameView(context: Context) : View(context) {
     // Setup ---------------------------------------------------------------------
 
     /** Colours of the four lanes, taken from the song's cover (0 uses the app's accent). */
+    private val painter = SkinPainter()
+    private var coverColor = 0
+    var skin = GameSkin.CLASSIC
+        set(v) { field = v; setColors(coverColor); invalidate() }
+
     fun setColors(cover: Int) {
+        coverColor = cover
         accent = if (cover != 0) cover else Theme.c.accent
         val hsv = FloatArray(3)
         Color.colorToHSV(accent, hsv)
         val shifts = floatArrayOf(-34f, 0f, 34f, 68f)
         for (i in 0..3) {
             val c = floatArrayOf((hsv[0] + shifts[i] + 360f) % 360f, 0.72f.coerceAtMost(max(hsv[1], 0.62f)), 1f)
-            laneColor[i] = Color.HSVToColor(c)
+            laneColor[i] = if (skin == GameSkin.CLASSIC) Color.HSVToColor(c) else skin.lanes[i]
             laneBright[i] = blend(laneColor[i], Color.WHITE, 0.55f)
         }
-        baseColor = blend(accent, Color.BLACK, 0.86f)
+        if (skin != GameSkin.CLASSIC) accent = skin.lanes[1]
+        baseColor = if (skin == GameSkin.CLASSIC) blend(accent, Color.BLACK, 0.86f) else skin.base
         rebuildShaders()
     }
 
@@ -488,6 +495,10 @@ internal class GameView(context: Context) : View(context) {
     // Drawing -------------------------------------------------------------------
 
     private fun drawBackdrop(canvas: Canvas) {
+        if (skin != GameSkin.CLASSIC) {
+            painter.backdrop(canvas, skin, w.toFloat(), h.toFloat(), clockTime, kick)
+            return
+        }
         fill.shader = null
         fill.color = baseColor
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fill)
@@ -551,6 +562,11 @@ internal class GameView(context: Context) : View(context) {
                     if ((clockTime * 8f).toInt() % 2 == 0) 0xFFFF3B5C.toInt() else 0xFFB3122E.toInt()
                 } else blend(laneColor[lane], laneBright[lane], near * 0.55f + fever * 0.2f)
                 rect.set(left, y - tileH / 2f, right, y + tileH / 2f)
+                if (skin != GameSkin.CLASSIC) {
+                    painter.tile(canvas, skin, rect, body, near, clockTime)
+                    i++
+                    continue
+                }
                 // Soft glow: two wider, fainter copies underneath.
                 fill.color = alpha(body, 38)
                 canvas.drawRoundRect(rect.left - 7f * density, rect.top - 7f * density,

@@ -227,6 +227,16 @@ internal class GameScores(context: Context) {
 
     /** Coins collected from every finished round. */
     val coins: Int get() = p.getInt("coins", 0)
+    var skin: GameSkin
+        get() = GameSkin.values().firstOrNull { it.name == p.getString("skin", null) } ?: GameSkin.CLASSIC
+        set(v) { p.edit().putString("skin", v.name).apply() }
+    fun bought(s: GameSkin) = s.price == 0 || p.getBoolean("skin_" + s.name, false)
+    /** Spends the coins and keeps the skin for good; false when there are not enough. */
+    fun buy(s: GameSkin): Boolean {
+        if (coins < s.price) return false
+        p.edit().putInt("coins", coins - s.price).putBoolean("skin_" + s.name, true).apply()
+        return true
+    }
     fun addCoins(n: Int) = p.edit().putInt("coins", coins + n.coerceAtLeast(0)).apply()
 
     /** Keeps the result when it beats the old one. */

@@ -232,6 +232,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     /** Premium was bought from the page shown after a miss. */
     fun premiumChanged() {
         if (!closed && overlay != null && game.phase == GameView.FAILED) showResult(false, game.stats())
+        else if (!closed && overlay != null && game.phase == GameView.IDLE) showReady()
     }
 
     private fun completed() {
@@ -308,14 +309,16 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
     private fun showReady() {
         game.phase = GameView.IDLE
         game.countdown = 0f
+        // A skin that came with premium goes back to Classic if premium ends.
+        game.skin = scores.skin.takeIf { app.premium.owned || scores.bought(it) } ?: GameSkin.CLASSIC
         page {
             gravity = Gravity.CENTER
             add(app.iconButton(R.drawable.ic_back, "Back", Color.WHITE, 44, 22) { leave() }, app.dp(44), app.dp(44)).also {
                 (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.START
             }
             space()
-            val art = app.cover(track, 150, 30)
-            add(art, app.dp(150), app.dp(150)).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
+            val art = app.cover(track, 104, 24)
+            add(art, app.dp(104), app.dp(104)).also { (it.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL }
             add(app.text(track.title, 22f, Color.WHITE, 780, 2).apply { gravity = Gravity.CENTER }, top = 20)
             add(app.text(track.artist, 14f, alpha(Color.WHITE, 170), 500, 1).apply { gravity = Gravity.CENTER }, top = 6)
             val best = scores.best(chart.key, levelIndex)
@@ -338,6 +341,18 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
                     }, WRAP, app.dp(40), left = if (i == 0) 0 else 8)
                 }
             }, top = 22)
+            val cards = GameSkin.values().map<GameSkin, View> { skin ->
+                app.column {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    add(SkinPreview(app, skin, skin == game.skin), app.dp(66), app.dp(84))
+                    add(app.text(skin.title, 11f, Color.WHITE, 700, 1), WRAP, WRAP, top = 4)
+                    val open = app.premium.owned || scores.bought(skin)
+                    add(app.text(if (open) " " else "%,d coins".format(skin.price), 10f, 0xFFFFC53D.toInt(), 600, 1), WRAP, WRAP)
+                    contentDescription = skin.title + " skin"
+                    setOnClickListener { chooseSkin(skin) }
+                }
+            }
+            add(app.strip(0, 10, cards), top = 16)
             space()
             add(gameButton("Start", true) { startRound() }, MATCH, app.dp(54), left = 8, right = 8)
             add(app.text("Touch each tile to hit it; on the line scores most. Miss one and it is over.", 12f,
@@ -490,6 +505,19 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         gravity = Gravity.CENTER_HORIZONTAL
         add(app.text(value, 22f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER })
         add(app.text(label, 10.5f, alpha(Color.WHITE, 130), 700, 1).apply { gravity = Gravity.CENTER }, top = 6)
+    }
+
+    private fun chooseSkin(skin: GameSkin) {
+        fun use() {
+            scores.skin = skin
+            showReady()
+        }
+        if (app.premium.owned || scores.bought(skin)) use()
+        else if (scores.coins >= skin.price) app.sheets.confirm("Unlock ${skin.title}?",
+            "It costs ${"%,d".format(skin.price)} coins and is yours to keep.", "Unlock") { if (scores.buy(skin)) use() }
+        else app.sheets.confirm("Get ${skin.title}",
+            "Earn ${"%,d".format(skin.price - scores.coins)} more coins by playing, or unlock every skin with premium (${app.premium.price}).",
+            "Go premium") { app.premium.buy() }
     }
 
     private fun levelChip(label: String, selected: Boolean, onClick: () -> Unit): TextView =
