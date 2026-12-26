@@ -13,6 +13,7 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -42,6 +43,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     private lateinit var topBar: LinearLayout
     private lateinit var fade: View
     private lateinit var scroller: FastScroller
+    /** The round button above the mini player that jumps to the song playing. */
+    private lateinit var locate: View
     private lateinit var pull: PullRefresh
     private lateinit var actions: LinearLayout
     /** What the line under the buttons says while a pull-down scan runs and just after; null shows the song count. */
@@ -74,6 +77,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         app.plainList().apply {
             addHeaderView(songsHeader(), null, false)
             adapter = songs
+            setPadding(0, 0, 0, app.dp(72))
             setOnScrollListener(edgeListener)
             // Once the listener scrolls, the list is theirs and is not moved for them.
             setOnTouchListener { _, _ -> seekPlaying = false; false }
@@ -175,6 +179,12 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             addView(pull, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
             addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
+            locate = app.iconButton(R.drawable.ic_locate, "Go to the song playing", Theme.c.accent, 46, 24, Theme.c.raised) { goToPlaying() }
+            locate.elevation = app.dpf(4f)
+            addView(locate, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(18)
+                bottomMargin = dp(14)
+            })
         }, MATCH, 0, 1f)
         showTab(tab)
     }
@@ -318,6 +328,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun arrived() {
         seekPlaying = true
+        showLocate()
         if (::content.isInitialized) content.post { showPlaying() }
     }
 
@@ -335,6 +346,29 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 index < 3 -> songList.setSelection(0)
                 else -> songList.setSelectionFromTop(row, if (songList.height > 0) songList.height / 3 else app.dp(160))
             }
+        }
+    }
+
+    /** Shown while there is a song to go to; out of the way while the keyboard is up for a search. */
+    private fun showLocate() {
+        if (::locate.isInitialized) locate.visibility = if (app.currentUri() != null && !searching) View.VISIBLE else View.GONE
+    }
+
+    /** Opens the song list, from whichever tab, with the playing song a third of the way down. */
+    private fun goToPlaying() {
+        val uri = app.currentUri() ?: return
+        if (tab != SONGS) showTab(SONGS)
+        content.post {
+            val index = songs.tracks.indexOfFirst { it.uri == uri }
+            if (index < 0) {
+                Toast.makeText(app, "This song is not in your song list.", Toast.LENGTH_SHORT).show()
+                return@post
+            }
+            seekPlaying = false
+            // Stops a fling that would carry the list straight past the song.
+            songList.smoothScrollBy(0, 0)
+            songList.setSelectionFromTop(index + songList.headerViewsCount,
+                if (songList.height > 0) songList.height / 3 else app.dp(160))
         }
     }
 
@@ -398,6 +432,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         shownTab = tab
         pointScroller()
         refresh()
+        showLocate()
         if (tab == ARTISTS || tab == FOLDERS) groupList.setSelection(0)
         content.post { updateEdge() }
     }
@@ -550,6 +585,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
 
     override fun playbackChanged() {
         if (!::content.isInitialized) return
+        showLocate()
         if (searching) found.notifyDataSetChanged() else if (tab == SONGS) {
             songs.notifyDataSetChanged()
             // After a restart the player connects later than the page is drawn.
@@ -636,6 +672,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         if (!::content.isInitialized) return
         stopSelecting()
         searching = true
+        showLocate()
         pointScroller()
         header.visibility = View.GONE
         chips.visibility = View.GONE
@@ -660,6 +697,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         searchBar.visibility = View.GONE
         header.visibility = View.VISIBLE
         chips.visibility = View.VISIBLE
+        showLocate()
     }
 
     private fun closeSearch() {
