@@ -323,14 +323,17 @@ internal fun MainActivity.volumeSheet() {
     if (service == null) return
     sheets.show(onClose = { volumeListener = null; volumeChanged() }) { _ ->
         setPadding(dp(22), 0, dp(22), dp(18))
-        val percent = text("", 30f, Theme.c.text, 800, 1)
+        val percent = text("", 22f, Theme.c.text, 800, 1)
         // The colour is the only sign of how loud it is: green melting into orange and then red. No warning text.
         fun showValue(value: Int) {
             percent.text = "$value%"
             percent.setTextColor(VolumeScale.colorAt(value))
         }
-        add(text("Volume", 18f, Theme.c.text, 760, 1))
-        add(percent, top = 10)
+        add(row {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            add(text("Volume", 18f, Theme.c.text, 760, 1), 0, WRAP, 1f)
+            add(percent, WRAP, WRAP)
+        })
         val slider = SliderView(this@volumeSheet, 0, VolumeScale.MAX_PERCENT, volumePercent(), { v ->
             setVolumePercent(v)
             showValue(v)
