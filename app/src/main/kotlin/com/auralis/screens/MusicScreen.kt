@@ -121,9 +121,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         question.visibility = View.VISIBLE
         question.removeAllViews()
         question.addView(app.column {
-            add(app.text("Select your country", 20f, Theme.c.text, 760), left = 20, right = 20, top = 12)
-            add(app.text("Discover shows the charts of the country you pick. You can change it at any time.",
-                13.5f, Theme.c.muted), left = 20, right = 20, top = 8, bottom = 6)
+            add(app.text("Select your country", 20f, Theme.c.text, 760), left = 20, right = 20, top = 12, bottom = 6)
             add(app.countryPicker("", true) { setCountry(it) }, MATCH, 0, 1f)
         })
     }

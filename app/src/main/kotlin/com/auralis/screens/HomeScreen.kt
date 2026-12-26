@@ -46,7 +46,10 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     override fun create(): View {
         val scroll = app.scroller(body)
         refresh()
-        scroll.setOnScrollChangeListener { _, _, y, _, oldY -> followScroll(y, y - oldY) }
+        scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
+            swing.scrolled()
+            followScroll(y, y - oldY)
+        }
         return FrameLayout(app).apply {
             addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(floating, FrameLayout.LayoutParams(MATCH, WRAP))

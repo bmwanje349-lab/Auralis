@@ -1,6 +1,7 @@
 package com.auralis
 
 import android.animation.ValueAnimator
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
 import kotlin.math.min
@@ -19,6 +20,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
     private var time = 0f
     private var last = 0L
     private var running = false
+    private var scrolledAt = 0L
 
     // The frames are asked of the screen's clock, not of a card: a request made through a view cannot be taken back
     // once the view has left the screen, and a left-over request ran a second deal beside the first (no pauses).
@@ -29,6 +31,12 @@ internal class CoverSwing(private val playing: () -> Boolean) {
             val host = cards.firstOrNull()?.view
             if (!running || host == null || !host.isAttachedToWindow || !host.isShown || (time == 0f && (!playing() || !onScreen(host)))) {
                 rest()
+                return
+            }
+            // The page gets every frame while it is being scrolled; the covers wait where they are.
+            if (SystemClock.uptimeMillis() - scrolledAt < SETTLE_MS) {
+                last = 0L
+                next(SETTLE_MS)
                 return
             }
             if (last != 0L) time += min((now - last) / 1e9f, 0.05f)
@@ -44,6 +52,10 @@ internal class CoverSwing(private val playing: () -> Boolean) {
             apply()
             if (playing()) next(HOLD_MS) else running = false
         }
+    }
+
+    fun scrolled() {
+        scrolledAt = SystemClock.uptimeMillis()
     }
 
     /** Only ever one frame is waiting. */
@@ -140,6 +152,7 @@ internal class CoverSwing(private val playing: () -> Boolean) {
         const val FIRST_MS = 120L
         const val HOLD_MS = 1500L
         const val MOVE = 1.6f
+        const val SETTLE_MS = 180L
         const val CLEAR = 178f
         const val TURN = -20f
         const val LIFT = 14f

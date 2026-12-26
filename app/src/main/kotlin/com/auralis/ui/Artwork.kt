@@ -429,6 +429,8 @@ internal object Artwork {
         val context = view.context.applicationContext
         fun deliver(bitmap: Bitmap?, kept: Boolean) {
             if (bitmap != null) {
+                // Sent to the graphics chip ahead of time, so the first frame that shows it does not stall.
+                bitmap.prepareToDraw()
                 cache.put(key, bitmap)
             } else {
                 synchronized(missing) { if (lookOnline) missing.add(key) else groupMissing.add(key) }
