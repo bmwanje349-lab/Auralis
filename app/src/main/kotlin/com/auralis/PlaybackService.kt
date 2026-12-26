@@ -737,6 +737,11 @@ class PlaybackService : Service() {
             stayOnCurrent()
             return
         }
+        // Back to the start of the same song: its file is already open, so a long mix is not read all over again.
+        if (target == currentQueueIndex() && !headingElsewhere()) {
+            startQueueEntry(target, 0L, true, keepReader = true)
+            return
+        }
         val fade = if (target == currentQueueIndex()) 0 else transitionSettings.manualCrossfadeMs()
         requestManualQueueChange(target, fade, true)
     }
