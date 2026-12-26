@@ -16,7 +16,7 @@ Debug builds come from CI on every push. A store release must be signed with a k
    export AURALIS_KEYSTORE_PASSWORD=...
    export AURALIS_KEY_ALIAS=auralis
    export AURALIS_KEY_PASSWORD=...
-   # also set the three AdMob IDs and AURALIS_PLAY_KEY (below), or the build stops
+   # also set AURALIS_PLAY_KEY (below), or the build stops
    gradle assembleRelease      # APK for direct distribution
    gradle bundleRelease        # AAB for Google Play
    ```
@@ -27,16 +27,11 @@ Before selling: replace or license anything derived from third-party apps (see t
 
 ## Ads
 
-Every build shows Google's test ads unless a release is built with your own AdMob IDs:
+Debug and fast builds show Google's test ads. Release builds use MBS Player's own AdMob IDs, set in
+`app/build.gradle`. To override them, set `AURALIS_ADMOB_APP_ID`, `AURALIS_ADMOB_BANNER_ID` or
+`AURALIS_ADMOB_REWARDED_ID`.
 
-```bash
-export AURALIS_ADMOB_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~NNNNNNNNNN
-export AURALIS_ADMOB_BANNER_ID=ca-app-pub-XXXXXXXXXXXXXXXX/NNNNNNNNNN
-export AURALIS_ADMOB_REWARDED_ID=ca-app-pub-XXXXXXXXXXXXXXXX/NNNNNNNNNN
-gradle bundleRelease
-```
-
-A release build stops if any is missing. Never tap your own live ads. Set up the consent message in AdMob under
+Never tap your own live ads. Set up the consent message in AdMob under
 Privacy & messaging, and declare ads and the advertising ID in Play Console.
 
 ## Premium
@@ -51,5 +46,5 @@ Test a purchase from a testing track: a wrong key makes real purchases look unpa
 ## Signed AAB from GitHub
 Add these repository secrets (Settings > Secrets and variables > Actions), then run "Auralis verification":
 `AURALIS_KEYSTORE_BASE64` (output of `base64 -w0 auralis-release.jks`), `AURALIS_KEYSTORE_PASSWORD`,
-`AURALIS_KEY_ALIAS`, `AURALIS_KEY_PASSWORD`, the three `AURALIS_ADMOB_*` IDs and `AURALIS_PLAY_KEY`.
+`AURALIS_KEY_ALIAS`, `AURALIS_KEY_PASSWORD` and `AURALIS_PLAY_KEY`.
 The bundle is the `auralis-release-aab` artifact of the run.

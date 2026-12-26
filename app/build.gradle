@@ -6,12 +6,17 @@ plugins {
 def useTermuxPrebuiltNative = System.getenv('AURALIS_PREBUILT_NATIVE') == '1'
 
 // A store build must not go out with test ads or without the purchase check.
-def releaseValues = ['AURALIS_ADMOB_APP_ID', 'AURALIS_ADMOB_BANNER_ID', 'AURALIS_ADMOB_REWARDED_ID', 'AURALIS_PLAY_KEY']
+// MBS Player's own AdMob IDs, used by release builds only. They ship inside the app, so they are not secrets.
+def adValue = { name, own -> System.getenv(name)?.trim() ?: own }
+def releaseAdApp = adValue('AURALIS_ADMOB_APP_ID', 'ca-app-pub-2343821391438108~1526225572')
+def releaseAdBanner = adValue('AURALIS_ADMOB_BANNER_ID', 'ca-app-pub-2343821391438108/2270808522')
+def releaseAdRewarded = adValue('AURALIS_ADMOB_REWARDED_ID', 'ca-app-pub-2343821391438108/5826910155')
+def releaseValues = ['AURALIS_PLAY_KEY']
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
     doFirst {
         def missing = releaseValues.findAll { !System.getenv(it)?.trim() }
         if (missing) throw new GradleException("Release build stopped. Set: ${missing.join(', ')}. See docs/RELEASING.md.")
-        def test = releaseValues.findAll { System.getenv(it).contains('3940256099942544') }
+        def test = [releaseAdApp, releaseAdBanner, releaseAdRewarded].findAll { it.contains('3940256099942544') }
         if (test) throw new GradleException("Release build stopped. These still hold Google's test IDs: ${test.join(', ')}")
     }
 }
@@ -30,7 +35,7 @@ android {
         targetSdk 36
         versionCode 21
         versionName '2.1.0'
-        // Google's public test ads. Only the release build takes real IDs, from the environment.
+        // Google's public test ads. Only the release build uses the real IDs above.
         manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
         buildConfigField 'String', 'ADMOB_BANNER', '"ca-app-pub-3940256099942544/9214589741"'
         buildConfigField 'String', 'ADMOB_REWARDED', '"ca-app-pub-3940256099942544/5224354917"'
@@ -71,14 +76,9 @@ android {
             if (System.getenv('AURALIS_KEYSTORE')) {
                 signingConfig signingConfigs.release
             }
-            def adApp = System.getenv('AURALIS_ADMOB_APP_ID')
-            def adBanner = System.getenv('AURALIS_ADMOB_BANNER_ID')
-            def adRewarded = System.getenv('AURALIS_ADMOB_REWARDED_ID')
-            if (adApp && adBanner && adRewarded) {
-                buildConfigField 'String', 'ADMOB_REWARDED', "\"${adRewarded}\""
-                manifestPlaceholders = [admobAppId: adApp]
-                buildConfigField 'String', 'ADMOB_BANNER', "\"${adBanner}\""
-            }
+            buildConfigField 'String', 'ADMOB_REWARDED', "\"${releaseAdRewarded}\""
+            buildConfigField 'String', 'ADMOB_BANNER', "\"${releaseAdBanner}\""
+            manifestPlaceholders = [admobAppId: releaseAdApp]
         }
     }
 

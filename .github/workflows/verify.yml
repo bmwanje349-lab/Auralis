@@ -214,7 +214,7 @@ jobs:
         id: secrets
         run: |
           missing=""
-          for name in AURALIS_KEYSTORE_BASE64 AURALIS_KEYSTORE_PASSWORD AURALIS_KEY_ALIAS AURALIS_KEY_PASSWORD AURALIS_ADMOB_APP_ID AURALIS_ADMOB_BANNER_ID AURALIS_ADMOB_REWARDED_ID AURALIS_PLAY_KEY; do
+          for name in AURALIS_KEYSTORE_BASE64 AURALIS_KEYSTORE_PASSWORD AURALIS_KEY_ALIAS AURALIS_KEY_PASSWORD AURALIS_PLAY_KEY; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
