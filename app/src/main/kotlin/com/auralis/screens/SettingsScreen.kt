@@ -111,11 +111,11 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         val prefs = app.prefs
 
         section("Look") {
-            label("App theme", "Aurum: brass and vinyl. Cassette: a retro tape deck")
+            label("App theme", "Aurum: brass and vinyl. Cassette: a retro tape deck. Aurora: glass over northern lights")
             add(app.strip(0, 8, Theme.styleNames.mapIndexed { i, name ->
                 app.chip(name, prefs.style == i) { if (prefs.style != i) { prefs.style = i; app.restyle() } }
             }), top = 10, bottom = 12)
-            if (!Theme.aurum && !Theme.tape) {
+            if (prefs.style == 0) {
                 label("Brightness")
                 add(app.themeChips(), top = 10)
                 label("Colour")
