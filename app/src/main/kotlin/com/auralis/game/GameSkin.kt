@@ -23,7 +23,12 @@ internal enum class GameSkin(val title: String, val price: Int, val base: Int, v
     AURORA("Aurora Peaks", -1, 0xFF07182E.toInt(), intArrayOf(0xFF3DFFB0.toInt(), 0xFF41D9FF.toInt(), 0xFF8E7CFF.toInt(), 0xFFFF6FD8.toInt())),
     NEON("Neon Rain", -1, 0xFF150A2E.toInt(), intArrayOf(0xFFFF2E97.toInt(), 0xFF00F0FF.toInt(), 0xFFFFD23F.toInt(), 0xFF9D4DFF.toInt())),
     LAVA("Volcano", -1, 0xFF2A0705.toInt(), intArrayOf(0xFFFF4A1C.toInt(), 0xFFFFB020.toInt(), 0xFFFF7A18.toInt(), 0xFFFF2D55.toInt())),
-    CRYSTAL("Crystal Cavern", -1, 0xFF0C0A24.toInt(), intArrayOf(0xFF2FC8E8.toInt(), 0xFFB455F0.toInt(), 0xFF2FD89A.toInt(), 0xFFF0508C.toInt()))
+    CRYSTAL("Crystal Cavern", -1, 0xFF0C0A24.toInt(), intArrayOf(0xFF2FC8E8.toInt(), 0xFFB455F0.toInt(), 0xFF2FD89A.toInt(), 0xFFF0508C.toInt())),
+    // Moving scenes drawn in code by LivePainter.
+    CRANES("Paper Cranes", -1, 0xFF241B3F.toInt(), intArrayOf(0xFFFF6F61.toInt(), 0xFFFFC15E.toInt(), 0xFF6FD6B8.toInt(), 0xFF8C9BFF.toInt())),
+    FLAP("Departures", -1, 0xFF101216.toInt(), intArrayOf(0xFFFFB300.toInt(), 0xFFFF5A36.toInt(), 0xFF35C2A1.toInt(), 0xFF4C8DFF.toInt())),
+    STORM("Long Rains", -1, 0xFF0B1324.toInt(), intArrayOf(0xFF7DF9FF.toInt(), 0xFFB69CFF.toInt(), 0xFFFFE66D.toInt(), 0xFF5CFFA8.toInt())),
+    ORRERY("Orrery", -1, 0xFF070A18.toInt(), intArrayOf(0xFFE8A65D.toInt(), 0xFF5FC6C9.toInt(), 0xFFD86A8B.toInt(), 0xFF8F8CF2.toInt()))
 }
 
 /**
@@ -32,6 +37,7 @@ internal enum class GameSkin(val title: String, val price: Int, val base: Int, v
  */
 internal class SkinPainter(private val res: Resources) {
     private val scenes = ScenePainter(res)
+    private val moving = LivePainter()
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val add = PorterDuffXfermode(PorterDuff.Mode.ADD)
     private val path = Path()
@@ -273,6 +279,7 @@ internal class SkinPainter(private val res: Resources) {
 
     fun backdrop(c: Canvas, s: GameSkin, width: Float, height: Float, time: Float, beat: Float) {
         if (s == GameSkin.CLASSIC || width < 1f || height < 1f) return
+        if (s.live) { moving.backdrop(c, s, width, height, time, beat); return }
         if (s.painted) { scenes.backdrop(c, s, width, height, time, beat); return }
         prepare(s)
         if (width != w || height != h) { w = width; h = height; base = null; wheel = null }
@@ -590,6 +597,7 @@ internal class SkinPainter(private val res: Resources) {
     /** One tile filling [r]; [near] rises to 1 as it reaches the line, and a missed tile is washed red. */
     fun tile(c: Canvas, s: GameSkin, r: RectF, lane: Int, near: Float, time: Float, failing: Boolean = false) {
         if (s == GameSkin.CLASSIC || r.width() < 1f || r.height() < 1f) return
+        if (s.live) { moving.tile(c, s, r, lane, near, time, failing); return }
         if (s.painted) { scenes.tile(c, s, r, lane, near, time, failing); return }
         prepare(s)
         if (r.width() != tw || abs(r.height() - th) > 1f) { tw = r.width(); th = r.height(); sprites.fill(null) }

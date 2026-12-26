@@ -7,7 +7,7 @@ import kotlin.math.*
 
 /** The skins whose scenery and tiles are pre-rendered pictures (made by tools/theme-art) instead of shapes. */
 internal val GameSkin.painted: Boolean
-    get() = this >= GameSkin.AURORA
+    get() = this >= GameSkin.AURORA && this <= GameSkin.CRYSTAL
 
 /**
  * Shows a painted skin: the picture, plus a little motion that belongs to the place (stars, rain, embers, glints).
