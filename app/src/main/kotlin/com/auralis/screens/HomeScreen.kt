@@ -127,7 +127,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
-                add(app.text("MBS Player", 30f, if (Theme.aurum) Theme.c.accent else Theme.c.text, 760))
+                add(app.text("MBS Player", 30f, if (Theme.aurum || Theme.tape) Theme.c.accent else Theme.c.text, 760))
                 if (Theme.aurum) add(View(app).apply { setBackgroundColor(Theme.c.accent) }, dp(72), dp(2), top = 8)
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
@@ -173,6 +173,18 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         recentBox = app.column().also {
             body.add(it)
             fillRecent(PlayHistory.recentTracks(app, data).take(12), recentAt)
+        }
+
+        // Cassette leads with what you last played, and its three tiles drop into place.
+        val recent = recentBox
+        if (Theme.tape && recent != null) {
+            body.removeView(recent); body.addView(recent, 2)
+            val tiles = favouritesLabel?.parent?.parent as? LinearLayout
+            if (tiles != null) for (i in 0 until tiles.childCount) tiles.getChildAt(i).apply {
+                translationY = -app.dpf(40f); alpha = 0f; rotation = -5f
+                animate().translationY(0f).alpha(1f).rotation(0f).setStartDelay(90L * i).setDuration(320)
+                    .setInterpolator(android.view.animation.OvershootInterpolator()).start()
+            }
         }
 
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
