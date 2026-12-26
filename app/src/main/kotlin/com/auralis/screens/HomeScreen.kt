@@ -127,7 +127,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
-                add(app.text("MBS Player", 30f, if (Theme.aurum || Theme.tape) Theme.c.accent else Theme.c.text, 760))
+                add(app.text("MBS Player", 30f, if (Theme.aurum || Theme.tape || Theme.aurora) Theme.c.accent else Theme.c.text, 760))
                 if (Theme.aurum) add(View(app).apply { setBackgroundColor(Theme.c.accent) }, dp(72), dp(2), top = 8)
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
@@ -187,6 +187,8 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             }
         }
 
+        if (Theme.aurora) (body.parent as? View)?.background = AuroraDrawable()
+
         val albums = data.albums.sortedByDescending { g -> g.tracks.maxOf { it.dateAddedSeconds } }.take(12)
         if (albums.isNotEmpty()) {
             body.add(app.sectionTitle("Albums", "All albums") { app.openLibrary(LibraryScreen.ALBUMS) })
@@ -202,6 +204,13 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         artistStrip = app.strip(20, 14, artists.map { g ->
             app.coverCard(g.cover, g.name, songCount(g.tracks.size), 104, round = true, songs = g.tracks) { app.openGroup(g, GroupKind.ARTIST) }
         }).also { body.add(it); keepAcross(it, artistsAt) }
+        // Aurora opens on a ring of artists, straight under the search box.
+        val ring = artistStrip
+        if (Theme.aurora && ring != null) {
+            val at = body.indexOfChild(ring) - 1
+            val label = body.getChildAt(at)
+            body.removeView(label); body.removeView(ring); body.addView(label, 2); body.addView(ring, 3)
+        }
         // Aurum puts artists ahead of albums.
         val albumRow = albumStrip
         if (Theme.aurum && albumRow != null) {
