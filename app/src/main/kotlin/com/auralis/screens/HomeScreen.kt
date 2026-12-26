@@ -17,7 +17,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     private var signature = ""
 
     // The parts that change while the page stays: only they are touched, so the rest is not built again.
-    private var greetingLabel: TextView? = null
     private var favouritesLabel: TextView? = null
     private var recentBox: LinearLayout? = null
     private var recentShown = ""
@@ -97,12 +96,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    private fun greeting() = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-        in 5..11 -> "Good morning"
-        in 12..16 -> "Good afternoon"
-        else -> "Good evening"
-    }
-
     override fun playbackChanged() = swing.wake()
 
     /** Called by the activity's ticker, so a start that sent no notice is still picked up. */
@@ -127,7 +120,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         swing.clear()
         body.removeAllViews()
         search = null
-        greetingLabel = null
         favouritesLabel = null
         recentBox = null
         recentShown = ""
@@ -135,8 +127,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(app.row {
             setPadding(dp(20), dp(14), dp(10), dp(4))
             add(app.column {
-                add(app.text(greeting(), 13f, Theme.c.muted, 600).also { greetingLabel = it })
-                add(app.text("MBS Player", 30f, Theme.c.text, 760), top = 4)
+                add(app.text("MBS Player", 30f, Theme.c.text, 760))
             }, 0, WRAP, 1f)
             add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
         })
@@ -199,7 +190,6 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
     /** Brings the changing parts up to date, leaving the page, its covers and its scroll places as they are. */
     private fun update(data: LibraryData) {
-        greetingLabel?.text = greeting()
         favouritesLabel?.text = songCount(favouriteCount(data))
         if (recentBox != null) fillRecent(PlayHistory.recentTracks(app, data).take(12))
     }
