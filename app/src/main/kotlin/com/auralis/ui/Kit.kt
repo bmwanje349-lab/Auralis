@@ -42,6 +42,19 @@ internal object Theme {
     private val partners = intArrayOf(0xFF8B45F5.toInt(), 0xFFD83FC8.toInt(), 0xFF12B5CF.toInt(),
         0xFFF53B62.toInt(), 0xFF6D45E8.toInt(), 0xFF1397B8.toInt())
 
+    val styleNames = arrayOf("Auralis", "Aurum")
+    var aurum = false
+        private set
+    private val gold = Palette(false, 0xFF0E0B08.toInt(), 0xFF19140E.toInt(), 0xFF262017.toInt(), 0xFF6B5630.toInt(),
+        0xFFF6EBD3.toInt(), 0xFFB3A383.toInt(), 0xFFE2B65C.toInt(), 0xFFA8742A.toInt(), 0xFF1A1206.toInt())
+    private val goldIcons = mapOf(
+        R.drawable.ic_play to R.drawable.ic_au_play, R.drawable.ic_pause to R.drawable.ic_au_pause,
+        R.drawable.ic_next to R.drawable.ic_au_next, R.drawable.ic_previous to R.drawable.ic_au_previous,
+        R.drawable.ic_home to R.drawable.ic_au_home, R.drawable.ic_library to R.drawable.ic_au_library,
+        R.drawable.ic_search to R.drawable.ic_au_search, R.drawable.ic_settings to R.drawable.ic_au_settings,
+        R.drawable.ic_heart to R.drawable.ic_au_heart, R.drawable.ic_back to R.drawable.ic_au_back)
+    fun icon(res: Int): Int = if (aurum) goldIcons[res] ?: res else res
+
     var c = palette(LIGHT, 0)
         private set
     private var regularFace: Typeface? = null
@@ -75,7 +88,8 @@ internal object Theme {
     }
 
     fun init(context: Context) {
-        c = palette(resolved(context), Prefs(context).accent)
+        aurum = Prefs(context).style == 1
+        c = if (aurum) gold else palette(resolved(context), Prefs(context).accent)
         if (regularFace == null) {
             regularFace = face(context, 470)
             mediumFace = face(context, 600)
@@ -88,6 +102,7 @@ internal object Theme {
     }.getOrNull() ?: Typeface.DEFAULT
 
     fun font(weight: Int): Typeface = when {
+        aurum && weight >= 700 -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
         weight >= 700 -> boldFace
         weight >= 550 -> mediumFace
         else -> regularFace
@@ -108,13 +123,15 @@ internal fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
 
 internal fun Context.box(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
     setColor(color)
-    cornerRadius = dp(radiusDp).toFloat()
+    cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else radiusDp).toFloat()
     if (stroke != null) setStroke(dp(1), stroke)
 }
 
 internal fun Context.gradient(from: Int, to: Int, radiusDp: Int,
                               direction: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR) =
-    GradientDrawable(direction, intArrayOf(from, to)).apply { cornerRadius = dp(radiusDp).toFloat() }
+    GradientDrawable(direction, intArrayOf(from, to)).apply {
+        cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else radiusDp).toFloat()
+    }
 
 /** Gives a view a touch ripple on top of an optional background. */
 internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, onClick: () -> Unit) {
@@ -158,7 +175,7 @@ internal fun LinearLayout.space(weight: Float = 1f) = addView(View(context), Lin
     if (orientation == LinearLayout.HORIZONTAL) 0 else 1, if (orientation == LinearLayout.HORIZONTAL) 1 else 0, weight))
 
 internal fun Context.icon(res: Int, tint: Int = Theme.c.text): ImageView = ImageView(this).apply {
-    setImageResource(res)
+    setImageResource(Theme.icon(res))
     imageTintList = ColorStateList.valueOf(tint)
     scaleType = ImageView.ScaleType.FIT_CENTER
 }
