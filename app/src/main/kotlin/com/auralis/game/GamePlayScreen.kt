@@ -508,7 +508,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
             add(app.iconButton(R.drawable.ic_back, "Back", Color.WHITE, 44, 22) { showReady() }, app.dp(44), app.dp(44))
             add(app.text("Select theme", 24f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER }, top = 4)
             val list = app.column {
-                GameSkin.values().filter { it != GameSkin.CLASSIC }.plus(GameSkin.CLASSIC).chunked(2).forEach { pair ->
+                GameSkin.values().filter { it != GameSkin.CLASSIC }.sortedByDescending { it >= GameSkin.AURORA }.plus(GameSkin.CLASSIC).chunked(2).forEach { pair ->
                     add(app.row {
                         for ((i, skin) in pair.withIndex()) {
                             add(app.column {
