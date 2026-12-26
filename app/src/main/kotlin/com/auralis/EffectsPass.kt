@@ -8,7 +8,7 @@ import android.content.Context
  * in memory only, so it lasts until the app is
  * fully closed: not when it merely goes to the background, or plays on there.
  */
-internal enum class PaidEffect(val title: String) { BASS("Bass boost"), WIDE("Stereo widener") }
+internal enum class PaidEffect(val title: String) { BASS("Virtual Bass Boost"), WIDE("Stereo widener") }
 
 internal object EffectsPass {
     @Volatile private var bassWatched = false

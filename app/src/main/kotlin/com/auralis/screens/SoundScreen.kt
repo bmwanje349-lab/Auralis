@@ -1,5 +1,7 @@
 package com.auralis
 
+import android.widget.TextView
+import android.util.TypedValue
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -200,7 +202,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             { v -> if (v > 0) "+$v dB" else "$v dB" },
             { v -> touched(); set(v.toFloat()); service.soundChanged(SoundPart.EQ) }, { fillPresets() })
         // Bass is a one-sided boost like MBS's: 0 to 100 percent, no cut side. It shows a percentage, not dB.
-        val bassKnob = KnobView(app, 0, 100, (s.bassTone / SoundPresets.MAX_BASS_DB * 100f).roundToInt(), "Bass",
+        val bassKnob = KnobView(app, 0, 100, (s.bassTone / SoundPresets.MAX_BASS_DB * 100f).roundToInt(), "Bass Boost",
             { v -> "$v%" },
             { v -> touched(); s.bassTone = v / 100f * SoundPresets.MAX_BASS_DB; service.soundChanged(SoundPart.EQ) },
             { fillPresets() })
@@ -324,7 +326,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             val title = effect.title
             setPadding(dp(10), dp(16), dp(10), dp(14))
             gravity = Gravity.CENTER_HORIZONTAL
-            add(app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            add(app.text(title, 15f, Theme.c.text, 700, 1).apply { fitOneLine() }, MATCH, dp(22))
             add(KnobView(app, 0, 100, amount, "Strength", { "$it%" }, {}).apply {
                 active = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -363,11 +365,11 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 service.soundChanged(part)
             })
             knob.active = on
-            val heading = app.text(title, 15f, Theme.c.text, 700, 1).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            val heading = app.text(title, 15f, Theme.c.text, 700, 1).apply { fitOneLine() }
             if (!blinks) return card {
                 setPadding(dp(10), dp(16), dp(10), dp(14))
                 gravity = Gravity.CENTER_HORIZONTAL
-                add(heading)
+                add(heading, MATCH, dp(22))
                 add(knob, dp(124), WRAP, top = 12)
                 add(toggle, WRAP, WRAP, top = 8)
             }
@@ -382,7 +384,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
                 background = shape
                 setPadding(dp(10), dp(16), dp(10), dp(14))
                 gravity = Gravity.CENTER_HORIZONTAL
-                add(heading)
+                add(heading, MATCH, dp(22))
                 add(knob, dp(124), WRAP, top = 12)
                 add(toggle, WRAP, WRAP, top = 8)
             }
@@ -404,7 +406,7 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             gravity = Gravity.TOP
             // Each card stands on its own: one can be open while the other still waits for its ad.
             if (!bassOpen) add(locked(PaidEffect.BASS, s.bassAmount), 0, MATCH, 1f, right = 6)
-            else add(dial("Bass boost", s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
+            else add(dial(PaidEffect.BASS.title, s.bassOn, s.bassAmount, { s.bassOn = it }, { s.bassAmount = it }, SoundPart.BASS,
                 blinks = SoundHints.bassBlinks(app.prefs.bassHintDone), touched = { app.prefs.bassHintDone = true }),
                 0, MATCH, 1f, right = 6)
             if (!wideOpen) add(locked(PaidEffect.WIDE, s.wideAmount), 0, MATCH, 1f, left = 6)
@@ -584,4 +586,10 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         val CHANNELS = arrayOf("Both", "Left", "Right")
         const val LEVELLING_ABOUT = "Levels songs that have volume tags."
     }
+}
+
+/** Centres a card's title and shrinks it when the card is too narrow for it. */
+private fun TextView.fitOneLine() {
+    gravity = Gravity.CENTER
+    setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, TypedValue.COMPLEX_UNIT_SP)
 }
