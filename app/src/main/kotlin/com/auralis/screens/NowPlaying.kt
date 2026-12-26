@@ -164,8 +164,8 @@ internal class NowPlaying(private val app: MainActivity) {
             add(app.iconButton(R.drawable.ic_more, "More options") { more() }, dp(48), dp(48))
         })
 
-        art = (if (Theme.aurum) VinylView(app) else ImageView(app)).apply {
-            if (!Theme.aurum) roundCorners(26)
+        art = (if (Theme.aurum) VinylView(app) else if (Theme.tape) CassetteView(app) else ImageView(app)).apply {
+            if (!Theme.aurum && !Theme.tape) roundCorners(26)
             elevation = app.dpf(18f)
             contentDescription = "Album cover"
         }
@@ -383,6 +383,14 @@ internal class NowPlaying(private val app: MainActivity) {
             repeat(3) { val v = column.getChildAt(from); column.removeViewAt(from); console.addView(v) }
             column.addView(console, from, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(app.dp(12), app.dp(8), app.dp(12), app.dp(4)) })
         }
+        if (Theme.tape) {
+            // Cassette layout: the keys sit right under the deck, the song card follows.
+            val keys = play.parent as LinearLayout
+            column.removeView(keys)
+            keys.background = app.box(Theme.c.raised, 8, Theme.c.line)
+            keys.setPadding(0, app.dp(6), 0, app.dp(6))
+            column.addView(keys, column.indexOfChild(stage) + 1, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(app.dp(14), 0, app.dp(14), app.dp(10)) })
+        }
         column.add(app.row {
             add(timerBox, dp(48), dp(54))
             space()
@@ -580,6 +588,7 @@ internal class NowPlaying(private val app: MainActivity) {
             if (service.isShuffleEnabled()) " · shuffled" else ""
         val playing = service.isPlaying()
         (art as? VinylView)?.spinning = playing
+        (art as? CassetteView)?.spinning = playing
         play.setImageResource(com.auralis.Theme.icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
         play.contentDescription = if (playing) "Pause" else "Play"
         shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
