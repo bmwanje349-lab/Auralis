@@ -1053,7 +1053,8 @@ class PlaybackService : Service() {
                     skipBrokenTrack(s, t.message ?: t.javaClass.simpleName)
                 }
             }
-            if (failedPreload) preloadBlockedUntil = SystemClock.elapsedRealtime() + 5_000L
+            // A file that cannot be opened is not tried again every few seconds for the rest of the song.
+            if (failedPreload) preloadBlockedUntil = SystemClock.elapsedRealtime() + 30_000L
             if (failedPreload && pendingManualTarget >= 0) {
                 val target = pendingManualTarget
                 val shouldPlay = isPlaying()
@@ -1419,7 +1420,7 @@ class PlaybackService : Service() {
      */
     private fun queueFullWait(s: PlaybackSession): Long = when {
         outputTrack?.playState != AudioTrack.PLAYSTATE_PLAYING -> 40L
-        s !== session && s !== transitionIncoming -> 20L
+        s !== session && s !== transitionIncoming -> 40L
         else -> 10L
     }
 
@@ -2108,7 +2109,13 @@ class PlaybackService : Service() {
         if (SystemClock.elapsedRealtime() < preloadBlockedUntil) return
         val fadeMs = transitionSettings.automaticCrossfadeMs(shuffleEnabled)
         val leadMs = max(max(transitionSettings.gaplessPreloadMs, fadeMs + 1500), DEFAULT_PRELOAD_LEAD_MS)
-        if (active.durationMs <= 0L) {
+        // The next song is made ready soon after this one starts, so Next takes the same short time whenever it is
+        // pressed. The wait first leaves the phone free while the current song settles in.
+        val settled = repeatMode != REPEAT_ONE &&
+            active.framesConsumed >= active.sampleRate.toLong() * EARLY_PRELOAD_AFTER_MS / 1000L
+        if (settled) {
+            // Ready early: nothing more to wait for.
+        } else if (active.durationMs <= 0L) {
             // Unknown length: preload as soon as the decoder has read the whole file.
             if (!active.decoderDone.get()) return
         } else {
@@ -2533,5 +2540,6 @@ class PlaybackService : Service() {
         private const val CHANNEL_ID = "auralis-playback"
         private const val NOTIFICATION_ID = 41
         private const val DEFAULT_PRELOAD_LEAD_MS = 3_000
+        private const val EARLY_PRELOAD_AFTER_MS = 1_500
     }
 }
