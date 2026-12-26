@@ -1989,12 +1989,16 @@ class PlaybackService : Service() {
         }
         // Taken before the old session is cleared away, which would otherwise close it.
         val reader = if (keepReader) session?.reader?.takeIf { it.uri == entry.uri && !it.broken }?.share() else null
+        // A song already made ready as the next one keeps its open file, even when it has to start on a new output.
+        val ready = if (reader != null) null else synchronized(sessionLock) {
+            preloadedSession?.takeIf { it.entry.uri == entry.uri && it.running.get() }?.reader?.takeIf { !it.broken }?.share()
+        }
         stopCurrent(changingSong = true)
         heldPositionMs = 0L
         if (autoPlay) acquireWakeLock() else releaseWakeLock()
         preloadBlockedUntil = 0L
         val next = PlaybackSession(entry, positionMs.coerceAtLeast(0L), autoPlay)
-        next.reader = reader ?: takeSpare(entry.uri)
+        next.reader = reader ?: ready ?: takeSpare(entry.uri)
         synchronized(sessionLock) {
             session = next
             val thread = Thread({ prepareAndStart(next, false) }, "Auralis-prepare")
