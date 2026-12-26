@@ -214,6 +214,8 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             { v -> touched(); s.bassTone = v / 100f * SoundPresets.MAX_BASS_DB; service.soundChanged(SoundPart.EQ) },
             { fillPresets() })
         val trebleKnob = tone("Treble", s.trebleTone) { s.trebleTone = it }
+        bassKnob.labelOnTop = true
+        trebleKnob.labelOnTop = true
         fun resetTone() {
             s.bassTone = 0f
             s.trebleTone = 0f

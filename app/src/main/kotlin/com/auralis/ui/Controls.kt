@@ -211,6 +211,10 @@ internal class KnobView(
     private var lastY = 0f
     private var lastAngle = 0f
     private var carry = 0f
+    /** The strip at the top that holds the label; the dial sits under it. */
+    private val labelHeight get() = if (labelOnTop) dpf(22f) else 0f
+    var labelOnTop = false
+        set(v) { field = v; invalidate() }
     var value = initial.coerceIn(min, max)
         set(v) { field = v.coerceIn(min, max); contentDescription = "$label ${format(field)}"; invalidate() }
     var active = true
@@ -228,7 +232,7 @@ internal class KnobView(
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
-        val cy = width / 2f
+        val cy = labelHeight + width / 2f
         val r = width / 2f - dpf(10f)
         val fraction = (value - min) / (max - min).toFloat()
         val accent = if (active) Theme.c.accent else Theme.c.muted
@@ -257,10 +261,10 @@ internal class KnobView(
         canvas.drawText(format(value), cx, cy + paint.textSize * 0.36f, paint)
         paint.typeface = Theme.font(600)
         paint.textSize = dpf(13f) * resources.configuration.fontScale.coerceAtMost(1.15f)
-        canvas.drawText(label, cx, height - dpf(5f), paint)
+        canvas.drawText(label, cx, if (labelOnTop) dpf(14f) else height - dpf(5f), paint)
     }
 
-    private fun angleOf(e: MotionEvent) = (atan2(e.y - width / 2f, e.x - width / 2f) * 180f / PI.toFloat())
+    private fun angleOf(e: MotionEvent) = (atan2(e.y - labelHeight - width / 2f, e.x - width / 2f) * 180f / PI.toFloat())
 
     private fun nudge(degreesOrPixels: Float, range: Float) {
         carry += degreesOrPixels / range * (max - min)
@@ -279,7 +283,7 @@ internal class KnobView(
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (hypot(e.x - width / 2f, e.y - width / 2f) > width / 2f) return false
+                if (hypot(e.x - width / 2f, e.y - labelHeight - width / 2f) > width / 2f) return false
                 parent.requestDisallowInterceptTouchEvent(true)
                 lastY = e.y
                 lastAngle = angleOf(e)
@@ -291,7 +295,7 @@ internal class KnobView(
                 if (turn > 180f) turn -= 360f
                 if (turn < -180f) turn += 360f
                 val lift = lastY - e.y
-                val onRim = hypot(e.x - width / 2f, e.y - width / 2f) > width * 0.27f
+                val onRim = hypot(e.x - width / 2f, e.y - labelHeight - width / 2f) > width * 0.27f
                 if (onRim && abs(turn) > 0.2f) nudge(turn, 270f) else nudge(lift, dpf(200f))
                 lastAngle = angle
                 lastY = e.y

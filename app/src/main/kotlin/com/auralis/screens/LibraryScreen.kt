@@ -179,11 +179,9 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             addView(pull, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
             addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
-            locate = app.iconButton(R.drawable.ic_locate, "Go to the song playing", Theme.c.accent, 46, 24, Theme.c.raised) { goToPlaying() }
-            locate.elevation = app.dpf(4f)
-            addView(locate, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
+            locate = app.iconButton(R.drawable.ic_locate, "Go to the song playing", Theme.c.muted, 40, 24) { goToPlaying() }
+            addView(locate, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM or Gravity.END).apply {
                 marginEnd = dp(18)
-                bottomMargin = dp(14)
             })
         }, MATCH, 0, 1f)
         showTab(tab)
