@@ -155,7 +155,7 @@ internal class MiniPlayer(private val app: MainActivity) {
             }
         }
         val playing = service.isPlaying()
-        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.setImageResource(com.auralis.Theme.icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
         play.contentDescription = if (playing) "Pause" else "Play"
         tick()
     }
