@@ -3,6 +3,8 @@ package com.auralis
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -81,10 +83,12 @@ internal class SliderView(
 
     /** The colour at each value. When set, the slider is drawn as one solid pill. Only for ranges from zero up. */
     var blendColor: ((Int) -> Int)? = null
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { field = v; shader = null; requestLayout(); invalidate() }
+    private var shader: LinearGradient? = null
+    private var shaderWidth = 0
     private val outline = Path()
 
-    /** One solid pill: it fills in the colour of the level, with a small grip at the end and a notch at 100. */
+    /** One pill: it fills with colours that blend along it, with a small grip at the end and a notch at 100. */
     private fun drawBlend(canvas: Canvas, color: (Int) -> Int) {
         val half = dpf(22f)
         val y = height / 2f
@@ -93,10 +97,21 @@ internal class SliderView(
         outline.addRoundRect(0f, y - half, width.toFloat(), y + half, dpf(16f), dpf(16f), Path.Direction.CW)
         canvas.save()
         canvas.clipPath(outline)
-        paint.color = Theme.c.line
+        // The colours lie along the bar and melt into one another: faint ahead of the level, full up to it.
+        if (shader == null || shaderWidth != width) {
+            // Yellow sits between green and orange so that the blend stays bright instead of turning muddy.
+            shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
+                intArrayOf(color(min), color(75), 0xFFFFD60A.toInt(), color(125), color(175), color(max)),
+                floatArrayOf(0f, 0.30f, 0.50f, 0.66f, 0.88f, 1f), Shader.TileMode.CLAMP)
+            shaderWidth = width
+        }
+        paint.shader = shader
+        paint.color = -1
+        paint.alpha = 46
         canvas.drawRect(0f, y - half, width.toFloat(), y + half, paint)
-        paint.color = if (isEnabled) color(value) else Theme.c.muted
+        paint.alpha = if (isEnabled) 255 else 90
         canvas.drawRect(0f, y - half, x, y + half, paint)
+        paint.shader = null
         canvas.restore()
         if (max > 100) {
             val mark = xOf(100)
