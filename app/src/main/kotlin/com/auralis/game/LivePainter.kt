@@ -120,6 +120,7 @@ internal class LivePainter {
         cloud = when (s) {
             GameSkin.CRANES -> makeCloud(rgb(0x7A2F72), rgb(0xFFB59A))
             GameSkin.STORM -> makeCloud(rgb(0x0B1230), rgb(0x8FA6E8))
+            GameSkin.FLAP -> makeCloud(rgb(0x6E4A86), rgb(0xFFC9A8))
             GameSkin.ORRERY -> makeCloud(rgb(0x3B1E8C), rgb(0x28C6D8))
             else -> null
         }
@@ -131,7 +132,7 @@ internal class LivePainter {
         sky?.let { c.drawBitmap(it, 0f, 0f, fill(-1)) }
         when (s) {
             GameSkin.CRANES -> dusk(c, time, beat)
-            GameSkin.FLAP -> board(c, time, beat)
+            GameSkin.FLAP -> cockpit(c, time, beat)
             GameSkin.STORM -> storm(c, time, beat)
             else -> orrery(c, time, beat)
         }
@@ -188,41 +189,136 @@ internal class LivePainter {
         wing(c, x - s * 0.3f, y, x - s * 0.05f, y - s * 1.25f * flap, x + s * 0.3f, y + s * 0.05f, color, lit)
     }
 
-    private val words = arrayOf("KAMPALA", "AURALIS", "ENCORE ", "TOKYO  ", "ON TIME", " LAGOS ", "REPEAT ", "  RIO  ")
+    private var deck: Bitmap? = null
 
-    private fun board(c: Canvas, t: Float, beat: Float) {
-        val cw = w / 7f; val ch = cw * 1.5f
-        p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); p.textAlign = Paint.Align.CENTER
-        airfield(c, t, beat)
-        for (row in (h * 0.46f / ch).toInt() + 1..(h / ch).toInt()) for (col in 0..6) {
-            val phase = t * 0.32f - row * 0.11f - col * 0.035f
-            val cycle = floor(phase).toInt()
-            val turning = (frac(phase) * 3f).coerceAtMost(1f)
-            val steps = turning * 5f
-            val step = steps.toInt().coerceAtMost(4)
-            val target = words[Math.floorMod(row + cycle, words.size)][col]
-            val ch0 = if (turning >= 1f || step == 4) target else 'A' + ((hash(row * 7 + col + step * 13 + cycle) * 26).toInt())
-            val x = col * cw + cw * 0.06f; val y = row * ch + ch * 0.05f
-            val mid = y + ch * 0.45f
-            box.set(x, y, x + cw * 0.88f, y + ch * 0.9f)
-            c.drawRoundRect(box, cw * 0.09f, cw * 0.09f, grad(y, y + ch * 0.9f, rgb(0x3A3D47), rgb(0x1B1D24), rgb(0x08090C), rgb(0x24262E)))
-            val lit = if (turning < 1f) GameSkin.FLAP.lanes[(col + row) % 4] else rgb(0xF6E7C1)
-            fill(lit).textSize = ch * 0.56f
-            c.drawText(ch0.toString(), box.centerX(), mid + ch * 0.2f, p)
-            if (turning < 1f) {
-                val fold = abs(cos(steps * PI.toFloat()))
-                c.drawRect(x, mid - ch * 0.45f * fold, x + cw * 0.88f, mid, fill(tint(rgb(0x50545F), 190)))
-                glow(c, box.centerX(), mid, cw * 0.8f, lit, 70)
-            }
-            c.drawLine(x, mid, x + cw * 0.88f, mid, line(Color.BLACK, ch * 0.022f))
-            c.drawLine(x + cw * 0.08f, y + ch * 0.015f, x + cw * 0.8f, y + ch * 0.015f, line(0x44FFFFFF, ch * 0.012f))
+    private fun poly(vararg v: Float): Path {
+        path.rewind(); path.moveTo(v[0] * w, v[1] * h)
+        for (i in 2 until v.size step 2) path.lineTo(v[i] * w, v[i + 1] * h)
+        path.close(); return path
+    }
+
+    private fun screw(c: Canvas, x: Float, y: Float) {
+        val r = w * 0.007f
+        c.drawCircle(x, y, r, ball(x, y, r, rgb(0x6E727A))); c.drawLine(x - r * 0.6f, y - r * 0.4f, x + r * 0.6f, y + r * 0.4f, line(rgb(0x15161A), r * 0.3f))
+    }
+
+    private fun knob(c: Canvas, x: Float, y: Float, r: Float) {
+        c.drawCircle(x + r * 0.2f, y + r * 0.35f, r * 1.1f, fill(0x99000000.toInt()))
+        c.drawCircle(x, y, r, ball(x, y, r, rgb(0x4A4E57)))
+        c.drawLine(x, y, x, y - r * 0.85f, line(Color.WHITE, r * 0.16f))
+    }
+
+    /** Everything that never moves, with the windscreen panes cut out. */
+    private fun makeDeck(): Bitmap {
+        val b = Bitmap.createBitmap(w.toInt(), h.toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawRect(0f, 0f, w, h, grad(0f, h, rgb(0x15171C), rgb(0x41454F), rgb(0x2B2E36), rgb(0x0C0D11)))
+        val cut = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+        for (pane in arrayOf(floatArrayOf(0f, 0.15f, 0.13f, 0.11f, 0.17f, 0.47f, 0f, 0.43f), floatArrayOf(0.16f, 0.108f, 0.485f, 0.098f, 0.485f, 0.47f, 0.2f, 0.47f),
+                floatArrayOf(0.515f, 0.098f, 0.84f, 0.108f, 0.8f, 0.47f, 0.515f, 0.47f), floatArrayOf(0.87f, 0.11f, 1f, 0.15f, 1f, 0.43f, 0.83f, 0.47f))) {
+            c.drawPath(poly(*pane), cut); c.drawPath(path, line(rgb(0x07080A), w * 0.022f)); c.drawPath(path, line(rgb(0x6B707C), w * 0.004f))
         }
+        // Overhead switch panel.
+        for (row in 0..2) for (i in 0..11) {
+            val x = w * (0.07f + i * 0.078f); val y = h * (0.018f + row * 0.027f)
+            c.drawRoundRect(x - w * 0.027f, y - h * 0.01f, x + w * 0.027f, y + h * 0.01f, w * 0.006f, w * 0.006f, fill(rgb(0x101116)))
+            c.drawLine(x, y + h * 0.004f, x, y - h * 0.007f, line(rgb(0xC9CDD6), w * 0.012f))
+        }
+        // Glareshield with the autopilot strip.
+        c.drawPath(poly(0f, 0.475f, 0.25f, 0.462f, 0.75f, 0.462f, 1f, 0.475f, 1f, 0.548f, 0f, 0.548f), grad(h * 0.462f, h * 0.548f, rgb(0x55596A), rgb(0x1A1C22), rgb(0x08090C)))
+        c.drawRoundRect(w * 0.1f, h * 0.488f, w * 0.9f, h * 0.536f, w * 0.015f, w * 0.015f, fill(rgb(0x262930)))
+        for (i in 0..3) c.drawRect(w * (0.14f + i * 0.2f), h * 0.493f, w * (0.26f + i * 0.2f), h * 0.512f, fill(rgb(0x060705)))
+        for (i in 0..3) knob(c, w * (0.2f + i * 0.2f), h * 0.524f, w * 0.018f)
+        // Instrument bezels.
         for (i in 0..2) {
-            val x = w * (0.5f * i + sin(t * 0.6f + i * 2f) * 0.18f)
-            glow(c, x, -h * 0.02f, w * (0.75f + beat * 0.15f), rgb(0xFFB45A), 120 + (beat * 90).toInt())
+            val l = w * floatArrayOf(0.025f, 0.355f, 0.685f)[i]; val r = l + w * 0.29f
+            c.drawRoundRect(l, h * 0.563f, r, h * 0.737f, w * 0.022f, w * 0.022f, grad(h * 0.563f, h * 0.737f, rgb(0x6A6F7A), rgb(0x17181D)))
+            c.drawRect(l + w * 0.016f, h * 0.572f, r - w * 0.016f, h * 0.728f, fill(rgb(0x04060A)))
+            for (sx in floatArrayOf(l + w * 0.012f, r - w * 0.012f)) { screw(c, sx, h * 0.567f); screw(c, sx, h * 0.733f) }
         }
-        val sweep = frac(t * 0.14f) * 1.6f - 0.3f
-        for (i in 0..4) glow(c, w * i / 4f, h * sweep, w * 0.25f, rgb(0x7FA8FF), 65)
+        // Centre pedestal and throttle quadrant.
+        c.drawPath(poly(0.33f, 0.75f, 0.67f, 0.75f, 0.75f, 1f, 0.25f, 1f), grad(h * 0.75f, h, rgb(0x50545F), rgb(0x16181D)))
+        c.drawPath(path, line(rgb(0x7C818D), w * 0.004f))
+        for (x in floatArrayOf(0.44f, 0.56f)) c.drawRoundRect(w * (x - 0.012f), h * 0.775f, w * (x + 0.012f), h * 0.91f, w * 0.012f, w * 0.012f, fill(rgb(0x030304)))
+        for (i in 0..4) knob(c, w * (0.36f + i * 0.07f), h * 0.955f, w * 0.022f)
+        for (i in 0..11) for (side in 0..1) screw(c, w * (if (side == 0) 0.015f else 0.985f), h * (0.57f + i * 0.036f))
+        return b
+    }
+
+    private fun cockpit(c: Canvas, t: Float, beat: Float) {
+        val bank = sin(t * 0.35f) * 7f + sin(t * 0.9f) * 1.5f
+        // The world outside banks with the aircraft.
+        c.save(); c.rotate(bank, w / 2f, h * 0.33f)
+        val hz = h * 0.33f
+        c.drawRect(-w, -h * 0.2f, w * 2f, hz, grad(h * 0.08f, hz, rgb(0x071233), rgb(0x3A3D8F), rgb(0xD96A68), rgb(0xFFD08A)))
+        glow(c, w * 0.66f, hz, w * (0.55f + beat * 0.12f), rgb(0xFF9D4D), 230)
+        c.drawCircle(w * 0.66f, hz - w * 0.02f, w * 0.065f, fill(rgb(0xFFF1C9)))
+        c.drawRect(-w, hz, w * 2f, h * 0.7f, grad(hz, h * 0.5f, rgb(0x6E3F62), rgb(0x0A0C1C)))
+        for (i in 0..110) {
+            val f = frac(hash(i) + t * 0.09f); val q = f * f
+            val x = w * 0.5f + (hash(i + 40) - 0.5f) * w * (0.2f + q * 4f)
+            c.drawCircle(x, hz + q * h * 0.17f, w * (0.0012f + q * 0.006f), fill(tint(if (i % 4 == 0) rgb(0xFFF4DC) else rgb(0xFFB347), (60 + f * 195).toInt())))
+        }
+        // Cloud wisps rush at the glass.
+        drift(c, h * 0.2f, h * 0.18f, t * 0.03f, 150)
+        for (i in 0..8) {
+            val f = frac(hash(i + 90) + t * (0.22f + hash(i) * 0.1f)); val a = hash(i + 33) * 6.2832f
+            glow(c, w * 0.5f + cos(a) * f * f * w, hz + sin(a) * f * f * h * 0.3f, w * (0.03f + f * f * 0.35f), rgb(0xE9C4D8), (f * 80).toInt())
+        }
+        c.restore()
+        val d = deck?.takeIf { it.width == w.toInt() && it.height == h.toInt() } ?: makeDeck().also { deck = it }
+        c.drawBitmap(d, 0f, 0f, fill(-1))
+        glow(c, w * 0.66f, h * 0.47f, w * 0.6f, rgb(0xFF8A4A), 70)
+        // Lit switches and autopilot read-outs.
+        for (i in 0..11) glow(c, w * (0.07f + i * 0.078f), h * 0.031f, w * 0.018f, if (i % 5 == 0) rgb(0xFFB020) else rgb(0x38E08A), if (hash(i + floor(t * 1.3f).toInt() * 17) > 0.35f) 230 else 50)
+        p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textAlign = Paint.Align.CENTER
+        val values = arrayOf("250", "%03d".format(87 + (bank * 0.6f).toInt()), "FL350", "+%03d".format((sin(t * 0.35f) * 120).toInt().coerceAtLeast(0)))
+        for (i in 0..3) { fill(rgb(0xFFB347)).textSize = w * 0.032f; c.drawText(values[i], w * (0.2f + i * 0.2f), h * 0.508f, p) }
+        val top = h * 0.572f; val bottom = h * 0.728f; val my = (top + bottom) / 2f
+        // Primary flight display: a horizon that rolls against the fixed aircraft mark.
+        var x = w * 0.17f
+        c.save(); c.clipRect(w * 0.041f, top, w * 0.299f, bottom); c.rotate(-bank, x, my)
+        val pitch = sin(t * 0.5f) * h * 0.012f
+        c.drawRect(0f, top - h, w * 0.5f, my + pitch, fill(rgb(0x1E78D0))); c.drawRect(0f, my + pitch, w * 0.5f, bottom + h, fill(rgb(0x8A5A2B)))
+        c.drawLine(0f, my + pitch, w * 0.5f, my + pitch, line(Color.WHITE, w * 0.004f))
+        for (k in -3..3) if (k != 0) c.drawLine(x - w * 0.03f, my + pitch + k * h * 0.018f, x + w * 0.03f, my + pitch + k * h * 0.018f, line(Color.WHITE, w * 0.0025f))
+        c.restore()
+        for (side in -1..1 step 2) c.drawLine(x + side * w * 0.025f, my, x + side * w * 0.085f, my, line(rgb(0xFFD400), w * 0.009f))
+        c.drawCircle(x, my, w * 0.007f, fill(rgb(0xFFD400)))
+        // Navigation display with a sweeping radar.
+        x = w * 0.5f
+        for (k in 1..3) c.drawCircle(x, my, w * 0.04f * k, line(tint(rgb(0x3DDC84), 90), w * 0.002f))
+        for (k in 0..16) { val a = t * 2f - k * 0.07f; c.drawLine(x, my, x + cos(a) * w * 0.12f, my + sin(a) * w * 0.12f, line(tint(rgb(0x3DDC84), 190 - k * 11), w * 0.006f)) }
+        c.drawLine(x, my, x + w * 0.03f, my - h * 0.04f, line(rgb(0xFF4FD8), w * 0.004f)); c.drawLine(x + w * 0.03f, my - h * 0.04f, x - w * 0.02f, my - h * 0.07f, line(rgb(0xFF4FD8), w * 0.004f))
+        plane(c, x, my, w * 0.022f, -90f, Color.WHITE)
+        // Engine gauges that jump with the beat.
+        for (i in 0..3) {
+            val gx = w * (0.76f + (i % 2) * 0.14f); val gy = h * (0.612f + (i / 2) * 0.075f); val r = w * 0.052f
+            val v = 150f + beat * 60f + sin(t * 2f + i) * 8f
+            box.set(gx - r, gy - r, gx + r, gy + r)
+            c.drawArc(box, 140f, 260f, false, line(rgb(0x2C313C), w * 0.008f)); c.drawArc(box, 140f, v, false, line(if (v > 195f) rgb(0xFFB020) else rgb(0x38E08A), w * 0.008f))
+            val a = (140f + v) * 0.017453f; c.drawLine(gx, gy, gx + cos(a) * r, gy + sin(a) * r, line(Color.WHITE, w * 0.004f))
+            fill(Color.WHITE).textSize = w * 0.028f; c.drawText((v / 2.6f).toInt().toString(), gx + r * 0.3f, gy + r * 0.8f, p)
+        }
+        // Thrust levers.
+        for ((i, px) in floatArrayOf(0.44f, 0.56f).withIndex()) {
+            val y = h * (0.82f - beat * 0.012f + sin(t * 0.7f + i * 0.3f) * 0.008f)
+            c.drawLine(w * px, h * 0.905f, w * px, y, line(rgb(0x9AA0AC), w * 0.022f))
+            box.set(w * (px - 0.045f), y - h * 0.018f, w * (px + 0.045f), y + h * 0.014f)
+            c.drawRoundRect(box, w * 0.02f, w * 0.02f, grad(box.top, box.bottom, rgb(0x5A5E68), rgb(0x0B0C0F)))
+        }
+        // Both yokes turn together with the bank.
+        for (yx in floatArrayOf(0.14f, 0.86f)) {
+            val cx = w * yx; val cy = h * 0.855f
+            c.drawLine(cx, h, cx, cy, line(rgb(0x0A0B0E), w * 0.075f)); c.drawLine(cx - w * 0.012f, h, cx - w * 0.012f, cy, line(rgb(0x3C404A), w * 0.012f))
+            c.save(); c.rotate(bank * 3.2f, cx, cy)
+            path.rewind(); path.moveTo(cx - w * 0.115f, cy - h * 0.055f); path.cubicTo(cx - w * 0.155f, cy + h * 0.03f, cx - w * 0.08f, cy + h * 0.025f, cx, cy + h * 0.008f)
+            path.cubicTo(cx + w * 0.08f, cy + h * 0.025f, cx + w * 0.155f, cy + h * 0.03f, cx + w * 0.115f, cy - h * 0.055f)
+            c.drawPath(path, line(rgb(0x050506), w * 0.058f)); c.drawPath(path, line(rgb(0x23252C), w * 0.04f)); c.drawPath(path, line(rgb(0x5C616E), w * 0.008f))
+            c.drawRoundRect(cx - w * 0.048f, cy - h * 0.014f, cx + w * 0.048f, cy + h * 0.026f, w * 0.018f, w * 0.018f, grad(cy - h * 0.014f, cy + h * 0.026f, rgb(0x474B55), rgb(0x0E0F13)))
+            glow(c, cx + w * 0.11f * if (yx < 0.5f) 1f else -1f, cy - h * 0.052f, w * 0.022f, rgb(0xFF3B4E), 230)
+            c.restore()
+        }
     }
 
     private fun fork(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, seed: Int, width: Float, depth: Int, jag: Float = w * 0.11f) {
@@ -317,29 +413,6 @@ internal class LivePainter {
         for (i in 1..7) path.lineTo(xs[i] * s, ys[i] * s)
         for (i in 6 downTo 1) path.lineTo(xs[i] * s, -ys[i] * s)
         path.close(); c.drawPath(path, fill(color)); c.restore()
-    }
-
-    private fun airfield(c: Canvas, t: Float, beat: Float) {
-        val floor = h * 0.46f; val horizon = h * 0.34f
-        c.drawRect(0f, 0f, w, floor, grad(0f, horizon, rgb(0x0B1540), rgb(0x553080), rgb(0xE86A4E), rgb(0xFFC46B)))
-        glow(c, w * 0.72f, horizon, w * (0.6f + beat * 0.15f), rgb(0xFF9A45), 210)
-        c.drawCircle(w * 0.72f, horizon, w * 0.11f, fill(rgb(0xFFE9B8)))
-        c.drawRect(0f, horizon, w, floor, grad(horizon, floor, rgb(0x2A1730), rgb(0x07060E)))
-        // Runway lights chase towards the horizon.
-        for (i in 0..11) {
-            val f = frac(i / 12f + t * 0.3f); val y = horizon + (floor - horizon) * f * f
-            for (side in -1..1 step 2) glow(c, w * 0.4f + side * w * 0.5f * f * f, y, w * (0.012f + f * 0.04f), rgb(0xFFD070), 255)
-        }
-        // One plane takes off, another cruises with its contrail.
-        val f = frac(t * 0.11f)
-        val x = w * (-0.3f + f * 1.7f); val y = horizon + h * 0.02f - h * 0.27f * f * f
-        plane(c, x, y, w * (0.1f + f * 0.14f), -8f - f * 22f, rgb(0x120C24))
-        if ((t * 3f).toInt() % 2 == 0) glow(c, x, y, w * 0.07f, rgb(0xFF3B4E), 255)
-        val g = frac(t * 0.045f + 0.5f); val fx = w * (1.2f - g * 1.5f)
-        c.drawLine(fx, h * 0.09f, fx + w * 0.45f, h * 0.11f, line(tint(rgb(0xFFC9B0), 110), w * 0.008f))
-        plane(c, fx, h * 0.09f, w * 0.05f, 182f, rgb(0xFFE3D0))
-        for (i in 1..3) c.drawLine(w * i / 4f, 0f, w * i / 4f, floor, line(rgb(0x07070B), w * 0.012f))
-        c.drawRect(0f, floor - h * 0.008f, w, floor + h * 0.008f, fill(rgb(0x14151C)))
     }
 
     private fun village(c: Canvas, t: Float) {
