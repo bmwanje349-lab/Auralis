@@ -415,7 +415,22 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
             plate.style = android.graphics.Paint.Style.STROKE; plate.strokeWidth = dpf(1f); plate.color = Theme.c.line
             canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
         }
+        if (Theme.tape) {
+            // A tape spine: outlined label with a coloured end.
+            val x = dpf(10f); val y = dpf(3f)
+            plate.style = android.graphics.Paint.Style.FILL; plate.color = Theme.c.surface
+            canvas.drawRect(x, y, width - x, height - y, plate)
+            plate.color = if ((title.text.hashCode() and 1) == 0) Theme.c.accent else Theme.c.accent2
+            canvas.drawRect(x, y, x + dpf(7f), height - y, plate)
+            plate.style = android.graphics.Paint.Style.STROKE; plate.strokeWidth = dpf(1.5f); plate.color = Theme.c.line
+            canvas.drawRect(x, y, width - x, height - y, plate)
+        }
         super.dispatchDraw(canvas)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Theme.tape) { rotationX = -50f; alpha = 0.2f; animate().rotationX(0f).alpha(1f).setDuration(220).start() }
     }
 
     init {
