@@ -11,6 +11,9 @@ internal class Prefs(context: Context) {
     var theme: Int
         get() = p.getInt("theme", 0)
         set(v) = p.edit().putInt("theme", v).apply()
+    var style: Int
+        get() = p.getInt("style", 0)
+        set(v) = p.edit().putInt("style", v).apply()
     var accent: Int
         get() = p.getInt("accent", 0)
         set(v) = p.edit().putInt("accent", v).apply()
