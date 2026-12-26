@@ -296,11 +296,16 @@ internal class LivePainter {
                 val color = GameSkin.ORRERY.lanes[i]
                 for (k in 22 downTo 1) glow(c, cx + cos(a - k * 0.045f) * rx, cy + sin(a - k * 0.045f) * ry, w * 0.035f * (1f - k / 24f), color, 170 - k * 7)
                 val x = cx + cos(a) * rx; val y = cy + sin(a) * ry
-                val r = w * (0.04f + i * 0.008f) * (1f + sin(a) * 0.28f + beat * 0.1f)
-                glow(c, x, y, r * 2.8f, color, 150)
-                c.drawCircle(x, y, r, ball(x, y, r, color))
-                box.set(x - r * 1.9f, y - r * 0.55f, x + r * 1.9f, y + r * 0.55f)
-                if (i % 2 == 0) c.drawArc(box, -10f, 200f, false, line(tint(mix(color, Color.WHITE, 0.5f), 220), r * 0.16f))
+                val r = w * floatArrayOf(0.036f, 0.046f, 0.07f, 0.052f)[i] * (1f + sin(a) * 0.25f + beat * 0.05f)
+                glow(c, x, y, r * 1.7f, color, 70)
+                if (i == 2) rings(c, x, y, r, 180f)
+                val skin = surfaces[i] ?: surface(i).also { surfaces[i] = it }
+                box.set(x - r, y - r, x + r, y + r); c.drawBitmap(skin, null, box, fill(-1))
+                // The night side always faces away from the sun.
+                c.save(); c.rotate(atan2(cy - y, cx - x) * 57.2958f, x, y)
+                c.drawCircle(x, y, r * 1.005f, fill(-1).apply { shader = LinearGradient(x + r, y, x - r, y, intArrayOf(0, 0x22000008, 0xD9000008.toInt(), 0xF7000008.toInt()), floatArrayOf(0f, 0.35f, 0.68f, 1f), Shader.TileMode.CLAMP) })
+                c.restore()
+                if (i == 2) rings(c, x, y, r, 0f)
             }
             if (half == 0) {
                 glow(c, cx, cy, w * (0.55f + beat * 0.15f), rgb(0xFF8A2A), 230)
@@ -316,6 +321,51 @@ internal class LivePainter {
         }
         val f = frac(t * 0.2f)
         for (k in 0..24) glow(c, w * (1.2f - f * 1.6f) + k * w * 0.014f, h * (0.04f + f * 0.45f) - k * w * 0.008f, w * 0.025f * (1f - k / 26f), rgb(0xBFE9FF), 230 - k * 9)
+    }
+
+    private val surfaces = arrayOfNulls<Bitmap>(4)
+
+    private fun rough(u: Float, v: Float) = noise(u, v) * 0.55f + noise(u * 2f, v * 2f) * 0.27f + noise(u * 4f, v * 4f) * 0.12f + noise(u * 8f, v * 8f) * 0.06f
+
+    /** A sphere's surface, mapped by latitude and longitude: rock, ocean world, gas giant, ice giant. */
+    private fun surface(kind: Int): Bitmap {
+        val n = 160
+        val px = IntArray(n * n)
+        for (j in 0 until n) for (i in 0 until n) {
+            val nx = (i + 0.5f) / n * 2f - 1f; val ny = (j + 0.5f) / n * 2f - 1f
+            val d = sqrt(nx * nx + ny * ny)
+            if (d > 1f) continue
+            val nz = sqrt(1f - d * d)
+            val u = atan2(nx, nz) * 1.6f + 3f; val v = asin(ny) * 2.4f + 7f
+            val m = rough(u, v)
+            var col = when (kind) {
+                0 -> { val pit = rough(u * 3f + 2f, v * 3f)
+                    mix(mix(rgb(0x6B2E1C), rgb(0xD89060), m), rgb(0x3A1A12), ((pit - 0.6f) * 4f).coerceIn(0f, 1f)) }
+                1 -> { val land = if (m > 0.53f) mix(rgb(0x2F5D34), rgb(0xA8905A), ((m - 0.53f) * 6f).coerceIn(0f, 1f)) else mix(rgb(0x06214E), rgb(0x1868A0), m * 1.7f)
+                    mix(land, rgb(0xF2F6FA), ((rough(u * 1.3f + 9f, v * 2.6f) - 0.52f) * 3.5f).coerceIn(0f, 0.92f)) }
+                2 -> { val band = frac((v + rough(u, v * 2f) * 0.9f) * 0.9f)
+                    val base = mix(mix(rgb(0x8A5636), rgb(0xF1DDB4), abs(band * 2f - 1f)), rgb(0xC48B5C), noise(3f, v * 3f))
+                    val spot = hypot((nx - 0.25f) * 1f, (ny - 0.3f) * 1.9f)
+                    if (spot < 0.22f) mix(rgb(0xA83E28), base, (spot / 0.22f).pow(3)) else base }
+                else -> mix(mix(rgb(0x2C6FA8), rgb(0x9BE4E8), noise(1f, v * 2.2f)), Color.WHITE, ((m - 0.62f) * 2f).coerceIn(0f, 0.5f))
+            }
+            // The edge thins into a little atmosphere.
+            val air = if (kind == 0) rgb(0xE8A878) else if (kind == 2) rgb(0xF6E4C4) else rgb(0x8FD0FF)
+            col = mix(mix(col, Color.BLACK, (1f - nz) * 0.45f), air, d.pow(8) * 0.6f)
+            px[j * n + i] = tint(col, ((1f - d) * n * 127f).toInt().coerceAtMost(255))
+        }
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun rings(c: Canvas, x: Float, y: Float, r: Float, from: Float) {
+        c.save(); c.rotate(-14f, x, y)
+        val alpha = intArrayOf(90, 190, 230, 40, 170, 110)
+        for (k in alpha.indices) {
+            val q = r * (1.35f + k * 0.14f)
+            box.set(x - q, y - q * 0.3f, x + q, y + q * 0.3f)
+            c.drawArc(box, from, 180f, false, line(tint(mix(rgb(0xF3E2BC), rgb(0xA98260), k / 5f), alpha[k]), r * 0.12f).apply { strokeCap = Paint.Cap.BUTT })
+        }
+        c.restore()
     }
 
     /** The still part of a matte tile: washi slip, boarding pass, water frame or star chart. */
