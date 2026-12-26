@@ -892,6 +892,58 @@ class PlaybackService : Service() {
     private fun stillWanted(s: PlaybackSession, forPreload: Boolean): Boolean =
         if (forPreload) preloadedSession === s else session === s
 
+    /** Opens the file and picks its sound track. On a long mix this reads a big index, so it takes a while. */
+    private fun openFile(reader: SongReader) {
+        val opened = MediaExtractor()
+        reader.extractor = opened
+        opened.setDataSource(this, reader.uri, null)
+        for (i in 0 until opened.trackCount) {
+            val candidate = opened.getTrackFormat(i)
+            val mime = candidate.getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("audio/")) {
+                opened.selectTrack(i)
+                reader.format = candidate
+                break
+            }
+        }
+    }
+
+    // The song before the current one, opened ahead of time so Previous does not wait for a long file to be read.
+    private val spareLock = Any()
+    private var spare: SongReader? = null
+    private var spareUri: Uri? = null
+
+    private fun warmPrevious(active: PlaybackSession) {
+        if (active.framesConsumed < active.sampleRate.toLong() * EARLY_PRELOAD_AFTER_MS / 1000L) return
+        val uri = synchronized(queueLock) {
+            queue.getOrNull(if (queueIndex > 0) queueIndex - 1 else queue.lastIndex)?.uri
+        } ?: return
+        if (uri == active.entry.uri) return
+        synchronized(spareLock) {
+            if (spareUri == uri) return
+            spare?.drop()
+            spare = null
+            spareUri = uri
+        }
+        Thread({
+            val reader = SongReader(uri)
+            val ready = runCatching {
+                openFile(reader)
+                reader.replayGain = ReplayGainReader.read(this, uri) ?: ReplayGainTags()
+            }.isSuccess && reader.format != null
+            synchronized(spareLock) {
+                if (ready && spareUri == uri && spare == null) spare = reader else reader.drop()
+            }
+        }, "Auralis-warm").apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    private fun takeSpare(uri: Uri): SongReader? = synchronized(spareLock) {
+        val ready = spare?.takeIf { it.uri == uri } ?: return@synchronized null
+        spare = null
+        spareUri = null
+        ready
+    }
+
     private fun prepareAndStart(s: PlaybackSession, forPreload: Boolean = false) {
         var holding = false
         try {
@@ -913,18 +965,7 @@ class PlaybackService : Service() {
                 reader.inUse.acquire()
                 holding = true
                 s.reader = reader
-                val opened = MediaExtractor()
-                reader.extractor = opened
-                opened.setDataSource(this, s.uri, null)
-                for (i in 0 until opened.trackCount) {
-                    val candidate = opened.getTrackFormat(i)
-                    val mime = candidate.getString(MediaFormat.KEY_MIME) ?: continue
-                    if (mime.startsWith("audio/")) {
-                        opened.selectTrack(i)
-                        reader.format = candidate
-                        break
-                    }
-                }
+                openFile(reader)
             }
             val song = checkNotNull(reader)
             val extractor = song.extractor ?: throw IOException("The selected file could not be opened")
@@ -1948,7 +1989,7 @@ class PlaybackService : Service() {
         if (autoPlay) acquireWakeLock() else releaseWakeLock()
         preloadBlockedUntil = 0L
         val next = PlaybackSession(entry, positionMs.coerceAtLeast(0L), autoPlay)
-        next.reader = reader
+        next.reader = reader ?: takeSpare(entry.uri)
         synchronized(sessionLock) {
             session = next
             val thread = Thread({ prepareAndStart(next, false) }, "Auralis-prepare")
@@ -2072,6 +2113,7 @@ class PlaybackService : Service() {
         synchronized(sessionLock) {
             if (preloadedSession != null || index !in queue.indices) return
             val next = PlaybackSession(entry, 0L, true).also { it.targetRate = session?.sampleRate ?: 0 }
+            next.reader = takeSpare(entry.uri)
             preloadedSession = next
             preloadedQueueIndex = index
             val thread = Thread({ prepareAndStart(next, true) }, "Auralis-preload")
@@ -2104,6 +2146,7 @@ class PlaybackService : Service() {
     }
 
     private fun maybePreloadNext(active: PlaybackSession) {
+        warmPrevious(active)
         if (stopAtTrackEnd) return
         if (preloadedSession != null || transitionIncoming != null || pendingManualTarget >= 0) return
         if (SystemClock.elapsedRealtime() < preloadBlockedUntil) return
@@ -2460,6 +2503,11 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(spareLock) {
+            spare?.drop()
+            spare = null
+            spareUri = null
+        }
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         MetaEngine.removeListener(coverFound)
         if (noisyReceiverRegistered) {
