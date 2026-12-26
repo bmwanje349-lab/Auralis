@@ -295,18 +295,18 @@ constexpr DsdRatePair kDsd44Family{2822400, 5644800, 11289600, 22579200, 4515840
 constexpr DsdRatePair kDsd48Family{3072000, 6144000, 12288000, 24576000, 49152000};
 
 // Tempo's recovered user-facing bounds; this does not implement an unrecovered time-stretch kernel.
-double clampRecoveredTempo(double factor) noexcept;
+double clampMbsTempo(double factor) noexcept;
 // Resampler cutoff preference bounds/default are recovered; the exact SoX/P2D kernel is not part of this model.
-int clampRecoveredResamplerCutoff(int cutoffPercent) noexcept;
+int clampMbsResamplerCutoff(int cutoffPercent) noexcept;
 constexpr int kDefaultNoDvcHeadroomMb = -600;
 constexpr int kMinimumNoDvcHeadroomMb = -1000;
 constexpr int kMaximumNoDvcHeadroomMb = 0;
 constexpr int kNoDvcHeadroomStepMb = 50;
 constexpr int kBorderGainThresholdMb = -298;
-int recoveredNoDvcHeadroomMb(int valueMb) noexcept;
-double recoveredBorderGainCeilingDb(double s) noexcept;
+int mbsNoDvcHeadroomMb(int valueMb) noexcept;
+double mbsBorderGainCeilingDb(double s) noexcept;
 
-double recoveredBalanceAttenuation(double normalizedMagnitude) noexcept;
-double recoveredDsdCutoff(double ratio) noexcept;
+double mbsBalanceAttenuation(double normalizedMagnitude) noexcept;
+double mbsDsdCutoff(double ratio) noexcept;
 
 } // namespace auralis

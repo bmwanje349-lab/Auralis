@@ -184,19 +184,19 @@ int main() {
 
 
     // Remaining exact numeric settings and values from the supplied reference.
-    check(near(clampRecoveredTempo(0.1),0.5) && near(clampRecoveredTempo(4.0),3.0),"Tempo range is 0.5x–3.0x");
-    check(clampRecoveredResamplerCutoff(20)==80 && clampRecoveredResamplerCutoff(100)==99 &&
+    check(near(clampMbsTempo(0.1),0.5) && near(clampMbsTempo(4.0),3.0),"Tempo range is 0.5x–3.0x");
+    check(clampMbsResamplerCutoff(20)==80 && clampMbsResamplerCutoff(100)==99 &&
           kDefaultResamplerCutoffPercent==97,"Resampler cutoff bounds and 97% default retained");
-    check(recoveredNoDvcHeadroomMb(-973)==-950 && recoveredNoDvcHeadroomMb(50)==0 &&
+    check(mbsNoDvcHeadroomMb(-973)==-950 && mbsNoDvcHeadroomMb(50)==0 &&
           kDefaultNoDvcHeadroomMb==-600,"No-DVC bounds, 50 mB steps and -600 mB default retained");
-    check(near(recoveredBorderGainCeilingDb(0.0),12.5) &&
-          near(recoveredBorderGainCeilingDb(120.0),11.5) && kBorderGainThresholdMb==-298,
+    check(near(mbsBorderGainCeilingDb(0.0),12.5) &&
+          near(mbsBorderGainCeilingDb(120.0),11.5) && kBorderGainThresholdMb==-298,
           "Smooth EQ border-gain ceiling and approximate threshold retained");
-    check(near(recoveredBalanceAttenuation(0.25),std::pow(10.0,-12.0/20.0)) &&
-          near(recoveredBalanceAttenuation(1.0),std::pow(10.0,-48.0/20.0)),
+    check(near(mbsBalanceAttenuation(0.25),std::pow(10.0,-12.0/20.0)) &&
+          near(mbsBalanceAttenuation(1.0),std::pow(10.0,-48.0/20.0)),
           "Balance attenuation is 10^(-48*abs(b)/20)");
-    check(near(recoveredDsdCutoff(0.85),0.85),"DSD cutoff uses 0.85 when ratio is >=0.833");
-    check(recoveredDsdCutoff(0.5)==std::nextafter(0.5/0.98,0.0),
+    check(near(mbsDsdCutoff(0.85),0.85),"DSD cutoff uses 0.85 when ratio is >=0.833");
+    check(mbsDsdCutoff(0.5)==std::nextafter(0.5/0.98,0.0),
           "DSD lower cutoff branch uses nextafter toward zero");
     check(kDsd44Family.dsd64Hz==2822400 && kDsd44Family.dsd1024Hz==45158400 &&
           kDsd48Family.dsd64Hz==3072000 && kDsd48Family.dsd1024Hz==49152000,

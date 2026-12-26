@@ -499,18 +499,18 @@ std::size_t AudioPipeline::dequeueOutput(float* x, std::size_t capacityFrames) n
     return output_.pop(x, capacityFrames);
 }
 
-double clampRecoveredTempo(double factor) noexcept { return clampd(factor, 0.5, 3.0); }
-int clampRecoveredResamplerCutoff(int cutoffPercent) noexcept { return std::clamp(cutoffPercent, 80, 99); }
-int recoveredNoDvcHeadroomMb(int valueMb) noexcept {
+double clampMbsTempo(double factor) noexcept { return clampd(factor, 0.5, 3.0); }
+int clampMbsResamplerCutoff(int cutoffPercent) noexcept { return std::clamp(cutoffPercent, 80, 99); }
+int mbsNoDvcHeadroomMb(int valueMb) noexcept {
     const int clamped = std::clamp(valueMb, -1000, 0);
     return static_cast<int>(std::lround(static_cast<double>(clamped) / 50.0)) * 50;
 }
-double recoveredBorderGainCeilingDb(double s) noexcept { return 12.5 - s / 120.0; }
+double mbsBorderGainCeilingDb(double s) noexcept { return 12.5 - s / 120.0; }
 
-double recoveredBalanceAttenuation(double magnitude) noexcept {
+double mbsBalanceAttenuation(double magnitude) noexcept {
     return std::pow(10.0, -48.0 * std::abs(magnitude) / 20.0);
 }
-double recoveredDsdCutoff(double ratio) noexcept {
+double mbsDsdCutoff(double ratio) noexcept {
     if (ratio >= 0.833) return 0.85;
     return std::nextafter(ratio / 0.98, 0.0);
 }
