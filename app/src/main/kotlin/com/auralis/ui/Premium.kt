@@ -108,6 +108,7 @@ internal abstract class ThemedCover(context: Context) : ImageView(context) {
         }
     }
 
+    @android.annotation.SuppressLint("WrongCall")
     protected fun drawArt(c: Canvas, round: Float) {
         clip.rewind()
         rect.set(paddingLeft.toFloat(), paddingTop.toFloat(), (width - paddingRight).toFloat(), (height - paddingBottom).toFloat())
