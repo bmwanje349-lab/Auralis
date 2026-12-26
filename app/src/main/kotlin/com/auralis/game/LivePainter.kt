@@ -280,63 +280,124 @@ internal class LivePainter {
         }
     }
 
+    /** The frame of planet [i] for now; at most one new frame is made per picture, so nothing stalls. */
+    private fun globe(i: Int, t: Float): Bitmap {
+        val f = Math.floorMod((t * (5f - i)).toInt(), 32)
+        spin[i][f]?.let { return it }
+        val ready = spin[i].firstOrNull { it != null }
+        if (ready != null && made) return ready
+        made = true
+        return surface(i, f).also { spin[i][f] = it }
+    }
+    private var made = false
+
+    private fun gear(c: Canvas, x: Float, y: Float, r: Float, teeth: Int, turn: Float) {
+        path.rewind()
+        for (k in 0 until teeth * 4) {
+            val a = k * PI.toFloat() * 2f / (teeth * 4) + turn
+            val q = if (k % 4 < 2) r else r * 0.9f
+            if (k == 0) path.moveTo(x + cos(a) * q, y + sin(a) * q) else path.lineTo(x + cos(a) * q, y + sin(a) * q)
+        }
+        path.close()
+        c.drawPath(path, fill(-1).apply { shader = SweepGradient(x, y, intArrayOf(rgb(0x3A2610), rgb(0xC79A4E), rgb(0x4A3214), rgb(0xE9C47E), rgb(0x3A2610)), null) })
+        c.drawCircle(x, y, r * 0.72f, fill(rgb(0x0B0920)))
+        for (k in 0..4) { val a = k * 1.2566f + turn; c.drawLine(x, y, x + cos(a) * r * 0.74f, y + sin(a) * r * 0.74f, line(rgb(0x8A6830), r * 0.09f)) }
+        c.drawCircle(x, y, r * 0.16f, ball(x, y, r * 0.16f, rgb(0xC79A4E)))
+    }
+
     private fun orrery(c: Canvas, t: Float, beat: Float) {
+        made = false
         drift(c, h * 0.02f, h * 0.6f, t * 0.008f, 190, true)
-        drift(c, h * 0.4f, h * 0.6f, -t * 0.012f, 140, true)
-        for (i in 0..13) glow(c, hash(i + 500) * w, hash(i + 600) * h, w * 0.025f, Color.WHITE, (130 + 125 * sin(t * 2.5f + i)).toInt())
+        drift(c, h * 0.4f, h * 0.6f, -t * 0.012f, 150, true)
         val cx = w / 2f; val cy = h * 0.4f; val brass = rgb(0xE8C27A)
+        // Stars stream outwards, so the whole sky feels like it is flying.
+        for (i in 0..90) {
+            val f = frac(hash(i) + t * (0.015f + hash(i + 3) * 0.035f))
+            val a = hash(i + 80) * 6.2832f; val q = f * f * h * 0.75f
+            c.drawLine(cx + cos(a) * q, cy + sin(a) * q, cx + cos(a) * q * (1f + f * 0.05f), cy + sin(a) * q * (1f + f * 0.05f), line(tint(Color.WHITE, (f * 230).toInt()), w * 0.001f + w * 0.004f * f))
+        }
+        gear(c, w * 0.02f, h * 0.91f, w * 0.34f, 30, t * 0.2f)
+        gear(c, w * 0.48f, h * 0.99f, w * 0.2f, 18, -t * 0.34f)
+        gear(c, w * 0.99f, h * 0.87f, w * 0.29f, 26, t * 0.235f)
+        // The whole machine slowly tips towards you and away.
+        val tilt = 0.44f + 0.1f * sin(t * 0.25f)
+        val zr = w * 0.68f
+        box.set(cx - zr, cy - zr * tilt, cx + zr, cy + zr * tilt)
+        c.drawOval(box, line(tint(brass, 90), w * 0.035f))
+        for (k in 0 until 72) { val a = k * 0.08727f + t * 0.06f; val q = if (k % 6 == 0) 0.93f else 0.97f
+            c.drawLine(cx + cos(a) * zr * q, cy + sin(a) * zr * tilt * q, cx + cos(a) * zr * 1.03f, cy + sin(a) * zr * tilt * 1.03f, line(tint(brass, 180), w * 0.003f)) }
         for (half in 0..1) {
             for (i in 0..3) {
-                val rx = w * (0.2f + i * 0.12f); val ry = rx * 0.44f
+                val rx = w * (0.2f + i * 0.12f); val ry = rx * tilt
                 box.set(cx - rx, cy - ry, cx + rx, cy + ry)
-                c.drawArc(box, 180f + half * 180f, 180f, false, line(tint(brass, 35), w * 0.022f))
-                c.drawArc(box, 180f + half * 180f, 180f, false, line(tint(brass, 110 + half * 130), w * 0.004f))
-                val a = t * (0.85f - i * 0.16f) + i * 2.2f
+                c.drawArc(box, 180f + half * 180f, 180f, false, line(tint(brass, 40), w * 0.02f))
+                c.drawArc(box, 180f + half * 180f, 180f, false, line(tint(brass, 120 + half * 120), w * 0.004f))
+                val a = t * (0.6f - i * 0.11f) + i * 2.2f
                 if ((sin(a) >= 0f) != (half == 1)) continue
                 val color = GameSkin.ORRERY.lanes[i]
-                for (k in 22 downTo 1) glow(c, cx + cos(a - k * 0.045f) * rx, cy + sin(a - k * 0.045f) * ry, w * 0.035f * (1f - k / 24f), color, 170 - k * 7)
+                for (k in 26 downTo 1) glow(c, cx + cos(a - k * 0.04f) * rx, cy + sin(a - k * 0.04f) * ry, w * 0.03f * (1f - k / 28f), color, 180 - k * 6)
                 val x = cx + cos(a) * rx; val y = cy + sin(a) * ry
-                val r = w * floatArrayOf(0.036f, 0.046f, 0.07f, 0.052f)[i] * (1f + sin(a) * 0.25f + beat * 0.05f)
-                glow(c, x, y, r * 1.7f, color, 70)
+                val r = w * floatArrayOf(0.042f, 0.056f, 0.084f, 0.064f)[i] * (1f + sin(a) * 0.3f + beat * 0.07f)
+                c.drawLine(cx, cy, x, y, line(tint(brass, 80), w * 0.006f))
+                glow(c, x, y, r * 1.8f, color, 80 + (beat * 100).toInt())
+                val m = t * (2.6f - i * 0.3f) + i; val mx = x + cos(m) * r * 2f; val my = y + sin(m) * r * 0.7f
+                val moon = r * 0.2f * (1f + sin(m) * 0.25f)
+                if (sin(m) < 0f) c.drawCircle(mx, my, moon, ball(mx, my, moon, rgb(0xB9B6C8)))
                 if (i == 2) rings(c, x, y, r, 180f)
-                val skin = surfaces[i] ?: surface(i).also { surfaces[i] = it }
-                box.set(x - r, y - r, x + r, y + r); c.drawBitmap(skin, null, box, fill(-1))
-                // The night side always faces away from the sun.
+                box.set(x - r, y - r, x + r, y + r); c.drawBitmap(globe(i, t), null, box, fill(-1))
                 c.save(); c.rotate(atan2(cy - y, cx - x) * 57.2958f, x, y)
                 c.drawCircle(x, y, r * 1.005f, fill(-1).apply { shader = LinearGradient(x + r, y, x - r, y, intArrayOf(0, 0x22000008, 0xD9000008.toInt(), 0xF7000008.toInt()), floatArrayOf(0f, 0.35f, 0.68f, 1f), Shader.TileMode.CLAMP) })
                 c.restore()
                 if (i == 2) rings(c, x, y, r, 0f)
+                if (sin(m) >= 0f) c.drawCircle(mx, my, moon, ball(mx, my, moon, rgb(0xB9B6C8)))
             }
-            if (half == 0) {
-                glow(c, cx, cy, w * (0.55f + beat * 0.15f), rgb(0xFF8A2A), 230)
-                for (i in 0..23) {
-                    val a = i * 0.2618f + t * 0.15f
-                    val len = w * (0.11f + 0.07f * abs(sin(t * 3f + i * 2.1f)) + beat * 0.07f)
-                    c.drawLine(cx, cy, cx + cos(a) * len, cy + sin(a) * len, line(tint(rgb(0xFFD27A), 85), w * 0.006f))
-                }
-                val r = w * 0.075f * (1f + beat * 0.1f)
-                c.drawCircle(cx, cy, r, ball(cx, cy, r, rgb(0xFFB02E)))
-                glow(c, cx, cy, r * 1.6f, rgb(0xFFF0C0), 200)
+            // Asteroid belt between the second and third orbits.
+            for (i in 0..129) {
+                val a = hash(i) * 6.2832f + t * (0.12f + hash(i + 1) * 0.06f)
+                if ((sin(a) >= 0f) != (half == 1)) continue
+                val rx = w * (0.375f + hash(i + 2) * 0.045f)
+                c.drawCircle(cx + cos(a) * rx, cy + sin(a) * rx * tilt, w * (0.0015f + hash(i + 3) * 0.005f), fill(mix(rgb(0x6D5B4B), rgb(0xE0C9A8), hash(i + 4))))
             }
+            if (half == 0) sun(c, cx, cy, t, beat)
         }
-        val f = frac(t * 0.2f)
-        for (k in 0..24) glow(c, w * (1.2f - f * 1.6f) + k * w * 0.014f, h * (0.04f + f * 0.45f) - k * w * 0.008f, w * 0.025f * (1f - k / 26f), rgb(0xBFE9FF), 230 - k * 9)
+        // A shockwave leaves the sun on every beat.
+        if (beat > 0.02f) { val q = w * (0.1f + (1f - beat) * 0.8f); box.set(cx - q, cy - q * tilt, cx + q, cy + q * tilt)
+            p.xfermode = null; c.drawOval(box, line(tint(rgb(0xFFD9A0), (beat * 190).toInt()), w * 0.012f * beat)) }
+        val f = frac(t * 0.22f)
+        for (k in 0..30) glow(c, w * (1.25f - f * 1.7f) + k * w * 0.014f, h * (0.03f + f * 0.5f) - k * w * 0.008f, w * 0.03f * (1f - k / 32f), rgb(0xBFE9FF), 240 - k * 8)
     }
 
-    private val surfaces = arrayOfNulls<Bitmap>(4)
+    private fun sun(c: Canvas, x: Float, y: Float, t: Float, beat: Float) {
+        val r = w * 0.085f * (1f + beat * 0.1f)
+        glow(c, x, y, r * (7.5f + beat * 2f), rgb(0xFF6A1F), 210)
+        glow(c, x, y, r * 3.2f, rgb(0xFFB02E), 230)
+        for (i in 0..35) {
+            val a = i * 0.17453f + t * 0.12f + sin(t + i) * 0.08f
+            val len = r * (1.35f + 0.6f * abs(sin(t * 2.3f + i * 2.1f)) + beat * 0.5f)
+            c.drawLine(x, y, x + cos(a) * len, y + sin(a) * len, line(tint(rgb(0xFFC861), 70), r * 0.09f))
+        }
+        c.drawCircle(x, y, r, fill(-1).apply { shader = RadialGradient(x, y, r, intArrayOf(rgb(0xFFFDF0), rgb(0xFFD25A), rgb(0xF2661A)), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP) })
+        // Boiling granules on the surface.
+        for (i in 0..40) {
+            val a = hash(i) * 6.2832f + t * 0.3f; val q = sqrt(hash(i + 9)) * r * 0.85f
+            glow(c, x + cos(a) * q, y + sin(a) * q, r * 0.22f, if (i % 3 == 0) rgb(0xC23A08) else rgb(0xFFF2B0), (90 + 80 * sin(t * 4f + i)).toInt())
+        }
+    }
+
+    private val spin = Array(4) { arrayOfNulls<Bitmap>(32) }
 
     private fun rough(u: Float, v: Float) = noise(u, v) * 0.55f + noise(u * 2f, v * 2f) * 0.27f + noise(u * 4f, v * 4f) * 0.12f + noise(u * 8f, v * 8f) * 0.06f
 
     /** A sphere's surface, mapped by latitude and longitude: rock, ocean world, gas giant, ice giant. */
-    private fun surface(kind: Int): Bitmap {
-        val n = 160
+    private fun surface(kind: Int, frame: Int): Bitmap {
+        val n = 112
         val px = IntArray(n * n)
         for (j in 0 until n) for (i in 0 until n) {
             val nx = (i + 0.5f) / n * 2f - 1f; val ny = (j + 0.5f) / n * 2f - 1f
             val d = sqrt(nx * nx + ny * ny)
             if (d > 1f) continue
             val nz = sqrt(1f - d * d)
-            val u = atan2(nx, nz) * 1.6f + 3f; val v = asin(ny) * 2.4f + 7f
+            val u = atan2(nx, nz) * 1.27324f + frame * 0.25f + 8f; val v = asin(ny) * 2.4f + 7f
             val m = rough(u, v)
             var col = when (kind) {
                 0 -> { val pit = rough(u * 3f + 2f, v * 3f)
