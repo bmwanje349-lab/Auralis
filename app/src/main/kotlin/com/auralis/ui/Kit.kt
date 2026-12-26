@@ -42,7 +42,7 @@ internal object Theme {
     private val partners = intArrayOf(0xFF8B45F5.toInt(), 0xFFD83FC8.toInt(), 0xFF12B5CF.toInt(),
         0xFFF53B62.toInt(), 0xFF6D45E8.toInt(), 0xFF1397B8.toInt())
 
-    val styleNames = arrayOf("Auralis", "Aurum", "Cassette")
+    val styleNames = arrayOf("Auralis", "Aurum", "Cassette", "Aurora")
     var aurum = false
         private set
     private val gold = Palette(false, 0xFF0E0B08.toInt(), 0xFF19140E.toInt(), 0xFF262017.toInt(), 0xFF6B5630.toInt(),
@@ -52,13 +52,18 @@ internal object Theme {
     private val deck = Palette(true, 0xFFF1E7D3.toInt(), 0xFFFBF5E8.toInt(), 0xFFE8DABF.toInt(), 0xFF2B2622.toInt(),
         0xFF2B2622.toInt(), 0xFF6F6353.toInt(), 0xFFC93F17.toInt(), 0xFF1F7A74.toInt(), Color.WHITE)
     private val tapeIcons = mapOf(R.drawable.ic_play to R.drawable.ic_cs_play, R.drawable.ic_pause to R.drawable.ic_cs_pause, R.drawable.ic_next to R.drawable.ic_cs_next, R.drawable.ic_previous to R.drawable.ic_cs_previous, R.drawable.ic_home to R.drawable.ic_cs_home, R.drawable.ic_library to R.drawable.ic_cs_library, R.drawable.ic_search to R.drawable.ic_cs_search, R.drawable.ic_settings to R.drawable.ic_cs_settings, R.drawable.ic_heart to R.drawable.ic_cs_heart, R.drawable.ic_back to R.drawable.ic_cs_back)
+    var aurora = false
+        private set
+    private val north = Palette(false, 0xFF060A1C.toInt(), 0x2EFFFFFF, 0x3DFFFFFF, 0x38FFFFFF,
+        0xFFF2F6FF.toInt(), 0xFFAEB9DA.toInt(), 0xFF5CF2C4.toInt(), 0xFF9B7CFF.toInt(), 0xFF04121A.toInt())
+    private val northIcons = mapOf(R.drawable.ic_play to R.drawable.ic_ar_play, R.drawable.ic_pause to R.drawable.ic_ar_pause, R.drawable.ic_next to R.drawable.ic_ar_next, R.drawable.ic_previous to R.drawable.ic_ar_previous, R.drawable.ic_home to R.drawable.ic_ar_home, R.drawable.ic_library to R.drawable.ic_ar_library, R.drawable.ic_search to R.drawable.ic_ar_search, R.drawable.ic_settings to R.drawable.ic_ar_settings, R.drawable.ic_heart to R.drawable.ic_ar_heart, R.drawable.ic_back to R.drawable.ic_ar_back)
     private val goldIcons = mapOf(
         R.drawable.ic_play to R.drawable.ic_au_play, R.drawable.ic_pause to R.drawable.ic_au_pause,
         R.drawable.ic_next to R.drawable.ic_au_next, R.drawable.ic_previous to R.drawable.ic_au_previous,
         R.drawable.ic_home to R.drawable.ic_au_home, R.drawable.ic_library to R.drawable.ic_au_library,
         R.drawable.ic_search to R.drawable.ic_au_search, R.drawable.ic_settings to R.drawable.ic_au_settings,
         R.drawable.ic_heart to R.drawable.ic_au_heart, R.drawable.ic_back to R.drawable.ic_au_back)
-    fun icon(res: Int): Int = if (aurum) goldIcons[res] ?: res else if (tape) tapeIcons[res] ?: res else res
+    fun icon(res: Int): Int = if (aurum) goldIcons[res] ?: res else if (tape) tapeIcons[res] ?: res else if (aurora) northIcons[res] ?: res else res
 
     var c = palette(LIGHT, 0)
         private set
@@ -95,7 +100,8 @@ internal object Theme {
     fun init(context: Context) {
         aurum = Prefs(context).style == 1
         tape = Prefs(context).style == 2
-        c = if (tape) deck else if (aurum) gold else palette(resolved(context), Prefs(context).accent)
+        aurora = Prefs(context).style == 3
+        c = if (aurora) north else if (tape) deck else if (aurum) gold else palette(resolved(context), Prefs(context).accent)
         if (regularFace == null) {
             regularFace = face(context, 470)
             mediumFace = face(context, 600)
@@ -130,7 +136,7 @@ internal fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
 
 internal fun Context.box(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
     setColor(color)
-    cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else if (Theme.tape) radiusDp.coerceAtMost(8) else radiusDp).toFloat()
+    cornerRadius = dp(if (Theme.aurum) (radiusDp / 3).coerceAtLeast(2) else if (Theme.tape) radiusDp.coerceAtMost(8) else if (Theme.aurora) radiusDp * 2 else radiusDp).toFloat()
     if (stroke != null) setStroke(dp(if (Theme.tape) 2 else 1), stroke)
 }
 
