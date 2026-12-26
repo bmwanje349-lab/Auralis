@@ -214,16 +214,12 @@ internal class LivePainter {
         val c = Canvas(b)
         c.drawRect(0f, 0f, w, h, grad(0f, h, rgb(0x15171C), rgb(0x41454F), rgb(0x2B2E36), rgb(0x0C0D11)))
         val cut = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
-        for (pane in arrayOf(floatArrayOf(0f, 0.15f, 0.13f, 0.11f, 0.17f, 0.47f, 0f, 0.43f), floatArrayOf(0.16f, 0.108f, 0.485f, 0.098f, 0.485f, 0.47f, 0.2f, 0.47f),
-                floatArrayOf(0.515f, 0.098f, 0.84f, 0.108f, 0.8f, 0.47f, 0.515f, 0.47f), floatArrayOf(0.87f, 0.11f, 1f, 0.15f, 1f, 0.43f, 0.83f, 0.47f))) {
+        for (pane in arrayOf(floatArrayOf(0f, 0.1f, 0.13f, 0.062f, 0.17f, 0.47f, 0f, 0.43f), floatArrayOf(0.16f, 0.058f, 0.485f, 0.048f, 0.485f, 0.47f, 0.2f, 0.47f),
+                floatArrayOf(0.515f, 0.048f, 0.84f, 0.058f, 0.8f, 0.47f, 0.515f, 0.47f), floatArrayOf(0.87f, 0.062f, 1f, 0.1f, 1f, 0.43f, 0.83f, 0.47f))) {
             c.drawPath(poly(*pane), cut); c.drawPath(path, line(rgb(0x07080A), w * 0.022f)); c.drawPath(path, line(rgb(0x6B707C), w * 0.004f))
         }
-        // Overhead switch panel.
-        for (row in 0..2) for (i in 0..11) {
-            val x = w * (0.07f + i * 0.078f); val y = h * (0.018f + row * 0.027f)
-            c.drawRoundRect(x - w * 0.027f, y - h * 0.01f, x + w * 0.027f, y + h * 0.01f, w * 0.006f, w * 0.006f, fill(rgb(0x101116)))
-            c.drawLine(x, y + h * 0.004f, x, y - h * 0.007f, line(rgb(0xC9CDD6), w * 0.012f))
-        }
+        // Slim overhead lip, leaving the view open.
+        for (i in 0..2) c.drawRoundRect(w * (0.26f + i * 0.2f), h * 0.014f, w * (0.34f + i * 0.2f), h * 0.03f, w * 0.01f, w * 0.01f, fill(rgb(0x08090C)))
         // Glareshield with the autopilot strip.
         c.drawPath(poly(0f, 0.475f, 0.25f, 0.462f, 0.75f, 0.462f, 1f, 0.475f, 1f, 0.548f, 0f, 0.548f), grad(h * 0.462f, h * 0.548f, rgb(0x55596A), rgb(0x1A1C22), rgb(0x08090C)))
         c.drawRoundRect(w * 0.1f, h * 0.488f, w * 0.9f, h * 0.536f, w * 0.015f, w * 0.015f, fill(rgb(0x262930)))
@@ -245,34 +241,60 @@ internal class LivePainter {
         return b
     }
 
+    private fun ease(x: Float): Float { val v = x.coerceIn(0f, 1f); return v * v * (3f - 2f * v) }
+
     private fun cockpit(c: Canvas, t: Float, beat: Float) {
-        val bank = sin(t * 0.35f) * 7f + sin(t * 0.9f) * 1.5f
-        // The world outside banks with the aircraft.
-        c.save(); c.rotate(bank, w / 2f, h * 0.33f)
-        val hz = h * 0.33f
-        c.drawRect(-w, -h * 0.2f, w * 2f, hz, grad(h * 0.08f, hz, rgb(0x071233), rgb(0x3A3D8F), rgb(0xD96A68), rgb(0xFFD08A)))
-        glow(c, w * 0.66f, hz, w * (0.55f + beat * 0.12f), rgb(0xFF9D4D), 230)
-        c.drawCircle(w * 0.66f, hz - w * 0.02f, w * 0.065f, fill(rgb(0xFFF1C9)))
-        c.drawRect(-w, hz, w * 2f, h * 0.7f, grad(hz, h * 0.5f, rgb(0x6E3F62), rgb(0x0A0C1C)))
-        for (i in 0..110) {
-            val f = frac(hash(i) + t * 0.09f); val q = f * f
-            val x = w * 0.5f + (hash(i + 40) - 0.5f) * w * (0.2f + q * 4f)
-            c.drawCircle(x, hz + q * h * 0.17f, w * (0.0012f + q * 0.006f), fill(tint(if (i % 4 == 0) rgb(0xFFF4DC) else rgb(0xFFB347), (60 + f * 195).toInt())))
+        // 24 s flight: takeoff roll, rotate, climb, bank, fade to the next runway.
+        val u = t % 24f
+        val alt = ease((u - 12f) / 8f)
+        val bank = sin((u - 17f) * 0.8f) * 9f * ease((u - 17f) / 2f) * (1f - ease((u - 21f) / 2f))
+        val dist = 1.2f * u + 0.16f * u * u
+        val hz = h * (0.25f + 0.04f * alt)
+        val eye = h * 0.2f * (1f + alt * alt * 9f)
+        fun gx(x: Float, z: Float) = w * 0.5f + x * w / z
+        fun gy(z: Float) = hz + eye / z
+        fun strip(x0: Float, x1: Float, z0: Float, z1: Float, color: Int) {
+            path.rewind(); path.moveTo(gx(x0, z0), gy(z0)); path.lineTo(gx(x1, z0), gy(z0))
+            path.lineTo(gx(x1, z1), gy(z1)); path.lineTo(gx(x0, z1), gy(z1)); path.close()
+            c.drawPath(path, fill(color))
         }
-        // Cloud wisps rush at the glass.
-        drift(c, h * 0.2f, h * 0.18f, t * 0.03f, 150)
-        for (i in 0..8) {
-            val f = frac(hash(i + 90) + t * (0.22f + hash(i) * 0.1f)); val a = hash(i + 33) * 6.2832f
-            glow(c, w * 0.5f + cos(a) * f * f * w, hz + sin(a) * f * f * h * 0.3f, w * (0.03f + f * f * 0.35f), rgb(0xE9C4D8), (f * 80).toInt())
+        c.save(); c.rotate(bank, w / 2f, hz)
+        c.drawRect(-w, -h * 0.2f, w * 2f, hz, grad(0f, hz, rgb(0x050C28), rgb(0x2B3278), rgb(0xC85C70), rgb(0xFFC67E)))
+        glow(c, w * 0.7f, hz, w * (0.5f + beat * 0.12f), rgb(0xFF9D4D), 220)
+        c.drawCircle(w * 0.7f, hz - w * 0.025f, w * 0.05f, fill(rgb(0xFFF1C9)))
+        drift(c, h * 0.06f, h * 0.16f, t * 0.01f, 140)
+        c.drawRect(-w, hz, w * 2f, h * 0.8f, grad(hz, h * 0.48f, rgb(0x3C2A4A), rgb(0x05070F)))
+        for (i in 0..90) {
+            val z = 2f + (1f - frac(hash(i) + dist * 0.012f)) * 22f
+            val side = if (i % 2 == 0) 1f else -1f
+            c.drawCircle(gx(side * (1.3f + hash(i + 40) * 7f), z), gy(z), w * 0.006f / z + w * 0.001f, fill(tint(rgb(0xFFB347), 190)))
         }
+        strip(-0.62f, 0.62f, 0.6f, 60f, rgb(0x171A24))
+        strip(-0.53f, -0.51f, 0.6f, 60f, rgb(0xC9CEDA)); strip(0.51f, 0.53f, 0.6f, 60f, rgb(0xC9CEDA))
+        for (k in 22 downTo 0) {
+            val z = 0.7f + k * 0.8f - dist % 0.8f
+            if (z > 0.6f) strip(-0.016f, 0.016f, z, z + 0.4f, rgb(0xF4F1E6))
+        }
+        for (k in 15 downTo 0) {
+            val z = 0.7f + k * 1.1f - dist % 1.1f
+            if (z <= 0.6f) continue
+            val r = w * (0.012f + 0.05f / z)
+            for (side in -1..1 step 2) {
+                glow(c, gx(side * 0.6f, z), gy(z), r, rgb(0xFFE2A8), 255)
+                c.drawCircle(gx(side * 0.6f, z), gy(z), r * 0.18f, fill(Color.WHITE))
+                glow(c, gx(side * 0.86f, z), gy(z), r * 0.7f, rgb(0x3D7BFF), 210)
+            }
+        }
+        for (i in -4..4) glow(c, gx(i * 0.12f, 20f), gy(20f), w * 0.016f, rgb(0xFF3B4E), 240)
         c.restore()
+        val fade = (1f - u).coerceAtLeast(u - 23f).coerceIn(0f, 1f)
+        if (fade > 0f) c.drawRect(0f, 0f, w, h * 0.5f, fill(tint(Color.BLACK, (fade * 255f).toInt())))
         val d = deck?.takeIf { it.width == w.toInt() && it.height == h.toInt() } ?: makeDeck().also { deck = it }
         c.drawBitmap(d, 0f, 0f, fill(-1))
-        glow(c, w * 0.66f, h * 0.47f, w * 0.6f, rgb(0xFF8A4A), 70)
-        // Lit switches and autopilot read-outs.
-        for (i in 0..11) glow(c, w * (0.07f + i * 0.078f), h * 0.031f, w * 0.018f, if (i % 5 == 0) rgb(0xFFB020) else rgb(0x38E08A), if (hash(i + floor(t * 1.3f).toInt() * 17) > 0.35f) 230 else 50)
+        glow(c, w * 0.5f, h * 0.47f, w * 0.6f, rgb(0xFF8A4A), 55)
+        for (i in 0..2) glow(c, w * (0.3f + i * 0.2f), h * 0.022f, w * 0.03f, rgb(0xFFB066), 120)
         p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textAlign = Paint.Align.CENTER
-        val values = arrayOf("250", "%03d".format(87 + (bank * 0.6f).toInt()), "FL350", "+%03d".format((sin(t * 0.35f) * 120).toInt().coerceAtLeast(0)))
+        val values = arrayOf("%03d".format((u * 13f).toInt().coerceAtMost(250)), "%03d".format(90 + (bank * 0.6f).toInt()), "%04d".format((alt * 3500f).toInt()), "+%04d".format((alt * (1f - alt) * 7200f).toInt()))
         for (i in 0..3) { fill(rgb(0xFFB347)).textSize = w * 0.032f; c.drawText(values[i], w * (0.2f + i * 0.2f), h * 0.508f, p) }
         val top = h * 0.572f; val bottom = h * 0.728f; val my = (top + bottom) / 2f
         // Primary flight display: a horizon that rolls against the fixed aircraft mark.
