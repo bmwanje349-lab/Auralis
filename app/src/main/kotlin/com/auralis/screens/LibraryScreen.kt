@@ -450,6 +450,14 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
                 chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.raised, 19), 19) { showTab(i) }
             }
         }
+        if (Theme.aurum) chipViews.forEachIndexed { i, chip ->
+            // Underlined brass tabs in place of pills.
+            val on = i == tab
+            chip.setTextColor(if (on) Theme.c.accent else Theme.c.muted)
+            val bar = android.graphics.drawable.LayerDrawable(arrayOf(app.box(if (on) Theme.c.accent else 0, 2)))
+            bar.setLayerInset(0, app.dp(12), app.dp(35), app.dp(12), 0)
+            chip.pressable(bar, 4) { showTab(i) }
+        }
         val strip = chipStrip ?: return
         strip.post {
             val x = (chipViews[tab].left - app.dp(40)).coerceAtLeast(0)
