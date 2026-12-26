@@ -47,7 +47,7 @@ internal class EqView(
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(250))
 
-    private val topPad get() = dpf(36f)
+    private val topPad get() = dpf(56f)
     private val bottomPad get() = dpf(30f)
     private fun x(i: Int) = width / SoundPresets.BAND_COUNT.toFloat() * (i + 0.5f)
     private fun y(db: Float) = topPad + (height - topPad - bottomPad) * (0.5f - db / (SoundPresets.MAX_GAIN_DB * 2f))
@@ -132,7 +132,7 @@ internal class EqView(
             val value = gains[i].roundToInt()
             paint.typeface = Theme.font(if (value != 0 || held) 700 else 500)
             paint.color = if (value != 0 || held) Theme.c.text else Theme.c.muted
-            canvas.drawText(if (value > 0) "+$value" else "$value", x(i), dpf(13f), paint)
+            canvas.drawText(if (value > 0) "+$value" else "$value", x(i), dpf(42f), paint)
             paint.typeface = Theme.font(600)
             paint.color = if (held) accent else Theme.c.muted
             canvas.drawText(SoundPresets.BAND_LABELS[i], x(i), height - dpf(8f), paint)

@@ -157,14 +157,12 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
             eq.setGains(s.gains)
             fillPresets()
         }
-        // The reset shares the switch's card, so the bands start higher and their frequencies show as the page opens.
+        // A short card for the switch, so the bands start high and their frequencies show as the page opens.
         body.add(card {
             setPadding(dp(18), dp(10), dp(18), dp(10))
             add(app.row {
                 gravity = Gravity.CENTER_VERTICAL
                 add(app.text("Equalizer", 16f, Theme.c.text, 700), 0, WRAP, 1f)
-                add(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
-                    dp(34), dp(34), right = 12)
                 add(toggle, WRAP, WRAP)
             })
         })
@@ -189,10 +187,15 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         eq.active = s.eqOn
         fillPresets()
 
-        // Wider than the other cards so the ten bands have room.
+        // Wider than the other cards so the ten bands have room. The reset lies over the graph's top right corner,
+        // in the strip the graph keeps clear for it, so it takes no height from the page.
         body.add(card {
             setPadding(dp(4), dp(6), dp(4), dp(4))
-            add(eq)
+            add(FrameLayout(app).apply {
+                addView(eq, FrameLayout.LayoutParams(MATCH, WRAP))
+                addView(app.iconButton(R.drawable.ic_reset, "Reset equalizer", Theme.c.muted, 34, 18) { resetBands() },
+                    FrameLayout.LayoutParams(app.dp(34), app.dp(34), Gravity.TOP or Gravity.END).apply { marginEnd = app.dp(6) })
+            }, MATCH, WRAP)
         }, left = -12, right = -12, top = 10)
 
         // Presets are for the equalizer bands only, so saving sits right under them.
