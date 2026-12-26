@@ -178,6 +178,12 @@ internal class GameView(context: Context) : View(context) {
     private val wordColor = IntArray(POPUPS)
     private var wnext = 0
 
+    // Declared above init: setColors reads these, and Kotlin sets properties and init blocks up in file order.
+    private val painter = SkinPainter()
+    private var coverColor = 0
+    var skin = GameSkin.CLASSIC
+        set(v) { field = v; setColors(coverColor); invalidate() }
+
     init {
         setLayerType(LAYER_TYPE_NONE, null)
         setColors(0)
@@ -186,11 +192,6 @@ internal class GameView(context: Context) : View(context) {
     // Setup ---------------------------------------------------------------------
 
     /** Colours of the four lanes, taken from the song's cover (0 uses the app's accent). */
-    private val painter = SkinPainter()
-    private var coverColor = 0
-    var skin = GameSkin.CLASSIC
-        set(v) { field = v; setColors(coverColor); invalidate() }
-
     fun setColors(cover: Int) {
         coverColor = cover
         accent = if (cover != 0) cover else Theme.c.accent
