@@ -113,8 +113,8 @@ internal class EqView(
         for (i in gains.indices) {
             val held = i == touched
             val cy = y(gains[i])
-            // A band raised above zero turns red; at zero or below the dot is hollow as before.
-            val raised = active && gains[i] > 0f
+            // A band moved off zero, up or down, turns red; back at zero the dot is hollow as before.
+            val raised = active && gains[i] != 0f
             val dot = if (raised) RAISED_RED else accent
             paint.style = Paint.Style.FILL
             if (held) {
