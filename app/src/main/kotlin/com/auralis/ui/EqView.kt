@@ -18,6 +18,7 @@ internal class EqView(
     private val onChange: (band: Int, gainDb: Float) -> Unit,
     private val onDone: () -> Unit
 ) : View(context) {
+    private val RAISED_RED = 0xFFE53935.toInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Path()
     private val fill = Path()
@@ -112,16 +113,19 @@ internal class EqView(
         for (i in gains.indices) {
             val held = i == touched
             val cy = y(gains[i])
+            // A band raised above zero turns red; at zero or below the dot is hollow as before.
+            val raised = active && gains[i] > 0f
+            val dot = if (raised) RAISED_RED else accent
             paint.style = Paint.Style.FILL
             if (held) {
-                paint.color = alpha(accent, 45)
+                paint.color = alpha(dot, 45)
                 canvas.drawCircle(x(i), cy, dpf(17f), paint)
             }
-            paint.color = if (held) accent else Theme.c.surface
+            paint.color = if (held || raised) dot else Theme.c.surface
             canvas.drawCircle(x(i), cy, dpf(if (held) 9f else 7.5f), paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dpf(2.5f)
-            paint.color = accent
+            paint.color = dot
             canvas.drawCircle(x(i), cy, dpf(if (held) 9f else 7.5f), paint)
 
             paint.style = Paint.Style.FILL
