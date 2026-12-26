@@ -569,7 +569,7 @@ internal class NowPlaying(private val app: MainActivity) {
         source.text = "${service.currentQueueIndex() + 1} of ${service.queueSize()}" +
             if (service.isShuffleEnabled()) " · shuffled" else ""
         val playing = service.isPlaying()
-        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.setImageResource(com.auralis.Theme.icon(if (playing) R.drawable.ic_pause else R.drawable.ic_play))
         play.contentDescription = if (playing) "Pause" else "Play"
         shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
         shuffle.alpha = if (service.isShuffleEnabled()) 1f else 0.62f
@@ -581,7 +581,7 @@ internal class NowPlaying(private val app: MainActivity) {
         val id = service.currentMediaId()
         heart.visibility = if (id >= 0L) View.VISIBLE else View.INVISIBLE
         val liked = id >= 0L && app.playlists.isFavourite(id)
-        heart.setImageResource(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
+        heart.setImageResource(com.auralis.Theme.icon(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart))
         heart.tint(if (liked) Theme.c.accent else Theme.c.text)
         updateGameChip()
         val speed = service.playbackSpeed()
