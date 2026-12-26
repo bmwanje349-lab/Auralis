@@ -1,6 +1,7 @@
 package com.auralis
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.*
 import android.graphics.Paint.Style
 import android.view.View
@@ -18,18 +19,19 @@ internal enum class GameSkin(val title: String, val price: Int, val base: Int, v
     KINTSUGI("Kintsugi", -1, 0xFF0E1A2B.toInt(), intArrayOf(0xFF8FC9BC.toInt(), 0xFFE9E4D8.toInt(), 0xFFE08466.toInt(), 0xFF7397DE.toInt())),
     GLASS("Stained Glass", -1, 0xFF0A0710.toInt(), intArrayOf(0xFFE23B4E.toInt(), 0xFFF2B134.toInt(), 0xFF1FA97A.toInt(), 0xFF3B6FE0.toInt())),
     VINYL("Vinyl", -1, 0xFF101012.toInt(), intArrayOf(0xFFF25C54.toInt(), 0xFFF7B538.toInt(), 0xFF4ECDC4.toInt(), 0xFFD6D3E0.toInt())),
-    // Full scenes, meant for premium.
+    // Painted scenes with their own tile art, meant for premium.
     AURORA("Aurora Peaks", -1, 0xFF07182E.toInt(), intArrayOf(0xFF3DFFB0.toInt(), 0xFF41D9FF.toInt(), 0xFF8E7CFF.toInt(), 0xFFFF6FD8.toInt())),
     NEON("Neon Rain", -1, 0xFF150A2E.toInt(), intArrayOf(0xFFFF2E97.toInt(), 0xFF00F0FF.toInt(), 0xFFFFD23F.toInt(), 0xFF9D4DFF.toInt())),
     LAVA("Volcano", -1, 0xFF2A0705.toInt(), intArrayOf(0xFFFF4A1C.toInt(), 0xFFFFB020.toInt(), 0xFFFF7A18.toInt(), 0xFFFF2D55.toInt())),
-    CRYSTAL("Crystal Cavern", -1, 0xFF0C0A24.toInt(), intArrayOf(0xFF4DE8FF.toInt(), 0xFFC66BFF.toInt(), 0xFF5CFF9D.toInt(), 0xFFFF5C93.toInt()))
+    CRYSTAL("Crystal Cavern", -1, 0xFF0C0A24.toInt(), intArrayOf(0xFF2FC8E8.toInt(), 0xFFB455F0.toInt(), 0xFF2FD89A.toInt(), 0xFFF0508C.toInt()))
 }
 
 /**
  * Draws a skin. Still art (the backdrop base, one tile per lane, medallions, glows) is painted into bitmaps once,
  * so frames only move those pictures and add light, and a round allocates nothing.
  */
-internal class SkinPainter {
+internal class SkinPainter(private val res: Resources) {
+    private val scenes = ScenePainter(res)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val add = PorterDuffXfermode(PorterDuff.Mode.ADD)
     private val path = Path()
@@ -44,7 +46,6 @@ internal class SkinPainter {
     private val sprites = arrayOfNulls<Bitmap>(4)
     private val glows = arrayOfNulls<Bitmap>(5)
     private var beam: Shader? = null
-    private val curtains = arrayOfNulls<Shader>(4)
     private var glint: Shader? = null
     private val gold = 0xFFE9C46A.toInt()
 
@@ -103,8 +104,6 @@ internal class SkinPainter {
             else -> Color.WHITE
         }
         beam = LinearGradient(0f, 0f, 0f, 1f, tint(light, 110), tint(light, 0), Shader.TileMode.CLAMP)
-        for (i in 0..3) curtains[i] = if (s.lanes.isEmpty()) null else LinearGradient(0f, 0f, 0f, 1f,
-            intArrayOf(tint(s.lanes[i], 0), tint(s.lanes[i], 150), tint(s.lanes[i], 255), 0), floatArrayOf(0f, 0.55f, 0.85f, 1f), Shader.TileMode.CLAMP)
         glint = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(0, 0x88FFFFFF.toInt(), 0), null, Shader.TileMode.CLAMP)
     }
 
@@ -121,10 +120,6 @@ internal class SkinPainter {
             GameSkin.BARKCLOTH -> 0xFF5A2A14.toInt()
             GameSkin.KINTSUGI -> 0xFF1B3152.toInt()
             GameSkin.GLASS -> 0xFF1A1030.toInt()
-            GameSkin.AURORA -> 0xFF020616.toInt()
-            GameSkin.NEON -> 0xFF07031A.toInt()
-            GameSkin.LAVA -> 0xFF0E0506.toInt()
-            GameSkin.CRYSTAL -> 0xFF05040F.toInt()
             else -> 0xFF23181F.toInt()
         }
         paint(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(top, skin.base, mix(skin.base, Color.BLACK, 0.7f)),
@@ -169,7 +164,6 @@ internal class SkinPainter {
 
     /** The big ornament that turns behind the tiles: record, rose window, medallion or filigree. */
     private fun makeWheel() {
-        if (skin >= GameSkin.AURORA) { makeScene(); return }
         val d = (min(w, h) * 1.1f).toInt().coerceAtLeast(8)
         val bmp = Bitmap.createBitmap(d, d, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -217,108 +211,6 @@ internal class SkinPainter {
                     }
                 }
             }
-        }
-        wheel = bmp
-    }
-
-    /** A still foreground the size of the page: mountains, city, volcano or cave. */
-    private fun makeScene() {
-        val bmp = Bitmap.createBitmap(w.toInt().coerceAtLeast(8), h.toInt().coerceAtLeast(8), Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        fun tri(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, color: Int) {
-            path.reset(); path.moveTo(ax, ay); path.lineTo(bx, by); path.lineTo(cx, cy); path.close()
-            c.drawPath(path, paint(color))
-        }
-        when (skin) {
-            GameSkin.AURORA -> {
-                for (layer in 0..2) {
-                    val floorY = h * (0.66f + layer * 0.05f)
-                    val body = intArrayOf(0xFF20406A.toInt(), 0xFF132B4C.toInt(), 0xFF081830.toInt())[layer]
-                    for (i in -1..4) {
-                        val x = w * (i * 0.27f + hash(i + layer * 9) * 0.15f)
-                        val top = floorY - h * (0.2f - layer * 0.04f) * (0.6f + hash(i + layer * 31))
-                        val half = w * 0.3f
-                        tri(x - half, floorY, x, top, x + half, floorY, body)
-                        tri(x, top, x + half, floorY, x + half * 0.12f, floorY, mix(body, Color.BLACK, 0.35f))
-                        val cap = (floorY - top) * 0.3f
-                        val cw = half * 0.3f
-                        path.reset(); path.moveTo(x, top); path.lineTo(x + cw, top + cap); path.lineTo(x + cw * 0.4f, top + cap * 0.7f)
-                        path.lineTo(x, top + cap * 1.15f); path.lineTo(x - cw * 0.45f, top + cap * 0.75f); path.lineTo(x - cw, top + cap); path.close()
-                        c.drawPath(path, paint(0xFFD8F4FF.toInt()))
-                    }
-                    c.drawRect(0f, floorY - 1f, w, h, paint(body))
-                }
-                // Pines along the shore of a dark lake.
-                c.drawRect(0f, h * 0.81f, w, h, paint(0xEE04101F.toInt()))
-                for (i in 0..38) {
-                    val x = w * i / 38f
-                    val tall = h * (0.035f + hash(i) * 0.05f)
-                    for (k in 0..2) tri(x - w * 0.028f, h * 0.815f - tall * k * 0.24f, x, h * 0.815f - tall * (0.5f + k * 0.25f),
-                        x + w * 0.028f, h * 0.815f - tall * k * 0.24f, 0xFF02080F.toInt())
-                }
-            }
-            GameSkin.NEON -> {
-                for (layer in 0..2) {
-                    var x = -w * 0.05f * layer
-                    var i = 0
-                    while (x < w) {
-                        val bw = w * (0.11f + hash(i + layer * 50) * 0.1f)
-                        val top = h * (0.2f + layer * 0.13f + hash(i * 3 + layer) * 0.2f)
-                        c.drawRect(x, top, x + bw, h * 0.8f, paint(intArrayOf(0xFF2B1650.toInt(), 0xFF1A0D36.toInt(), 0xFF0D0620.toInt())[layer]))
-                        c.drawRect(x, top, x + bw, top + h * 0.004f, paint(tint(skin.lanes[(i + layer) % 4], 220)))
-                        var y = top + h * 0.015f
-                        var row = 0
-                        while (y < h * 0.78f) {
-                            for (k in 0..3) if (hash(i * 97 + row * 13 + k + layer) > 0.66f)
-                                c.drawRect(x + bw * (0.1f + k * 0.22f), y, x + bw * (0.22f + k * 0.22f), y + h * 0.008f,
-                                    paint(tint(skin.lanes[(k + row / 5 + i) % 4], 80 + layer * 60)))
-                            y += h * 0.018f; row++
-                        }
-                        x += bw + w * 0.008f; i++
-                    }
-                }
-                c.drawRect(0f, h * 0.8f, w, h, paint(0xFF07031A.toInt()))
-            }
-            GameSkin.LAVA -> {
-                path.reset(); path.moveTo(-w * 0.2f, h * 0.84f); path.lineTo(w * 0.22f, h * 0.55f); path.lineTo(w * 0.38f, h * 0.37f)
-                path.lineTo(w * 0.46f, h * 0.4f); path.lineTo(w * 0.55f, h * 0.385f); path.lineTo(w * 0.63f, h * 0.37f)
-                path.lineTo(w * 0.8f, h * 0.57f); path.lineTo(w * 1.2f, h * 0.84f); path.close()
-                paint(-1).shader = LinearGradient(0f, h * 0.37f, 0f, h * 0.84f, 0xFF4A160C.toInt(), 0xFF0C0304.toInt(), Shader.TileMode.CLAMP)
-                c.drawPath(path, p)
-                for (i in 0..26) {
-                    val x = w * (0.1f + hash(i) * 0.8f)
-                    val y = h * (0.56f + hash(i + 40) * 0.24f)
-                    tri(x, y, x + w * 0.05f, y + h * 0.05f, x - w * 0.03f, y + h * 0.04f, 0x66000000)
-                }
-                for (i in 0..9) {
-                    val x = w * i / 9f
-                    tri(x - w * 0.12f, h, x, h * (0.83f + hash(i + 7) * 0.08f), x + w * 0.12f, h, 0xFF070203.toInt())
-                }
-            }
-            GameSkin.CRYSTAL -> {
-                fun shard(x: Float, y: Float, len: Float, half: Float, angle: Float, color: Int) {
-                    c.save(); c.translate(x, y); c.rotate(angle)
-                    tri(-half, 0f, -half, -len * 0.75f, 0f, -len, mix(color, Color.BLACK, 0.35f))
-                    tri(-half, 0f, 0f, -len, 0f, 0f, mix(color, Color.BLACK, 0.35f))
-                    tri(0f, 0f, 0f, -len, half, -len * 0.75f, mix(color, Color.BLACK, 0.65f))
-                    tri(0f, 0f, half, -len * 0.75f, half, 0f, mix(color, Color.BLACK, 0.65f))
-                    c.drawLine(0f, 0f, 0f, -len, line(tint(Color.WHITE, 120), w * 0.003f))
-                    c.drawLine(-half, -len * 0.75f, 0f, -len, line(color, w * 0.005f))
-                    c.restore()
-                }
-                for (i in 0..15) {
-                    val x = w * i / 15f
-                    tri(x - w * 0.09f, 0f, x + w * 0.09f, 0f, x, h * (0.06f + hash(i) * 0.16f), 0xFF0A0818.toInt())
-                }
-                for (i in 0..5) shard(w * hash(i + 3), 0f, h * (0.08f + hash(i) * 0.1f), w * 0.028f, 180f + (hash(i + 8) - 0.5f) * 40f, skin.lanes[i % 4])
-                for (side in 0..1) for (i in 0..6) {
-                    val x = if (side == 0) w * i * 0.035f else w - w * i * 0.035f
-                    val turn = (if (side == 0) 1f else -1f) * (8f + hash(i + side) * 40f)
-                    shard(x, h * (0.9f + hash(i * 3 + side) * 0.1f), h * (0.33f - i * 0.03f), w * 0.06f, turn, skin.lanes[(i + side * 2) % 4])
-                    if (i < 3) shard(if (side == 0) 0f else w, h * (0.35f + i * 0.14f), w * 0.3f, w * 0.04f, if (side == 0) 60f + i * 15f else -60f - i * 15f, skin.lanes[(i + side) % 4])
-                }
-            }
-            else -> Unit
         }
         wheel = bmp
     }
@@ -381,6 +273,7 @@ internal class SkinPainter {
 
     fun backdrop(c: Canvas, s: GameSkin, width: Float, height: Float, time: Float, beat: Float) {
         if (s == GameSkin.CLASSIC || width < 1f || height < 1f) return
+        if (s.painted) { scenes.backdrop(c, s, width, height, time, beat); return }
         prepare(s)
         if (width != w || height != h) { w = width; h = height; base = null; wheel = null }
         if (base == null) makeBase()
@@ -516,119 +409,7 @@ internal class SkinPainter {
                 shaft(c, cx, cy, w * 0.14f, 140f + sin(time) * 8f, w * 0.6f, 120)
                 dust(c, time, 35, 0.04f, 0.005f, skin.lanes[1])
             }
-            GameSkin.AURORA -> {
-                dust(c, time, 60, 0.004f, 0.0035f, Color.WHITE)
-                // Three curtains of light folding across the sky.
-                for (band in 0..2) for (i in 0..44) {
-                    val wave = sin(i * 0.22f + time * (0.7f + band * 0.25f) + band * 2f)
-                    val top = h * (0.04f + band * 0.09f) + wave * h * 0.05f
-                    val tall = h * (0.22f + 0.1f * sin(i * 0.9f + time * 2f + band)) * (1f + beat * 0.2f)
-                    c.save(); c.translate(w * i / 44f + sin(time * 0.5f + i * 0.1f) * w * 0.03f, top); c.scale(w * 0.04f, tall)
-                    paint(-1).shader = curtains[(band + i / 16) % 4]; p.xfermode = add; p.alpha = 80 + (50 * wave).toInt()
-                    c.drawRect(0f, 0f, 1f, 1f, p)
-                    c.restore()
-                }
-                val star = frac(time * 0.22f)
-                if (star < 0.35f) c.drawLine(w * (1f - star * 2f), h * (0.05f + star * 0.5f), w * (1.12f - star * 2f), h * (0.02f + star * 0.5f), line(tint(Color.WHITE, ((0.35f - star) * 700).toInt()), w * 0.005f))
-                wheel?.let { c.drawBitmap(it, 0f, 0f, paint(-1)) }
-                for (i in 0..28) {
-                    val y = h * (0.825f + hash(i) * 0.17f)
-                    val x = frac(hash(i + 30) + time * 0.02f) * w
-                    val len = w * (0.04f + 0.1f * abs(sin(time + i)))
-                    c.drawLine(x, y, x + len, y, line(tint(skin.lanes[i % 3], 130), w * 0.004f))
-                }
-                dust(c, time, 50, -0.05f, 0.006f, Color.WHITE)
-            }
-            GameSkin.NEON -> {
-                for (i in 0..2) shaft(c, w * (0.15f + i * 0.35f), h * 0.8f, w * 0.06f, 180f + sin(time * 0.6f + i * 2f) * 28f, h * 0.85f, 90)
-                wheel?.let { c.drawBitmap(it, 0f, 0f, paint(-1)) }
-                for (i in 0..5) {
-                    val x = w * (0.08f + i * 0.17f)
-                    val y = h * (0.42f + hash(i) * 0.24f)
-                    val on = sin(time * 9f + i * 5f) > -0.85f
-                    box.set(x - w * 0.025f, y - h * 0.05f, x + w * 0.025f, y + h * 0.05f)
-                    glowOf(c, skin.lanes[i % 4], x, y, w * (0.16f + beat * 0.05f), if (on) 130 else 30)
-                    c.drawRect(box, line(tint(skin.lanes[i % 4], if (on) 255 else 70), w * 0.007f))
-                    for (k in 0..3) c.drawRect(x - w * 0.013f, box.top + h * (0.012f + k * 0.023f), x + w * 0.013f, box.top + h * (0.024f + k * 0.023f), paint(tint(Color.WHITE, if (on) 210 else 50)))
-                }
-                for (i in 0..5) {
-                    val way = if (i % 2 == 0) 1f else -1f
-                    val f = frac(time * (0.12f + hash(i) * 0.2f) * way + hash(i + 5))
-                    val x = f * w * 1.6f - w * 0.3f
-                    val y = h * (0.07f + i * 0.045f)
-                    c.drawLine(x, y, x - way * w * 0.16f, y, line(tint(skin.lanes[i % 4], 150), w * 0.006f))
-                    glowOf(c, skin.lanes[i % 4], x, y, w * 0.045f, 255)
-                }
-                for (i in 0..40) {
-                    val y = h * (0.805f + hash(i) * 0.19f)
-                    val x = hash(i + 11) * w + sin(time * 3f + i) * w * 0.015f
-                    c.drawLine(x, y, x + w * (0.03f + hash(i + 2) * 0.09f), y, line(tint(skin.lanes[i % 4], 90 + (80 * abs(sin(time * 2f + i))).toInt()), w * 0.006f))
-                }
-                for (i in 0..89) {
-                    val z = 0.4f + hash(i) * 0.6f
-                    val y = frac(hash(i + 90) + time * 1.3f * z) * h * 1.1f
-                    val x = hash(i + 180) * w * 1.2f - y * 0.14f
-                    c.drawLine(x, y, x - w * 0.012f * z, y + h * 0.04f * z, line(tint(0xFFBFE8FF.toInt(), (130 * z).toInt()), w * 0.003f * z))
-                }
-                if (frac(time * 0.17f) < 0.03f) c.drawRect(0f, 0f, w, h, paint(0x40C8D8FF))
-            }
-            GameSkin.LAVA -> {
-                for (i in 0..13) glowOf(c, skin.lanes[3], w * (0.5f + (hash(i) - 0.5f) * 0.9f + sin(time * 0.3f + i) * 0.08f),
-                    h * (0.28f - frac(time * 0.04f + hash(i + 4)) * 0.3f), w * 0.22f, 80)
-                glowOf(c, skin.lanes[1], w * 0.5f, h * 0.385f, w * (0.45f + beat * 0.15f), 220)
-                shaft(c, w * 0.5f, h * 0.39f, w * 0.09f, 180f + sin(time * 3f) * 4f, h * 0.34f, 210)
-                wheel?.let { c.drawBitmap(it, 0f, 0f, paint(-1)) }
-                // Rivers of lava running down the slopes.
-                for (river in 0..3) {
-                    var px = w * (0.43f + river * 0.047f)
-                    var py = h * 0.395f
-                    for (k in 1..14) {
-                        val nx = w * (0.43f + river * 0.047f) + (river - 1.5f) * w * 0.028f * k + sin(k * 1.9f + river * 4f) * w * 0.025f
-                        val ny = h * (0.395f + k * 0.03f)
-                        val heat = 0.5f + 0.5f * sin(k * 1.3f - time * 6f + river)
-                        c.drawLine(px, py, nx, ny, line(tint(skin.lanes[0], 110), w * 0.028f))
-                        c.drawLine(px, py, nx, ny, line(mix(skin.lanes[0], 0xFFFFE070.toInt(), heat), w * 0.009f))
-                        px = nx; py = ny
-                    }
-                }
-                for (i in 0..54) {
-                    val f = frac(time * (0.45f + hash(i) * 0.3f) + hash(i + 70))
-                    val x = w * 0.5f + (hash(i + 20) - 0.5f) * w * 1.1f * f
-                    val y = h * 0.39f - h * (0.55f + hash(i + 33) * 0.6f) * f + h * 0.75f * f * f
-                    c.drawLine(x, y, x - (hash(i + 20) - 0.5f) * w * 0.05f, y + h * 0.02f * (1f - f * 2f), line(tint(skin.lanes[1], ((1f - f) * 255).toInt()), w * 0.009f * (1f - f * 0.6f)))
-                }
-                for (layer in 0..1) {
-                    path.reset(); path.moveTo(0f, h)
-                    for (i in 0..24) path.lineTo(w * i / 24f, h * (0.9f + layer * 0.04f) + sin(i * 0.8f + time * (2f - layer * 3.2f)) * h * 0.012f)
-                    path.lineTo(w, h); path.close()
-                    c.drawPath(path, paint(if (layer == 0) 0xFFE8380F.toInt() else 0xFFFF8A14.toInt()))
-                }
-                for (i in 0..5) glowOf(c, skin.lanes[2], w * i / 5f, h * 0.94f, w * 0.25f, 120 + (beat * 90).toInt())
-                dust(c, time, 45, 0.08f, 0.006f, skin.lanes[1])
-            }
-            GameSkin.CRYSTAL -> {
-                for (i in 0..3) shaft(c, w * (0.12f + i * 0.26f), 0f, w * 0.07f, sin(time * 0.4f + i * 1.7f) * 22f, h * 0.95f, 110 + (beat * 100).toInt())
-                wheel?.let { c.drawBitmap(it, 0f, 0f, paint(-1)) }
-                for (i in 0..5) glowOf(c, skin.lanes[i % 4], if (i % 2 == 0) w * 0.08f else w * 0.92f, h * (0.3f + i * 0.13f),
-                    w * 0.34f, 80 + (70 * sin(time * 1.5f + i * 1.4f)).toInt() + (beat * 60).toInt())
-                for (i in 0..17) {
-                    val t = sin(time * 2.4f + i * 2.7f)
-                    if (t > 0.4f) {
-                        val x = if (i % 2 == 0) hash(i) * w * 0.25f else w - hash(i) * w * 0.25f
-                        poly(x, h * (0.3f + hash(i + 12) * 0.65f), w * 0.04f * (t - 0.4f) * 2f, 4, 0.14f)
-                        c.drawPath(path, paint(Color.WHITE))
-                    }
-                }
-                for (i in 0..11) {
-                    val f = frac(time * 0.25f + hash(i))
-                    val y = h * (0.86f + i % 4 * 0.035f)
-                    val half = w * 0.2f * f
-                    val x = w * (0.25f + hash(i + 6) * 0.5f)
-                    c.drawLine(x - half, y, x + half, y, line(tint(skin.lanes[i % 4], ((1f - f) * 200).toInt()), w * 0.005f))
-                }
-                dust(c, time, 70, 0.03f, 0.005f, skin.lanes[0])
-            }
-            GameSkin.CLASSIC -> Unit
+            else -> Unit
         }
         c.restore()
     }
@@ -801,85 +582,7 @@ internal class SkinPainter {
                 p.clearShadowLayer()
                 for (i in 1..4) c.drawCircle(x, r.bottom, tw * 0.13f * i, line(tint(0xFFFFF4DC.toInt(), 190 - i * 30), u * 0.035f))
             }
-            GameSkin.AURORA -> {
-                // A shard of clear ice with the sky's light caught inside.
-                path.reset(); path.moveTo(x, r.top - th * 0.05f); path.lineTo(r.right, r.top + th * 0.2f); path.lineTo(r.right, r.bottom - th * 0.16f)
-                path.lineTo(x, r.bottom + th * 0.03f); path.lineTo(r.left, r.bottom - th * 0.16f); path.lineTo(r.left, r.top + th * 0.2f); path.close()
-                paint(-1).shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(0xFFF2FFFF.toInt(), color, deep), null, Shader.TileMode.CLAMP)
-                p.setShadowLayer(u * 0.28f, 0f, 0f, color); c.drawPath(path, p); p.clearShadowLayer()
-                c.drawPath(path, line(Color.WHITE, u * 0.03f))
-                for (k in floatArrayOf(-0.22f, 0.22f)) {
-                    c.drawLine(x, r.top - th * 0.05f, x + tw * k, y, line(0xCCFFFFFF.toInt(), u * 0.016f))
-                    c.drawLine(x + tw * k, y, x, r.bottom + th * 0.03f, line(0x88FFFFFF.toInt(), u * 0.016f))
-                    c.drawLine(x + tw * k, y, x + tw * k * 2.27f, r.top + th * 0.2f, line(0x77FFFFFF, u * 0.012f))
-                }
-                for (k in 0..5) {
-                    val a = k * 1.0472f
-                    val ex = x + cos(a) * tw * 0.16f
-                    val ey = y + sin(a) * tw * 0.16f
-                    c.drawLine(x, y, ex, ey, line(Color.WHITE, u * 0.024f))
-                    for (side in -1..1 step 2) c.drawLine(x + (ex - x) * 0.6f, y + (ey - y) * 0.6f,
-                        x + cos(a + side * 0.4f) * tw * 0.15f, y + sin(a + side * 0.4f) * tw * 0.15f, line(Color.WHITE, u * 0.016f))
-                }
-            }
-            GameSkin.NEON -> {
-                // Smoked glass framed by two neon tubes.
-                paint(-1).shader = LinearGradient(r.left, r.top, r.right, r.bottom, mix(color, 0xFF0A0418.toInt(), 0.55f), 0xF2080312.toInt(), Shader.TileMode.CLAMP)
-                c.drawRoundRect(r, u * 0.14f, u * 0.14f, p)
-                line(color, u * 0.075f).setShadowLayer(u * 0.22f, 0f, 0f, color); c.drawRoundRect(r, u * 0.14f, u * 0.14f, p); p.clearShadowLayer()
-                c.drawRoundRect(r, u * 0.14f, u * 0.14f, line(mix(color, Color.WHITE, 0.75f), u * 0.022f))
-                box.set(r); box.inset(u * 0.12f, u * 0.12f)
-                c.drawRoundRect(box, u * 0.07f, u * 0.07f, line(tint(color, 120), u * 0.015f))
-                for (k in 0..2) {
-                    val cy = r.top + th * (0.32f + k * 0.18f)
-                    path.reset(); path.moveTo(x - tw * 0.22f, cy - th * 0.05f); path.lineTo(x, cy + th * 0.05f); path.lineTo(x + tw * 0.22f, cy - th * 0.05f)
-                    line(mix(color, Color.WHITE, 0.25f * k), u * 0.06f).setShadowLayer(u * 0.12f, 0f, 0f, color)
-                    c.drawPath(path, p); p.clearShadowLayer()
-                }
-            }
-            GameSkin.LAVA -> {
-                // Black obsidian split open by the fire inside.
-                path.reset(); path.moveTo(r.left + tw * 0.14f, r.top); path.lineTo(r.right - tw * 0.06f, r.top + th * 0.03f)
-                path.lineTo(r.right, r.top + th * 0.3f); path.lineTo(r.right - tw * 0.05f, r.bottom - th * 0.06f); path.lineTo(r.right - tw * 0.22f, r.bottom)
-                path.lineTo(r.left + tw * 0.05f, r.bottom - th * 0.03f); path.lineTo(r.left, r.top + th * 0.62f); path.lineTo(r.left + tw * 0.04f, r.top + th * 0.1f); path.close()
-                paint(-1).shader = LinearGradient(r.left, r.top, r.right, r.bottom, 0xFF3A2224.toInt(), 0xFF0A0405.toInt(), Shader.TileMode.CLAMP)
-                p.setShadowLayer(u * 0.3f, 0f, 0f, color); c.drawPath(path, p); p.clearShadowLayer()
-                c.drawPath(path, line(color, u * 0.035f))
-                c.save(); c.clipPath(path)
-                path.reset()
-                path.moveTo(x - tw * 0.08f, r.top); path.lineTo(x + tw * 0.08f, r.top + th * 0.22f); path.lineTo(x - tw * 0.12f, y)
-                path.lineTo(x + tw * 0.1f, r.top + th * 0.72f); path.lineTo(x - tw * 0.04f, r.bottom)
-                path.moveTo(x - tw * 0.12f, y); path.lineTo(r.left, r.top + th * 0.38f)
-                path.moveTo(x + tw * 0.08f, r.top + th * 0.22f); path.lineTo(r.right, r.top + th * 0.16f)
-                path.moveTo(x + tw * 0.1f, r.top + th * 0.72f); path.lineTo(r.right, r.top + th * 0.62f)
-                line(color, u * 0.11f).setShadowLayer(u * 0.16f, 0f, 0f, color); c.drawPath(path, p); p.clearShadowLayer()
-                c.drawPath(path, line(0xFFFFC23D.toInt(), u * 0.055f))
-                c.drawPath(path, line(0xFFFFF6C8.toInt(), u * 0.018f))
-                c.restore()
-            }
-            GameSkin.CRYSTAL -> {
-                // A long step-cut jewel: eight lit facets around a clear table.
-                fun cut(inX: Float, inY: Float, i: Int, first: Boolean) {
-                    val l = r.left + inX; val rt = r.right - inX; val t = r.top + inY; val b = r.bottom - inY
-                    val cx = (rt - l) * 0.24f; val cy = (b - t) * 0.16f
-                    val px = when (i % 8) { 0 -> l + cx; 1 -> rt - cx; 2, 3 -> rt; 4 -> rt - cx; 5 -> l + cx; else -> l }
-                    val py = when (i % 8) { 0, 1 -> t; 2 -> t + cy; 3 -> b - cy; 4, 5 -> b; 6 -> b - cy; else -> t + cy }
-                    if (first) path.moveTo(px, py) else path.lineTo(px, py)
-                }
-                path.reset(); for (i in 0..7) cut(0f, 0f, i, i == 0); path.close()
-                paint(color).setShadowLayer(u * 0.28f, 0f, 0f, color); c.drawPath(path, p); p.clearShadowLayer()
-                for (i in 0..7) {
-                    path.reset(); cut(0f, 0f, i, true); cut(0f, 0f, i + 1, false); cut(tw * 0.22f, th * 0.16f, i + 1, false); cut(tw * 0.22f, th * 0.16f, i, false); path.close()
-                    val lit = floatArrayOf(0.75f, 0.45f, 0.15f, -0.25f, -0.5f, -0.35f, 0.05f, 0.55f)[i]
-                    c.drawPath(path, paint(mix(color, if (lit > 0f) Color.WHITE else Color.BLACK, abs(lit))))
-                    c.drawPath(path, line(0x88FFFFFF.toInt(), u * 0.012f))
-                }
-                path.reset(); for (i in 0..7) cut(tw * 0.22f, th * 0.16f, i, i == 0); path.close()
-                paint(-1).shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(deep, color, Color.WHITE, color), null, Shader.TileMode.CLAMP)
-                c.drawPath(path, p)
-                c.drawPath(path, line(Color.WHITE, u * 0.016f))
-            }
-            GameSkin.CLASSIC -> Unit
+            else -> Unit
         }
         return bmp
     }
@@ -887,6 +590,7 @@ internal class SkinPainter {
     /** One tile filling [r]; [near] rises to 1 as it reaches the line, and a missed tile is washed red. */
     fun tile(c: Canvas, s: GameSkin, r: RectF, lane: Int, near: Float, time: Float, failing: Boolean = false) {
         if (s == GameSkin.CLASSIC || r.width() < 1f || r.height() < 1f) return
+        if (s.painted) { scenes.tile(c, s, r, lane, near, time, failing); return }
         prepare(s)
         if (r.width() != tw || abs(r.height() - th) > 1f) { tw = r.width(); th = r.height(); sprites.fill(null) }
         val sprite = sprites[lane] ?: makeTile(lane).also { sprites[lane] = it }
@@ -945,7 +649,7 @@ internal class SkinPainter {
 
 /** A live window onto a skin, drawn by the same painter as the game, for choosing one. */
 internal class SkinPreview(context: Context, private val skin: GameSkin, private val selected: Boolean) : View(context) {
-    private val painter = SkinPainter()
+    private val painter = SkinPainter(context.resources)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
     private val r = RectF()

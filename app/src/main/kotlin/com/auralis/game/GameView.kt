@@ -179,7 +179,7 @@ internal class GameView(context: Context) : View(context) {
     private var wnext = 0
 
     // Declared above init: setColors reads these, and Kotlin sets properties and init blocks up in file order.
-    private val painter = SkinPainter()
+    private val painter = SkinPainter(context.resources)
     private var coverColor = 0
     var skin = GameSkin.CLASSIC
         set(v) { field = v; setColors(coverColor); invalidate() }
