@@ -123,12 +123,12 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
 
         section("Premium") {
             if (app.premium.owned) {
-                label("You have premium", "No banner, bass boost and stereo widener, unlimited game songs, continue without ads")
+                label("You have premium", "No banner, Virtual Bass Boost and stereo widener, unlimited game songs, continue without ads")
                 if (app.premium.subscribed) link(R.drawable.ic_refresh, "Manage subscription", "Change or cancel it in Google Play") { app.premium.manage() }
             }
             else {
                 link(R.drawable.ic_crown_gold, "Go premium · ${app.premium.price}",
-                    "No banner, bass boost and stereo widener, unlimited game songs, continue without ads", tint = null) { app.premium.buy() }
+                    "No banner, Virtual Bass Boost and stereo widener, unlimited game songs, continue without ads", tint = null) { app.premium.buy() }
                 link(R.drawable.ic_refresh, "Restore purchase", "If you bought premium before") { app.premium.restore(true) }
             }
         }

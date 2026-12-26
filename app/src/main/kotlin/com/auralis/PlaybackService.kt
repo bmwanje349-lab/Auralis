@@ -698,9 +698,7 @@ class PlaybackService : Service() {
         if (target < 0) return
         // Swiped back before the blend was over: stay with the song that is playing.
         if (target == currentQueueIndex() && isPlaying() && headingElsewhere()) {
-            pendingManualTarget = -1
-            pendingManualDurationMs = 0
-            cancelPreload()
+            stayOnCurrent()
             return
         }
         requestManualQueueChange(target, transitionSettings.manualCrossfadeMs(), true)
@@ -724,15 +722,21 @@ class PlaybackService : Service() {
         failuresInRow = 0
         val position = playbackPositionMs()
         val target = synchronized(queueLock) {
+            // Counted from the song on show, so two quick presses go back two songs.
+            val from = headingIndex()
             when {
                 queue.isEmpty() -> -1
-                position > 3000L -> queueIndex
-                queueIndex > 0 -> queueIndex - 1
+                position > 3000L -> from
+                from > 0 -> from - 1
                 repeatMode == REPEAT_ALL -> queue.lastIndex
-                else -> queueIndex
+                else -> from
             }
         }
         if (target < 0) return
+        if (target == currentQueueIndex() && isPlaying() && headingElsewhere()) {
+            stayOnCurrent()
+            return
+        }
         val fade = if (target == currentQueueIndex()) 0 else transitionSettings.manualCrossfadeMs()
         requestManualQueueChange(target, fade, true)
     }
@@ -745,6 +749,11 @@ class PlaybackService : Service() {
     private fun wantsToPlay(): Boolean = isPlaying() || session?.let { !it.running.get() && it.autoPlay } == true
 
     fun seekTo(positionMs: Long) {
+        // A seek while a skip is still opening belongs to the song on show.
+        if (headingElsewhere()) {
+            startQueueEntry(headingIndex(), positionMs.coerceAtLeast(0L), wantsToPlay())
+            return
+        }
         val index = synchronized(queueLock) { queueIndex }
         if (index < 0) return
         val duration = session?.durationMs ?: 0L
@@ -833,7 +842,8 @@ class PlaybackService : Service() {
     fun getRepeatMode(): Int = repeatMode
     fun queueSize(): Int = synchronized(queueLock) { queue.size }
     fun currentQueueIndex(): Int = queueIndex
-    internal fun currentEntry(): QueueEntry? = synchronized(queueLock) { queue.getOrNull(queueIndex) }
+    /** The song to show: the one a skip is heading to, from the moment of the press, not only once it is heard. */
+    internal fun currentEntry(): QueueEntry? = headingEntry()
     internal fun queueSnapshot(): List<QueueEntry> = synchronized(queueLock) { queue.toList() }
     fun skipToQueueIndex(index: Int) {
         val valid = synchronized(queueLock) { index in queue.indices }
@@ -856,6 +866,7 @@ class PlaybackService : Service() {
     }
     fun isPlaying(): Boolean = outputTrack?.playState == AudioTrack.PLAYSTATE_PLAYING
     fun playbackPositionMs(): Long {
+        if (headingElsewhere()) return 0L
         val seeking = seekTargetMs
         // Held only while the fade before the seek runs; if the seek never happens the real position shows again.
         if (seeking >= 0L && SystemClock.elapsedRealtime() - seekAskedAt < SEEK_HOLD_MAX_MS) return seeking
@@ -867,7 +878,7 @@ class PlaybackService : Service() {
         return s.startPositionMs + relative * 1000L / s.sampleRate.coerceAtLeast(1)
     }
     // While a seek reopens the song its length is not read yet; the library's figure keeps the seek bar in place.
-    fun playbackDurationMs(): Long = session?.let { if (it.durationMs > 0L) it.durationMs else it.entry.durationMs } ?: 0L
+    fun playbackDurationMs(): Long = if (headingElsewhere()) currentEntry()?.durationMs ?: 0L else session?.let { if (it.durationMs > 0L) it.durationMs else it.entry.durationMs } ?: 0L
 
     fun getTransitionSettings(): MBSTransitionSettings = transitionSettings
 
@@ -2026,7 +2037,9 @@ class PlaybackService : Service() {
                 pendingManualDurationMs = crossfadeMs
             } else {
                 startQueueEntry(index, 0L, autoPlay)
+                return
             }
+            announceSkip()
             return
         }
         cancelPreload()
@@ -2034,6 +2047,23 @@ class PlaybackService : Service() {
         pendingManualDurationMs = crossfadeMs
         startPreload(index)
         manualIncoming = preloadedSession
+        announceSkip()
+    }
+
+    /** Puts the song being skipped to on the player, the notification and the lock screen while it is still opening. */
+    private fun announceSkip() {
+        val entry = currentEntry() ?: return
+        updateNowPlaying(entry)
+        updatePlaybackState(PlaybackState.STATE_PLAYING)
+        updateNotification()
+    }
+
+    /** A skip taken back before its song was heard: the playing song carries on and is shown again. */
+    private fun stayOnCurrent() {
+        pendingManualTarget = -1
+        pendingManualDurationMs = 0
+        cancelPreload()
+        announceSkip()
     }
 
     private fun startPreload(index: Int) {
@@ -2245,7 +2275,7 @@ class PlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, entry.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, entry.artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, entry.album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, session?.durationMs?.takeIf { it > 0L } ?: entry.durationMs)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, session?.takeIf { it.entry.uri == entry.uri }?.durationMs?.takeIf { it > 0L } ?: entry.durationMs)
         if (art != null) builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
         mediaSession?.setMetadata(builder.build())
     }

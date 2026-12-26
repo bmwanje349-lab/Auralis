@@ -46,7 +46,8 @@ data class MBSTransitionSettings(
 
     /** Manual values recovered from MBS: none, short crossfade, full crossfade. */
     fun manualCrossfadeMs(): Int = when (manualAdvanceFading) {
-        MANUAL_SHORT_CROSSFADE -> shortManualCrossfadeMs
+        // Long enough to be soft, short enough that the next song is there as soon as it is asked for.
+        MANUAL_SHORT_CROSSFADE -> minOf(shortManualCrossfadeMs, 200)
         MANUAL_CROSSFADE -> crossfadeLengthMs
         else -> 0
     }

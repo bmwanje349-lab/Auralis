@@ -603,7 +603,7 @@ internal fun MainActivity.offerTrial() {
         setPadding(dp(22), 0, dp(22), dp(14))
         add(text(if (free != null) "$free free" else "Auralis Premium", 26f, Theme.c.text, 780))
         add(text(if (free != null) "Then $cost." else "$cost.", 15f, Theme.c.text, 600), top = 8)
-        for (line in listOf("No banner ads", "Bass boost and stereo widener", "Unlimited game songs",
+        for (line in listOf("No banner ads", "Virtual Bass Boost and stereo widener", "Unlimited game songs",
             "Continue games without ads")) {
             add(row {
                 add(icon(R.drawable.ic_check, Theme.c.text), dp(18), dp(18), right = 12)
@@ -619,7 +619,7 @@ internal fun MainActivity.offerTrial() {
         // What paying once gives stays folded away above the card until the card is tapped.
         val perks = column {
             visibility = View.GONE
-            for (line in listOf("No banner ads, ever", "Bass boost and stereo widener", "Unlimited game songs",
+            for (line in listOf("No banner ads, ever", "Virtual Bass Boost and stereo widener", "Unlimited game songs",
                 "Continue games without ads", "One payment, nothing renews")) {
                 add(row {
                     add(icon(R.drawable.ic_check, 0xFFE0AC32.toInt()), dp(20), dp(20), right = 12)
