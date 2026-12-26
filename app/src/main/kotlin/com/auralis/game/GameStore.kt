@@ -230,7 +230,8 @@ internal class GameScores(context: Context) {
     var skin: GameSkin
         get() = GameSkin.values().firstOrNull { it.name == p.getString("skin", null) } ?: GameSkin.CLASSIC
         set(v) { p.edit().putString("skin", v.name).apply() }
-    fun bought(s: GameSkin) = s.price == 0 || p.getBoolean("skin_" + s.name, false)
+    // Every theme is open for now. To sell them again: s.price == 0 || p.getBoolean("skin_" + s.name, false)
+    fun bought(s: GameSkin) = true
     /** Spends the coins and keeps the skin for good; false when there are not enough. */
     fun buy(s: GameSkin): Boolean {
         if (s.price < 0 || coins < s.price) return false
