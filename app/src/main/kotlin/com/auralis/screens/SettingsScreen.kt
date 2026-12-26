@@ -111,10 +111,16 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         val prefs = app.prefs
 
         section("Look") {
-            label("Theme")
-            add(app.themeChips(), top = 10)
-            label("Colour")
-            add(app.accentSwatches(), top = 12, bottom = 12)
+            label("App theme", "Aurum: black lacquer, brass and its own icons")
+            add(app.strip(0, 8, Theme.styleNames.mapIndexed { i, name ->
+                app.chip(name, prefs.style == i) { if (prefs.style != i) { prefs.style = i; app.restyle() } }
+            }), top = 10, bottom = 12)
+            if (!Theme.aurum) {
+                label("Brightness")
+                add(app.themeChips(), top = 10)
+                label("Colour")
+                add(app.accentSwatches(), top = 12, bottom = 12)
+            }
         }
 
         if (app.ads.privacyOptionsRequired) section("Ads") {
