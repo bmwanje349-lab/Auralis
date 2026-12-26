@@ -263,7 +263,7 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
 internal fun View.roundCorners(radiusDp: Int) {
     val r = dp(radiusDp).toFloat()
     outlineProvider = object : ViewOutlineProvider() {
-        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, r)
+        override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, minOf(r, view.width / 2f, view.height / 2f))
     }
     clipToOutline = true
 }

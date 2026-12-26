@@ -134,17 +134,34 @@ internal fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
     (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
     (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
 
-internal fun Context.box(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
+/** Aurum's woods: pale maple for what is chosen, mid and dark walnut for the rest. Null for anything else. */
+private fun Context.woodBlock(color: Int, radiusDp: Int): GradientDrawable? {
+    if (!Theme.aurum) return null
+    val stain = when (color) {
+        Theme.c.accent -> 0xFFF6D8
+        Theme.c.raised -> 0x8E5C36
+        Theme.c.surface -> 0x5C3A22
+        else -> return null
+    }
+    return WoodBlock(this, dpf(radiusDp * 0.66f), stain)
+}
+
+internal fun Context.box(color: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = woodBlock(color, radiusDp) ?: GradientDrawable().apply {
     setColor(color)
     cornerRadius = dp(if (Theme.aurum) radiusDp * 2 / 3 else if (Theme.tape) radiusDp * 3 / 4 else radiusDp).toFloat()
     if (stroke != null) setStroke(dp(1), stroke)
 }
 
 internal fun Context.gradient(from: Int, to: Int, radiusDp: Int,
-                              direction: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR) =
-    GradientDrawable(direction, intArrayOf(from, to)).apply {
+                              direction: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR,
+                              plain: Boolean = false): GradientDrawable {
+    if (Theme.aurum && !plain) return woodBlock(from, radiusDp)
+        // Coloured tiles keep their colour as a stain on the wood.
+        ?: WoodBlock(this, dpf(radiusDp * 0.66f), blend(from, 0xFF8A5C34.toInt(), 0.6f) and 0xFFFFFF)
+    return GradientDrawable(direction, intArrayOf(from, to)).apply {
         cornerRadius = dp(if (Theme.aurum) radiusDp * 2 / 3 else radiusDp).toFloat()
     }
+}
 
 /** Gives a view a touch ripple on top of an optional background. */
 internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, onClick: () -> Unit) {
@@ -156,9 +173,10 @@ internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, on
 }
 
 internal fun Context.text(value: CharSequence, size: Float = 14f, color: Int = Theme.c.text, weight: Int = 400,
-                          lines: Int = 0): TextView = (if (Theme.aurum && size >= 17f && weight >= 700) WoodText(this)
+                          lines: Int = 0): TextView = (if (Theme.aurum && (size >= 15f || weight >= 600)) WoodText(this)
                           else TextView(this)).apply {
-    if (this is WoodText) setShadowLayer(dpf(1.5f), 0f, dpf(1.5f), 0xE0100702.toInt())
+    // Small print is only lifted a little, so it stays easy to read.
+    if (Theme.aurum && this !is WoodText) setShadowLayer(dpf(1f), 0f, dpf(1.2f), 0xF0080300.toInt())
     text = value
     textSize = size
     setTextColor(color)

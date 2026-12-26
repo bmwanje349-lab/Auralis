@@ -69,7 +69,7 @@ internal class MiniPlayer(private val app: MainActivity) {
     }
 
     private fun background() {
-        view.background = app.box(blend(Theme.c.surface, tint, if (Theme.c.light) 0.15f else 0.24f), 22,
+        view.background = if (Theme.aurum) app.box(Theme.c.raised, 22) else app.box(blend(Theme.c.surface, tint, if (Theme.c.light) 0.15f else 0.24f), 22,
             alpha(tint, 50))
     }
 

@@ -231,7 +231,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         val covers = data.tracks.distinctBy { it.albumId }.let { list ->
             if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
         }
-        addView(View(app).apply { background = app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
+        addView(View(app).apply { background = if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music, on a layer of its own under the words.
         val deck = FrameLayout(app)
@@ -254,7 +254,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             add(app.row {
                 setPadding(dp(14), dp(6), dp(18), dp(6))
                 minimumHeight = dp(42)
-                background = context.box(Color.WHITE, 21)
+                background = context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
                 add(app.icon(R.drawable.ic_play, Theme.c.accent), dp(18), dp(18), right = 7)
                 add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
             }, WRAP, WRAP)

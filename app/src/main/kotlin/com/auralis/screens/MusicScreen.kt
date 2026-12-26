@@ -375,7 +375,7 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
         if (found.artists.isNotEmpty()) {
             body.add(app.sectionTitle("Artists"))
             found.artists.forEach { artist ->
-                val art = ImageView(app).apply { roundCorners(28) }
+                val art = ImageView(app).apply { roundCorners(28); woodFrame() }
                 val cover = coverFor(artist)
                 RemoteArt.bind(art, found.pictures[artist.id] ?: cover, artist.name, app.dp(56), fallback = cover)
                 body.add(app.groupRow(art, artist.name, artist.genre.ifEmpty { "Artist" }) {

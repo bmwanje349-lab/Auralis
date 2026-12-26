@@ -46,7 +46,7 @@ internal fun Context.silverPill(label: String, radius: Int = 18, onClick: () -> 
             setStroke(dp(1), 0xB3FFFFFF.toInt())
         }
         val face = LayerDrawable(arrayOf(silver, edge)).apply { setLayerInset(1, dp(1), dp(1), dp(1), dp(1)) }
-        pressable(face, radius, onClick)
+        pressable(if (Theme.aurum) box(Theme.c.accent, radius) else face, radius, onClick)
         // It gives a little under the finger and springs back.
         setOnTouchListener { v, e ->
             when (e.actionMasked) {

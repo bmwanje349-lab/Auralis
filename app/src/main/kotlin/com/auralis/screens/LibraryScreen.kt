@@ -949,7 +949,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     /** One row of the Artists and Folders lists. It is reused while scrolling, so its cover is not rebuilt each time. */
     private inner class GroupRow(val kind: GroupKind) : LinearLayout(app) {
         val cover: ImageView = when (kind) {
-            GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28) }
+            GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28); woodFrame() }
             GroupKind.ALBUM -> ImageView(app).apply { roundCorners(12) }
             GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
                 .apply { tint(Theme.c.accent) }

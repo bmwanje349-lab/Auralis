@@ -16,7 +16,7 @@ internal fun MainActivity.themeCards(): View = row {
         val picture = FrameLayout(context).apply {
             clipToOutline = true
             background = when (i) {
-                0 -> gradient(Theme.swatch(prefs.accent), Theme.partner(prefs.accent), 14)
+                0 -> gradient(Theme.swatch(prefs.accent), Theme.partner(prefs.accent), 14, plain = true)
                 else -> box(0xFF101010.toInt(), 14)
             }
             fun layer(res: Int, scale: ImageView.ScaleType, inset: Int) = addView(ImageView(context).apply {
@@ -59,7 +59,7 @@ internal fun MainActivity.accentSwatches(): View = row {
         val chosen = prefs.accent == i
         val dot = android.widget.ImageView(context).apply {
             contentDescription = "$name colour"
-            background = context.gradient(Theme.swatch(i), Theme.partner(i), 20)
+            background = context.gradient(Theme.swatch(i), Theme.partner(i), 20, plain = true)
             if (chosen) {
                 glyph(R.drawable.ic_check)
                 setPadding(dp(10), dp(10), dp(10), dp(10))

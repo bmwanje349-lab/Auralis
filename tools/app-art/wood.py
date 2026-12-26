@@ -177,3 +177,29 @@ g = Layer((0.0, 0.0, 0.20, 0.20))
 col = wood(g.y + g.x * 0.12, g.x, ((168, 112, 60), (230, 188, 126), (255, 234, 192)), 101, 0.85)
 g.put(np.ones_like(g.a), col)
 g.image().convert("RGB").save(OUT + "/wood_grain.webp", quality=92, method=6)
+
+def turned(layer, cx, cy, r0, r1, tone, seed, gloss=0.45, ao=0.004):
+    """A lathe-turned ring with a half-round section, its grain running round it."""
+    dx = layer.x - cx; dy = layer.y - cy; d = np.hypot(dx, dy)
+    ux = dx / np.maximum(d, 1e-6); uy = dy / np.maximum(d, 1e-6)
+    tilt = np.clip((d - r0) / (r1 - r0) * 2 - 1, -0.97, 0.97)
+    nz = np.sqrt(1 - tilt ** 2)
+    col = wood(d, np.arctan2(dy, dx) * 0.5 * r1 + 1.0, tone, seed)
+    layer.put(np.minimum((r1 - d) * N, (d - r0) * N) + 0.5, shade(col, ux * tilt, uy * tilt, nz, gloss), ao)
+
+# A round picture frame: a broad walnut moulding, an olive bead and a brass lip.
+fr = Layer((0.0, 0.0, 0.5, 0.5))
+turned(fr, .25, .25, .212, .250, WALNUT, 111)
+turned(fr, .25, .25, .206, .222, OLIVE, 112, 0.55)
+turned(fr, .25, .25, .200, .208, BRASS, 113, 0.9)
+for k in range(4):
+    a = np.pi / 2 * k
+    fr.dome(.25 + .233 * np.cos(a), .25 + .233 * np.sin(a), .0075, BRASS, 114, 0.8, False, 1.0, 0.002)
+fr.image().save(OUT + "/wood_frame.webp", quality=93, method=6)
+
+# The play button: a turned maple knob in a brass collar.
+kn = Layer((0.0, 0.0, 0.3, 0.3))
+kn.dome(.15, .15, .148, WALNUT, 121, 0.2, False, 0.4, 0)
+turned(kn, .15, .15, .122, .140, BRASS, 122, 0.9)
+kn.dome(.15, .15, .123, MAPLE, 123, 0.3, True, 0.4)
+kn.image().save(OUT + "/wood_knob.webp", quality=93, method=6)

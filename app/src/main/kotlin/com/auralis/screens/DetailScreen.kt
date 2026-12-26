@@ -138,6 +138,7 @@ internal class DetailScreen(app: MainActivity, val source: DetailSource) : Scree
             else -> ImageView(app).apply {
                 val round = s is DetailSource.Group && s.kind == GroupKind.ARTIST
                 roundCorners(if (round) 100 else 24)
+                if (round) woodFrame()
                 elevation = app.dpf(10f)
                 when {
                     round -> Artwork.bindGroup(this, songs, title(), app.dp(200))

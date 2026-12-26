@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.util.LruCache
 import android.widget.ImageView
 import android.widget.TextView
@@ -31,7 +32,7 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
     override fun setTintList(tint: ColorStateList?) {
         stain = tint
         val color = tint?.getColorForState(state, tint.defaultColor) ?: Color.WHITE
-        paint.colorFilter = LightingColorFilter(color and 0xFFFFFF, 0)
+        paint.colorFilter = LightingColorFilter(woodStain(color), 0)
         paint.alpha = Color.alpha(color)
         invalidateSelf()
     }
@@ -52,22 +53,32 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
             val glyph = context.resources.getDrawable(res, context.theme).mutate()
             glyph.setTint(Color.WHITE)
             val u = size / 48f
-            // The glyph, very slightly fattened so thin strokes have room to show their grain.
+            // The glyph, fattened into a solid piece so the wood has room to show.
             val mask = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             Canvas(mask).let { c ->
-                val inset = (u * 1.5f).toInt()
+                val inset = (u * 2.5f).toInt()
                 glyph.setBounds(inset, inset, size - inset, size - inset)
-                for ((dx, dy) in listOf(0f to 0f, 0.45f to 0f, -0.45f to 0f, 0f to 0.45f, 0f to -0.45f)) {
-                    c.save(); c.translate(dx * u, dy * u); glyph.draw(c); c.restore()
+                c.translate(0f, -u)
+                for (x in -1..1) for (y in -1..1) {
+                    c.save(); c.translate(x * u * 0.9f, y * u * 0.9f); glyph.draw(c); c.restore()
                 }
             }
-            val face = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            Canvas(face).let { c ->
+            fun piece(paintIt: (Canvas, Paint) -> Unit): Bitmap {
+                val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG)
                 c.drawBitmap(mask, 0f, 0f, paint)
                 paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                val grain = Art.get(context, R.drawable.wood_grain)
-                c.drawBitmap(grain, Rect(0, 0, grain.width / 2, grain.height / 2), Rect(0, 0, size, size), paint)
+                paintIt(c, paint)
+                return out
+            }
+            // A close cut of the maple, so the grain reads even on a small icon.
+            val grain = Art.get(context, R.drawable.wood_grain)
+            val cut = Rect(0, 0, grain.width / 3, grain.height / 3)
+            val face = piece { c, p -> c.drawBitmap(grain, cut, Rect(0, 0, size, size), p) }
+            val side = piece { c, p ->
+                p.colorFilter = LightingColorFilter(0x7A4A24, 0)
+                c.drawBitmap(grain, cut, Rect(0, 0, size, size), p)
             }
             fun edge(dx: Float, dy: Float, color: Int) {
                 val rim = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -79,13 +90,14 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
                 c.drawColor(color, PorterDuff.Mode.SRC_IN)
                 Canvas(face).drawBitmap(rim, 0f, 0f, null)
             }
-            edge(u, u, 0xB0FFF0CC.toInt())
-            edge(-u, -u, 0xA03A1C06.toInt())
+            edge(u * 1.4f, u * 1.4f, 0xE0FFF4D6.toInt())
+            edge(-u * 1.4f, -u * 1.4f, 0xB03A1C06.toInt())
             val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             Canvas(out).let { c ->
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                paint.colorFilter = PorterDuffColorFilter(0xC0140A02.toInt(), PorterDuff.Mode.SRC_IN)
-                c.drawBitmap(mask, u * 0.6f, u * 1.3f, paint)
+                val shadow = Paint(Paint.FILTER_BITMAP_FLAG)
+                shadow.colorFilter = PorterDuffColorFilter(0x90000000.toInt(), PorterDuff.Mode.SRC_IN)
+                c.drawBitmap(mask, u, u * 4f, shadow)
+                for (step in 5 downTo 1) c.drawBitmap(side, 0f, u * 0.55f * step, null)
                 c.drawBitmap(face, 0f, 0f, null)
             }
             return out
@@ -93,18 +105,108 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
     }
 }
 
-/** A heading inlaid in maple. The text's own colour stains the grain, so highlights still change it. */
+/** The stain an icon or a letter takes: always a wood colour, pale, golden or dark, never flat grey. */
+private fun woodStain(color: Int): Int =
+    if (Color.luminance(color) < 0.12f) 0x6E431F else blend(color, 0xFFFFE4B4.toInt(), 0.45f) and 0xFFFFFF
+
+/**
+ * Letters sawn from a block and stood up off the board: end-grain sides under a grained face, casting a shadow.
+ * The text's own colour stains the face, so chosen words and highlights still change.
+ */
 internal class WoodText(context: Context) : TextView(context) {
     private val grain = BitmapShader(Art.get(context, R.drawable.wood_grain), Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
-    private var stained = 0
-    private var stain: ColorFilter? = null
+
+    /** How far the block stands out, growing with the size of the letters. */
+    private val depth get() = (textSize * 0.11f).coerceIn(dpf(1.2f), dpf(3.5f))
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.EXACTLY)
+            setMeasuredDimension(measuredWidth, measuredHeight + (depth + 0.5f).toInt())
+    }
 
     override fun onDraw(canvas: Canvas) {
-        val color = currentTextColor and 0xFFFFFF
-        if (stain == null || color != stained) { stained = color; stain = LightingColorFilter(color, 0) }
+        val color = currentTextColor
+        val face = woodStain(color)
+        // Dark letters sit on pale blocks, so their sides are darker still.
+        val side = if (Color.luminance(color) < 0.12f) 0x2A1404 else 0x70431F
+        val layers = (depth / dpf(0.6f)).toInt().coerceIn(2, 6)
         paint.shader = grain
-        paint.colorFilter = stain
+        paint.colorFilter = LightingColorFilter(side, 0)
+        for (i in layers downTo 1) {
+            if (i == layers) paint.setShadowLayer(depth, depth * 0.3f, depth * 0.8f, 0xF0080300.toInt())
+            else paint.clearShadowLayer()
+            canvas.save()
+            canvas.translate(depth * 0.25f * i / layers, depth * i / layers)
+            super.onDraw(canvas)
+            canvas.restore()
+        }
+        paint.clearShadowLayer()
+        // A bright arris along the top of each letter, then the face over it.
+        paint.shader = null
+        paint.colorFilter = LightingColorFilter(0, 0xFFF0C8)
+        canvas.save(); canvas.translate(0f, -dpf(0.6f)); super.onDraw(canvas); canvas.restore()
+        paint.shader = grain
+        paint.colorFilter = LightingColorFilter(face, 0)
         super.onDraw(canvas)
+    }
+}
+
+/**
+ * A wooden block for pills, chips, buttons and panels: a grained face with a lit top edge, standing on its own
+ * thickness. It stays a GradientDrawable so outlines and shadows keep their shape.
+ */
+internal class WoodBlock(context: Context, private val radius: Float, private val stain: Int) : GradientDrawable() {
+    private val d = context.resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val grain = BitmapShader(Art.get(context, R.drawable.wood_grain), Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+        .apply { setLocalMatrix(Matrix().apply { setScale(d * 0.9f, d * 0.55f) }) }
+    private val face = RectF()
+
+    init { cornerRadius = radius; setColor(stain or (0xFF shl 24)) }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val depth = minOf(4f * d, b.height() * 0.1f)
+        val r = minOf(radius, (b.height() - depth) / 2f)
+        paint.style = Paint.Style.FILL
+        paint.shader = grain
+        paint.colorFilter = LightingColorFilter(blend(stain or (0xFF shl 24), Color.BLACK, 0.55f) and 0xFFFFFF, 0)
+        face.set(b.left.toFloat(), b.top + depth, b.right.toFloat(), b.bottom.toFloat())
+        canvas.drawRoundRect(face, r, r, paint)
+        paint.colorFilter = LightingColorFilter(stain and 0xFFFFFF, 0)
+        face.set(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom - depth)
+        canvas.drawRoundRect(face, r, r, paint)
+        // The bevel: light catching the top edge, shade gathering along the bottom one.
+        paint.colorFilter = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.6f * d
+        face.inset(0.8f * d, 0.8f * d)
+        paint.shader = LinearGradient(0f, face.top, 0f, face.bottom,
+            intArrayOf(0xB0FFEBC0.toInt(), 0x20FFEBC0, 0x20200D00, 0xA0200D00.toInt()),
+            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(face, r, r, paint)
+    }
+}
+
+/** Stands a round artist picture in a turned wooden frame. Other themes leave it bare. */
+internal fun ImageView.woodFrame() {
+    if (!Theme.aurum) return
+    val ring = Art.get(context, R.drawable.wood_frame)
+    ring.setHasMipMap(true)
+    roundCorners(1000)
+    foreground = object : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        override fun draw(canvas: Canvas) = canvas.drawBitmap(ring, null, bounds, paint)
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(filter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+    addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+        val pad = ((right - left) * 0.08f).toInt()
+        if (v.paddingLeft != pad) v.post { v.setPadding(pad, pad, pad, pad) }
     }
 }
 

@@ -34,7 +34,7 @@ internal object Art {
 
     /** The face of the play button: brass, steel or white. */
     fun playFace(context: Context): Drawable = when {
-        Theme.aurum -> BitmapDrawable(context.resources, get(context, R.drawable.knob_brass))
+        Theme.aurum -> BitmapDrawable(context.resources, get(context, R.drawable.wood_knob))
         Theme.tape -> BitmapDrawable(context.resources, get(context, R.drawable.knob_steel))
         else -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.WHITE, 0xFFCDEFE4.toInt()))
             .apply { shape = GradientDrawable.OVAL }
