@@ -193,7 +193,8 @@ internal class LivePainter {
     private fun board(c: Canvas, t: Float, beat: Float) {
         val cw = w / 7f; val ch = cw * 1.5f
         p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); p.textAlign = Paint.Align.CENTER
-        for (row in 0..(h / ch).toInt()) for (col in 0..6) {
+        airfield(c, t, beat)
+        for (row in (h * 0.46f / ch).toInt() + 1..(h / ch).toInt()) for (col in 0..6) {
             val phase = t * 0.32f - row * 0.11f - col * 0.035f
             val cycle = floor(phase).toInt()
             val turning = (frac(phase) * 3f).coerceAtMost(1f)
@@ -224,13 +225,13 @@ internal class LivePainter {
         for (i in 0..4) glow(c, w * i / 4f, h * sweep, w * 0.25f, rgb(0x7FA8FF), 65)
     }
 
-    private fun fork(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, seed: Int, width: Float, depth: Int) {
+    private fun fork(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, seed: Int, width: Float, depth: Int, jag: Float = w * 0.11f) {
         var x = x0; var y = y0
         path.rewind(); path.moveTo(x, y)
         var bx = x0; var by = y0
         for (i in 1..14) {
             val f = i / 14f
-            x = x0 + (x1 - x0) * f + (hash(seed + i) - 0.5f) * w * 0.11f * (1f - f * 0.5f)
+            x = x0 + (x1 - x0) * f + (hash(seed + i) - 0.5f) * jag * (1f - f * 0.5f)
             y = y0 + (y1 - y0) * f
             path.lineTo(x, y)
             if (i == 5) { bx = x; by = y }
@@ -264,6 +265,7 @@ internal class LivePainter {
                 box.set(lx - s * 0.28f, ly - s * 0.08f, lx + s * 0.28f, ly + s * 0.08f); c.drawOval(box, fill(rgb(0x02040A)))
             }
         }
+        village(c, t)
         val lake = h * 0.77f
         c.drawRect(0f, lake, w, h, grad(lake, h, rgb(0x172A52), rgb(0x02040B)))
         for (i in 0..30) {
@@ -278,6 +280,7 @@ internal class LivePainter {
             val rx = hash(i + 200) * w * 1.25f - y * 0.16f
             c.drawLine(rx, y, rx - w * 0.015f * z, y + h * 0.045f * z, line(tint(rgb(0xCFE3FF), (130 * z * z + flash * 60).toInt()), w * 0.004f * z))
         }
+        beads(c, t)
     }
 
     /** The frame of planet [i] for now; at most one new frame is made per picture, so nothing stalls. */
@@ -303,6 +306,63 @@ internal class LivePainter {
         c.drawCircle(x, y, r * 0.72f, fill(rgb(0x0B0920)))
         for (k in 0..4) { val a = k * 1.2566f + turn; c.drawLine(x, y, x + cos(a) * r * 0.74f, y + sin(a) * r * 0.74f, line(rgb(0x8A6830), r * 0.09f)) }
         c.drawCircle(x, y, r * 0.16f, ball(x, y, r * 0.16f, rgb(0xC79A4E)))
+    }
+
+    private fun plane(c: Canvas, x: Float, y: Float, s: Float, angle: Float, color: Int) {
+        c.save(); c.translate(x, y); c.rotate(angle)
+        path.rewind()
+        val xs = floatArrayOf(1f, 0.75f, 0.15f, -0.35f, -0.2f, -0.65f, -0.95f, -0.85f)
+        val ys = floatArrayOf(0f, -0.09f, -0.1f, -0.75f, -0.1f, -0.08f, -0.38f, 0f)
+        path.moveTo(s, 0f)
+        for (i in 1..7) path.lineTo(xs[i] * s, ys[i] * s)
+        for (i in 6 downTo 1) path.lineTo(xs[i] * s, -ys[i] * s)
+        path.close(); c.drawPath(path, fill(color)); c.restore()
+    }
+
+    private fun airfield(c: Canvas, t: Float, beat: Float) {
+        val floor = h * 0.46f; val horizon = h * 0.34f
+        c.drawRect(0f, 0f, w, floor, grad(0f, horizon, rgb(0x0B1540), rgb(0x553080), rgb(0xE86A4E), rgb(0xFFC46B)))
+        glow(c, w * 0.72f, horizon, w * (0.6f + beat * 0.15f), rgb(0xFF9A45), 210)
+        c.drawCircle(w * 0.72f, horizon, w * 0.11f, fill(rgb(0xFFE9B8)))
+        c.drawRect(0f, horizon, w, floor, grad(horizon, floor, rgb(0x2A1730), rgb(0x07060E)))
+        // Runway lights chase towards the horizon.
+        for (i in 0..11) {
+            val f = frac(i / 12f + t * 0.3f); val y = horizon + (floor - horizon) * f * f
+            for (side in -1..1 step 2) glow(c, w * 0.4f + side * w * 0.5f * f * f, y, w * (0.012f + f * 0.04f), rgb(0xFFD070), 255)
+        }
+        // One plane takes off, another cruises with its contrail.
+        val f = frac(t * 0.11f)
+        val x = w * (-0.3f + f * 1.7f); val y = horizon + h * 0.02f - h * 0.27f * f * f
+        plane(c, x, y, w * (0.1f + f * 0.14f), -8f - f * 22f, rgb(0x120C24))
+        if ((t * 3f).toInt() % 2 == 0) glow(c, x, y, w * 0.07f, rgb(0xFF3B4E), 255)
+        val g = frac(t * 0.045f + 0.5f); val fx = w * (1.2f - g * 1.5f)
+        c.drawLine(fx, h * 0.09f, fx + w * 0.45f, h * 0.11f, line(tint(rgb(0xFFC9B0), 110), w * 0.008f))
+        plane(c, fx, h * 0.09f, w * 0.05f, 182f, rgb(0xFFE3D0))
+        for (i in 1..3) c.drawLine(w * i / 4f, 0f, w * i / 4f, floor, line(rgb(0x07070B), w * 0.012f))
+        c.drawRect(0f, floor - h * 0.008f, w, floor + h * 0.008f, fill(rgb(0x14151C)))
+    }
+
+    private fun village(c: Canvas, t: Float) {
+        for (i in 0..17) {
+            val x = w * (0.28f + hash(i + 700) * 0.44f); val y = h * (0.725f + hash(i + 720) * 0.035f); val s = w * 0.012f
+            path.rewind(); path.moveTo(x - s * 1.6f, y - s); path.lineTo(x, y - s * 2.4f); path.lineTo(x + s * 1.6f, y - s); path.close()
+            c.drawPath(path, fill(rgb(0x02040A))); c.drawRect(x - s, y - s, x + s, y + s, p)
+            val a = (200 + 55 * sin(t * 5f + i * 3f)).toInt()
+            c.drawRect(x - s * 0.4f, y - s * 0.4f, x + s * 0.4f, y + s * 0.5f, fill(tint(rgb(0xFFC15A), a)))
+            glow(c, x, y, s * 4f, rgb(0xFF9D30), a / 3)
+            c.drawLine(x, h * 0.775f, x, h * 0.775f + s * (3f + 2f * sin(t * 4f + i)), line(tint(rgb(0xFFB45A), 90), s * 0.5f))
+        }
+    }
+
+    /** Drops that run down the glass in front of everything. */
+    private fun beads(c: Canvas, t: Float) {
+        for (i in 0..13) {
+            val f = frac(hash(i + 800) + t * (0.02f + hash(i + 810) * 0.07f))
+            val x = hash(i + 820) * w + sin(f * 22f + i) * w * 0.012f; val y = f * f * h * 1.1f; val r = w * (0.008f + hash(i + 830) * 0.014f)
+            c.drawLine(x, y - r * 9f * f, x, y, line(tint(rgb(0xBFD6FF), 45), r * 0.7f))
+            c.drawCircle(x, y, r, ball(x, y, r, rgb(0x5C7BB8)))
+            c.drawCircle(x - r * 0.3f, y - r * 0.35f, r * 0.22f, fill(tint(Color.WHITE, 220)))
+        }
     }
 
     private fun orrery(c: Canvas, t: Float, beat: Float) {
@@ -455,6 +515,8 @@ internal class LivePainter {
                 box.set(x + tw * 0.16f, r.bottom - th * 0.19f, x + tw * 0.36f, r.bottom - th * 0.08f); c.drawRect(box, fill(rgb(0xC8362B)))
                 c.drawCircle(x, r.top + th * 0.06f, tw * 0.035f, fill(rgb(0x3A2A40)))
                 speckle(rgb(0xFFFFFF), rgb(0x8A7458))
+                c.drawRect(r.left + tw * 0.05f, r.top + th * 0.025f, r.right - tw * 0.05f, r.bottom - th * 0.09f, line(rgb(0xC9A24B), tw * 0.018f))
+                for (k in 0..11) c.drawCircle(r.left + tw * (0.12f + hash(k + 40) * 0.76f), r.top + th * (0.08f + hash(k + 60) * 0.45f), tw * 0.012f, fill(rgb(0xD9B45A)))
             }
             GameSkin.FLAP -> {
                 sheet(rgb(0xEFE6D0), tw * 0.1f)
@@ -508,16 +570,40 @@ internal class LivePainter {
                 }
                 for (i in 0..5) { val dy = r.top + frac(time * 1.6f + hash(i)) * th * 0.4f; val dx = r.left + tw * (0.1f + i * 0.16f)
                     c.drawLine(dx, dy, dx - tw * 0.03f, dy + th * 0.08f, line(tint(Color.WHITE, 170), tw * 0.022f)) }
+                for (k in -2..2) c.drawCircle(x + k * tw * 0.19f, r.top + th * 0.06f + abs(k) * th * 0.02f, tw * (0.24f - abs(k) * 0.035f), fill(rgb(0x55679C)))
+                if (frac(time * 1.3f + lane * 0.3f) < 0.3f) fork(c, x, r.top + th * 0.12f, x + sin(lane * 3f + floor(time * 1.3f)) * tw * 0.2f, r.top + th * 0.62f, (time * 12f).toInt() + lane, tw * 0.018f, 0, tw * 0.3f)
+                for (k in 0..1) { val q = frac(time + k * 0.5f); box.set(x - tw * 0.4f * q, r.bottom - th * 0.12f - tw * 0.09f * q, x + tw * 0.4f * q, r.bottom - th * 0.12f + tw * 0.09f * q)
+                    c.drawOval(box, line(tint(Color.WHITE, ((1f - q) * 180).toInt()), tw * 0.016f)) }
                 c.restore()
                 box.set(r); c.drawRoundRect(box, tw * 0.16f, tw * 0.16f, line(color, tw * 0.035f))
             }
             GameSkin.ORRERY -> {
+                made = false
+                val pr = tw * 0.23f; box.set(x - pr, y - pr, x + pr, y + pr)
+                c.drawBitmap(globe(lane, time), null, box, fill(-1))
+                c.drawCircle(x, y, pr, fill(-1).apply { shader = LinearGradient(x - pr, y - pr, x + pr, y + pr, intArrayOf(0, 0, 0xE0000008.toInt()), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP) })
+                if (lane == 2) rings(c, x, y, pr * 0.8f, 0f)
                 for (k in 0..1) { val a = time * (1.4f + k) + k * 3f + lane; val q = tw * (0.25f + k * 0.09f)
                     c.drawCircle(x + cos(a) * q, y + sin(a) * q, tw * (0.045f - k * 0.012f), fill(rgb(0xFFF1CF))) }
                 for (i in 0..3) { val sx = r.left + tw * (0.2f + hash(i + lane) * 0.6f); val sy = r.top + th * (if (i < 2) 0.1f + i * 0.08f else 0.74f + (i - 2) * 0.1f)
                     val nx = r.left + tw * (0.2f + hash(i + lane + 1) * 0.6f); val ny = sy + th * 0.07f
                     c.drawLine(sx, sy, nx, ny, line(tint(Color.WHITE, 90), tw * 0.008f))
                     c.drawCircle(sx, sy, tw * 0.022f * (1f + 0.4f * sin(time * 4f + i)), fill(Color.WHITE)) }
+            }
+            GameSkin.CRANES -> {
+                val cy = r.top + th * 0.34f
+                crane(c, x, cy + sin(time * 4f + lane) * th * 0.015f, tw * 0.4f, sin(time * 7f + lane), mix(color, rgb(0x3A1C50), 0.2f))
+                val sway = sin(time * 4f + lane) * tw * 0.07f; val end = r.bottom + th * 0.1f
+                c.drawLine(x, r.bottom - th * 0.05f, x + sway, end, line(rgb(0xC8362B), tw * 0.025f))
+                for (k in -3..3) c.drawLine(x + sway, end, x + sway * 1.5f + k * tw * 0.035f, end + th * 0.11f, line(color, tw * 0.018f))
+                c.drawCircle(x + sway, end, tw * 0.05f, fill(rgb(0xD9B45A)))
+            }
+            GameSkin.FLAP -> {
+                val f = frac(time * 0.5f + lane * 0.25f)
+                val px = r.left + tw * (0.14f + f * 0.72f); val py = r.top + th * 0.68f - sin(f * PI.toFloat()) * th * 0.06f
+                for (k in 0..8) { val q = k / 9f; if (q < f) c.drawCircle(r.left + tw * (0.14f + q * 0.72f), r.top + th * 0.68f - sin(q * PI.toFloat()) * th * 0.06f, tw * 0.014f, fill(color)) }
+                plane(c, px, py, tw * 0.13f, cos(f * PI.toFloat()) * -20f, rgb(0x14151A))
+                glow(c, r.right - tw * 0.14f, r.top + th * 0.13f, tw * 0.13f, Color.WHITE, if ((time * 2.5f + lane).toInt() % 2 == 0) 230 else 40)
             }
             else -> Unit
         }
