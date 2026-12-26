@@ -400,6 +400,24 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
     private val check: ImageView
     val more: ImageView
 
+    private val plate = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val round = object : android.view.ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: android.graphics.Outline) = outline.setOval(0, 0, view.width, view.height)
+    }
+
+    /** Aurum: each song sits on a brass-edged plate with a round cover. */
+    override fun dispatchDraw(canvas: Canvas) {
+        if (Theme.aurum) {
+            if (art.outlineProvider !== round) { art.outlineProvider = round; art.clipToOutline = true }
+            val x = dpf(10f); val y = dpf(3f); val r = dpf(6f)
+            plate.style = android.graphics.Paint.Style.FILL; plate.color = Theme.c.surface
+            canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
+            plate.style = android.graphics.Paint.Style.STROKE; plate.strokeWidth = dpf(1f); plate.color = Theme.c.line
+            canvas.drawRoundRect(x, y, width - x, height - y, r, r, plate)
+        }
+        super.dispatchDraw(canvas)
+    }
+
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
