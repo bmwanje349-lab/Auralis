@@ -64,6 +64,7 @@ internal abstract class Screen(protected val app: MainActivity) {
  */
 internal class PlayingRecord(context: Context, private val art: ImageView) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wooden = if (Theme.aurum) WoodArm(context) else null
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val box = RectF()
     private val tube = Path()
@@ -122,7 +123,12 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
         paint.color = 0xFF100F0E.toInt()
         canvas.drawCircle(cx, cy, s * 0.016f, paint)
 
-        drawArm(canvas, s)
+        if (wooden == null) drawArm(canvas, s) else {
+            val ride = if (moving && arm == 1f) 0.25f * sin(Math.toRadians(angle.toDouble())).toFloat() else 0f
+            wooden.drawRest(canvas, REST_X * s, REST_Y * s, s)
+            wooden.draw(canvas, s, PIVOT_X * s, PIVOT_Y * s, ride - SWING * (1f - ease(arm / 0.75f)),
+                1f - ease((arm - 0.65f) / 0.35f))
+        }
 
         if (!isShown) return
         // While still, look again now and then: the cover may only just have been read.

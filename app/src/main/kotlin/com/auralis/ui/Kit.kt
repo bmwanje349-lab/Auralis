@@ -56,7 +56,7 @@ internal object Theme {
     private val north = Palette(false, 0xFF04101C.toInt(), 0xFF0F1E31.toInt(), 0xFF1A2C45.toInt(), 0xFF263A57.toInt(),
         0xFFF1F7FF.toInt(), 0xFFA3B4CF.toInt(), 0xFF63EBC0.toInt(), 0xFF6F8CFF.toInt(), 0xFF052019.toInt())
     val painted: Boolean get() = aurum || tape || aurora
-    private var serifFace: Typeface? = null
+    private var woodFaces: List<Typeface>? = null
     private var labelFace: Typeface? = null
 
     var c = palette(LIGHT, 0)
@@ -100,8 +100,10 @@ internal object Theme {
             regularFace = face(context, 470)
             mediumFace = face(context, 600)
             boldFace = face(context, 780)
-            serifFace = runCatching {
-                Typeface.Builder(context.assets, "fonts/playfair.ttf").setFontVariationSettings("'wght' 650").build()
+            woodFaces = runCatching {
+                listOf(470, 600, 750).map {
+                    Typeface.Builder(context.assets, "fonts/vollkorn.ttf").setFontVariationSettings("'wght' $it").build()!!
+                }
             }.getOrNull()
             labelFace = runCatching { Typeface.createFromAsset(context.assets, "fonts/barlow.ttf") }.getOrNull()
         }
@@ -113,7 +115,7 @@ internal object Theme {
 
     fun font(weight: Int): Typeface = when {
         tape && weight >= 700 -> labelFace
-        aurum && weight >= 700 -> serifFace
+        aurum && woodFaces != null -> woodFaces?.get(if (weight >= 700) 2 else if (weight >= 550) 1 else 0)
         weight >= 700 -> boldFace
         weight >= 550 -> mediumFace
         else -> regularFace
@@ -154,7 +156,9 @@ internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, on
 }
 
 internal fun Context.text(value: CharSequence, size: Float = 14f, color: Int = Theme.c.text, weight: Int = 400,
-                          lines: Int = 0): TextView = TextView(this).apply {
+                          lines: Int = 0): TextView = (if (Theme.aurum && size >= 17f && weight >= 700) WoodText(this)
+                          else TextView(this)).apply {
+    if (this is WoodText) setShadowLayer(dpf(1.5f), 0f, dpf(1.5f), 0xE0100702.toInt())
     text = value
     textSize = size
     setTextColor(color)
@@ -186,7 +190,7 @@ internal fun LinearLayout.space(weight: Float = 1f) = addView(View(context), Lin
     if (orientation == LinearLayout.HORIZONTAL) 0 else 1, if (orientation == LinearLayout.HORIZONTAL) 1 else 0, weight))
 
 internal fun Context.icon(res: Int, tint: Int = Theme.c.text): ImageView = ImageView(this).apply {
-    setImageResource(res)
+    glyph(res)
     imageTintList = ColorStateList.valueOf(tint)
     scaleType = ImageView.ScaleType.FIT_CENTER
 }

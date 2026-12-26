@@ -61,7 +61,7 @@ internal fun MainActivity.accentSwatches(): View = row {
             contentDescription = "$name colour"
             background = context.gradient(Theme.swatch(i), Theme.partner(i), 20)
             if (chosen) {
-                setImageResource(R.drawable.ic_check)
+                glyph(R.drawable.ic_check)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
             }
             setOnClickListener {
@@ -235,6 +235,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 runCatching { app.startActivity(page) }.onFailure { app.toast("No app can open the page") }
             }
             link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { licence("licenses/PlusJakartaSans-OFL.txt", "SIL Open Font License 1.1") }
+            link(R.drawable.ic_info, "Aurum font licence", "Vollkorn, SIL Open Font License") { licence("licenses/Vollkorn-OFL.txt", "SIL Open Font License 1.1") }
             link(R.drawable.ic_info, "WebRTC licence", "Limiter tables, BSD licence") { licence("licenses/WebRTC-BSD.txt", "WebRTC project authors, BSD licence") }
         }
     }

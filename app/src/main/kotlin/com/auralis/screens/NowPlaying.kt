@@ -587,7 +587,7 @@ internal class NowPlaying(private val app: MainActivity) {
             if (service.isShuffleEnabled()) " · shuffled" else ""
         val playing = service.isPlaying()
         (art as? ThemedCover)?.spinning = playing
-        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.glyph(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         play.contentDescription = if (playing) "Pause" else "Play"
         shuffle.tint(if (service.isShuffleEnabled()) Theme.c.accent else Theme.c.text)
         shuffle.alpha = if (service.isShuffleEnabled()) 1f else 0.62f
@@ -599,7 +599,7 @@ internal class NowPlaying(private val app: MainActivity) {
         val id = service.currentMediaId()
         heart.visibility = if (id >= 0L) View.VISIBLE else View.INVISIBLE
         val liked = id >= 0L && app.playlists.isFavourite(id)
-        heart.setImageResource(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
+        heart.glyph(if (liked) R.drawable.ic_heart_filled else R.drawable.ic_heart)
         heart.tint(if (liked) Theme.c.accent else Theme.c.text)
         updateGameChip()
         val speed = service.playbackSpeed()

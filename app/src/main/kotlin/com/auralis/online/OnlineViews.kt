@@ -144,7 +144,7 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
         val starting = on && app.preview.loading
         waiting.visibility = if (starting) View.VISIBLE else View.GONE
         button.alpha = if (starting) 0f else 1f
-        button.setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_play)
+        button.glyph(if (on) R.drawable.ic_pause else R.drawable.ic_play)
         button.contentDescription = if (on) "Stop preview" else "Preview ${song.title}"
         title.setTextColor(if (on) Theme.c.accent else Theme.c.text)
     }

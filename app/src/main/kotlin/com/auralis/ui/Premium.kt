@@ -121,8 +121,11 @@ internal abstract class ThemedCover(context: Context) : ImageView(context) {
 internal class VinylView(context: Context) : ThemedCover(context) {
     private val disc = Art.get(context, R.drawable.vinyl)
     private val sheen = Art.get(context, R.drawable.vinyl_sheen)
+    private val wooden = WoodArm(context)
     private var angle = 0f
-    private var swing = PARKED
+    /** 0 with the arm lifted and parked, 1 with it on the record. */
+    private var down = 0f
+    private var armTime = 0L
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -149,40 +152,33 @@ internal class VinylView(context: Context) : ThemedCover(context) {
         line(0xFFD6AC5A.toInt(), s * 0.006f); canvas.drawCircle(cx, cy, r * 0.595f, paint)
         fill(0xFFE9D5A4.toInt()); canvas.drawCircle(cx, cy, s * 0.018f, paint)
         fill(0xFF3A2A12.toInt()); canvas.drawCircle(cx, cy, s * 0.006f, paint)
-        arm(canvas, s)
+        val now = SystemClock.uptimeMillis()
+        val passed = if (armTime == 0L) 0L else min(now - armTime, 50L)
+        armTime = now
+        arm(canvas, s, passed)
         nextFrame()
     }
 
-    private fun arm(c: Canvas, s: Float) {
-        val target = if (spinning || progress > 0.002f) 42f - 13f * progress.coerceIn(0f, 1f) else PARKED
-        swing += (target - swing) * 0.12f
-        if (abs(target - swing) > 0.1f) postInvalidateDelayed(16L) else swing = target
-        val px = s * 0.915f; val py = s * 0.11f
-        c.save()
-        c.rotate(137.3f - swing - 90f, px, py)
-        // The arm is drawn hanging straight down from its pivot.
-        fun wand(color: Int, width: Float, dx: Float, dy: Float) {
-            line(color, width)
-            clip.rewind(); clip.moveTo(px + dx, py - s * 0.075f + dy); clip.lineTo(px + dx, py + s * 0.46f + dy)
-            clip.quadTo(px + dx, py + s * 0.51f + dy, px + s * 0.025f + dx, py + s * 0.545f + dy)
-            c.drawPath(clip, paint)
-        }
-        wand(0x55000000, s * 0.022f, s * 0.016f, s * 0.022f)
-        wand(0xFF8C8577.toInt(), s * 0.018f, 0f, 0f)
-        wand(0xFFF1EBDD.toInt(), s * 0.006f, -s * 0.003f, 0f)
-        line(0xFF17120C.toInt(), s * 0.05f); c.drawLine(px + s * 0.026f, py + s * 0.548f, px + s * 0.05f, py + s * 0.59f, paint)
-        line(0xFFD6AC5A.toInt(), s * 0.012f); c.drawLine(px + s * 0.028f, py + s * 0.552f, px + s * 0.046f, py + s * 0.583f, paint)
-        rect.set(px - s * 0.028f, py - s * 0.11f, px + s * 0.028f, py - s * 0.055f)
-        fill(0xFFB58B43.toInt()); c.drawRoundRect(rect, s * 0.012f, s * 0.012f, paint)
-        c.restore()
-        fill(0x66000000); c.drawCircle(px + s * 0.008f, py + s * 0.014f, s * 0.062f, paint)
-        paint.shader = SweepGradient(px, py, intArrayOf(0xFF6D4A17.toInt(), 0xFFFFEDBC.toInt(), 0xFF8E6526.toInt(), 0xFFE8C577.toInt(), 0xFF6D4A17.toInt()), null)
-        paint.style = Paint.Style.FILL; c.drawCircle(px, py, s * 0.06f, paint)
-        fill(0xFF1B140C.toInt()); c.drawCircle(px, py, s * 0.03f, paint)
-        fill(0xFFE9D5A4.toInt()); c.drawCircle(px, py, s * 0.012f, paint)
+    private fun arm(c: Canvas, s: Float, passed: Long) {
+        // Going down it swings in first and then lowers; on pause it lifts first and then swings out.
+        val target = if (spinning) 1f else 0f
+        down = if (down < target) min(target, down + passed / 700f) else max(target, down - passed / 700f)
+        val inward = ease(down / 0.75f)
+        val height = 1f - ease((down - 0.65f) / 0.35f)
+        // In the groove it rides the record's slight warp, once a turn.
+        val ride = if (spinning && down == 1f) 0.2f * sin(Math.toRadians(angle.toDouble())).toFloat() else 0f
+        val playing = -15f + 12.5f * progress.coerceIn(0f, 1f) + ride
+        wooden.drawRest(c, s * 0.955f, s * 0.37f, s)
+        wooden.draw(c, s, s * 0.86f, s * 0.16f, PARKED + (playing - PARKED) * inward, height)
+        if (down != target && isShown) postInvalidateOnAnimation()
     }
 
-    private companion object { const val CX = 0.47f; const val CY = 0.52f; const val PARKED = 53f }
+    private fun ease(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
+    private companion object { const val CX = 0.47f; const val CY = 0.52f; const val PARKED = -22f }
 }
 
 /** Cassette: the cover is the tape's inlay card, and the tape winds from one reel to the other. */
