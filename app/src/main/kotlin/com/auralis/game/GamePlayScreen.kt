@@ -246,8 +246,8 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         val reward = coinReward(stats.stars, levelIndex, stats.perfect, stats.tiles)
         val balance = scores.coins
         scores.addCoins(reward)
-        // The flight theme gets a moment to roll to a stop and welcome the player before the result covers it.
-        val wait = if (game.skin == GameSkin.FLAP) 3200L else 700L
+        // The flight and voyage themes get a moment to roll to a stop and welcome the player before the result covers it.
+        val wait = if (game.skin == GameSkin.FLAP || game.skin == GameSkin.ORRERY) 3200L else 700L
         game.postDelayed({ if (!closed) showResult(true, stats, stats.score > before, reward, balance) }, wait)
     }
 

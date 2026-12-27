@@ -531,7 +531,7 @@ internal class GameView(context: Context) : View(context) {
 
     private fun drawLanes(canvas: Canvas) {
         for (i in 0..3) {
-            val ambient = if (skin == GameSkin.FLAP) 0.02f + energy * 0.05f else 0.16f + energy * 0.22f
+            val ambient = if (skin == GameSkin.FLAP || skin == GameSkin.ORRERY) 0.02f + energy * 0.05f else 0.16f + energy * 0.22f
             val strength = (ambient + laneFlash[i] * 0.7f + fever * 0.12f).coerceIn(0f, 1f)
             fill.shader = beamShader[i]
             fill.alpha = (strength * 255).toInt()
