@@ -6,10 +6,10 @@ out="$here/../../app/src/main/res/drawable-nodpi"
 work=$(mktemp -d)
 mkdir -p "$out"
 cd "$work"
-for f in aurora neon volcano crystal tiles; do PYTHONPATH="$here" python3 "$here/$f.py"; done
+for f in aurora neon volcano crystal tiles flight; do PYTHONPATH="$here" python3 "$here/$f.py"; done
 cp aurora.webp "$out/scene_aurora.webp"
 cp neon.webp "$out/scene_neon.webp"
 cp volcano.webp "$out/scene_lava.webp"
 cp crystal.webp "$out/scene_crystal.webp"
-cp tile_*.webp "$out/"
+cp tile_*.webp flight_*.webp "$out/"
 rm -rf "$work"

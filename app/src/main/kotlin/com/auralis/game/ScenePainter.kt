@@ -168,7 +168,7 @@ internal class ScenePainter(private val res: Resources) {
             paint(if ((time * 8f).toInt() % 2 == 0) 0xCCFF3B5C.toInt() else 0x99B3122E.toInt()))
     }
 
-    private companion object {
+    internal companion object {
         val AURORA_TILES = intArrayOf(R.drawable.tile_aurora_0, R.drawable.tile_aurora_1, R.drawable.tile_aurora_2, R.drawable.tile_aurora_3)
         val NEON_TILES = intArrayOf(R.drawable.tile_neon_0, R.drawable.tile_neon_1, R.drawable.tile_neon_2, R.drawable.tile_neon_3)
         val LAVA_TILES = intArrayOf(R.drawable.tile_lava_0, R.drawable.tile_lava_1, R.drawable.tile_lava_2, R.drawable.tile_lava_3)
