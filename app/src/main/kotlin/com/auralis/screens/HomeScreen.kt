@@ -261,8 +261,8 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             add(app.row {
                 setPadding(dp(14), dp(6), dp(18), dp(6))
                 minimumHeight = dp(42)
-                background = context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
-                add(app.icon(R.drawable.ic_play, Theme.c.accent), dp(18), dp(18), right = 7)
+                background = if (Theme.tape) context.pillFill(true, 21) else context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
+                add(app.icon(R.drawable.ic_play, pillInk(Theme.c.accent)), dp(18), dp(18), right = 7)
                 add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
             }, WRAP, WRAP)
         }, FrameLayout.LayoutParams(MATCH, MATCH))

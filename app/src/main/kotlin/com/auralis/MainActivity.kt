@@ -376,7 +376,9 @@ class MainActivity : Activity() {
         mini.suppress(hide)
     }
 
-    private fun chosenIcon() = if (Theme.aurum) Theme.c.onAccent else Color.WHITE
+    private fun chosenIcon() = if (Theme.tape) METAL_INK else if (Theme.aurum) Theme.c.onAccent else Color.WHITE
+
+    private fun navFill(chosen: Boolean) = if (Theme.tape) pillFill(chosen, 16) else accentFill(16)
 
     private fun buildNavigation() {
         navigation.removeAllViews()
@@ -386,8 +388,8 @@ class MainActivity : Activity() {
             R.drawable.ic_equalizer to "Sound", R.drawable.ic_discover to "Discover")
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
-            val image: ImageView = icon(iconRes, if (chosen) chosenIcon() else Theme.c.muted).apply {
-                if (chosen) background = accentFill(16)
+            val image: ImageView = icon(iconRes, if (chosen) chosenIcon() else pillInk(Theme.c.muted)).apply {
+                if (chosen || Theme.tape) background = navFill(chosen)
                 setPadding(dp(18), dp(5), dp(18), dp(5))
             }
             val label = text(name, 11.5f, if (chosen) Theme.c.text else Theme.c.muted, if (chosen) 780 else 600, 1)
@@ -413,8 +415,8 @@ class MainActivity : Activity() {
         }
         navIcons.forEachIndexed { i, image ->
             val chosen = i == tab
-            image.tint(if (chosen) chosenIcon() else Theme.c.muted)
-            image.background = if (chosen) accentFill(16) else null
+            image.tint(if (chosen) chosenIcon() else pillInk(Theme.c.muted))
+            image.background = if (chosen || Theme.tape) navFill(chosen) else null
         }
         navLabels.forEachIndexed { i, label ->
             val chosen = i == tab

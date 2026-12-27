@@ -46,10 +46,11 @@ internal class MetalIcon(context: Context, res: Int) : Drawable() {
     override fun setTintList(tint: ColorStateList?) {
         stain = tint
         val color = tint?.getColorForState(state, tint.defaultColor) ?: Color.WHITE
-        stamped = Color.alpha(color) < 255 || Color.luminance(color) < 0.12f
+        stamped = color == METAL_LIP || Color.luminance(color) < 0.12f
         if (stamped) flat.setTint(color)
         // Lifted towards white so quiet icons still read as metal, with a little added so highlights stay bright.
         paint.colorFilter = LightingColorFilter(blend(color, Color.WHITE, 0.2f) and 0xFFFFFF, 0x161616)
+        paint.alpha = Color.alpha(color) * strength / 255
         invalidateSelf()
     }
 

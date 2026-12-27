@@ -446,8 +446,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
         } else {
             chipViews.forEachIndexed { i, chip ->
                 val on = i == tab
-                chip.setTextColor(if (on) Theme.c.onAccent else Theme.c.text)
-                chip.pressable(app.box(if (on) Theme.c.accent else Theme.c.raised, 19), 19) { showTab(i) }
+                chip.setTextColor(pillInk(if (on) Theme.c.onAccent else Theme.c.text))
+                chip.pressable(app.pillFill(on, 19), 19) { showTab(i) }
             }
         }
         val strip = chipStrip ?: return

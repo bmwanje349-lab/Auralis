@@ -263,7 +263,8 @@ internal class NowPlaying(private val app: MainActivity) {
         gameChip = app.text("", 12f, Theme.c.text, 700, 2).apply {
             gravity = Gravity.CENTER
             setPadding(app.dp(12), app.dp(7), app.dp(12), app.dp(7))
-            pressable(app.box(if (Theme.aurum) Theme.c.raised else alpha(Theme.c.text, 28), 16), 16) { gameTapped() }
+            setTextColor(pillInk(Theme.c.text))
+            pressable(if (Theme.tape) app.pillFill(false, 16) else app.box(if (Theme.aurum) Theme.c.raised else alpha(Theme.c.text, 28), 16), 16) { gameTapped() }
         }
         column.add(app.row {
             add(app.column {

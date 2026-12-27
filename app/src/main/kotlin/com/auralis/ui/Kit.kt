@@ -175,7 +175,7 @@ internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, on
 
 internal fun Context.text(value: CharSequence, size: Float = 14f, color: Int = Theme.c.text, weight: Int = 400,
                           lines: Int = 0): TextView = (if (Theme.aurum && (size >= 15f || weight >= 600)) WoodText(this)
-                          else TextView(this)).apply {
+                          else if (Theme.tape) MetalText(this) else TextView(this)).apply {
     // Small print is only lifted a little, so it stays easy to read.
     if (Theme.aurum && this !is WoodText) setShadowLayer(dpf(1f), 0f, dpf(1.2f), 0xF0080300.toInt())
     text = value
@@ -216,22 +216,24 @@ internal fun Context.icon(res: Int, tint: Int = Theme.c.text): ImageView = Image
 
 internal fun Context.iconButton(res: Int, description: String, tint: Int = Theme.c.text, size: Int = 44,
                                 glyph: Int = 22, background: Int? = null, onClick: () -> Unit): ImageView =
-    icon(res, tint).apply {
+    icon(res, if (background != null) pillInk(tint) else tint).apply {
         contentDescription = description
         val pad = dp((size - glyph) / 2)
         setPadding(pad, pad, pad, pad)
-        pressable(background?.let { box(it, size / 2) }, size / 2, onClick)
+        pressable(background?.let {
+            if (Theme.tape) pillFill(it == Theme.c.accent, size / 2) else box(it, size / 2)
+        }, size / 2, onClick)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
 internal fun ImageView.tint(color: Int) { imageTintList = ColorStateList.valueOf(color) }
 
 internal fun Context.chip(label: String, selected: Boolean, onClick: () -> Unit): TextView =
-    text(label, 13f, if (selected) Theme.c.onAccent else Theme.c.text, 600).apply {
+    text(label, 13f, pillInk(if (selected) Theme.c.onAccent else Theme.c.text), 600).apply {
         gravity = Gravity.CENTER
         setPadding(dp(16), 0, dp(16), 0)
         minHeight = dp(38)
-        pressable(box(if (selected) Theme.c.accent else Theme.c.raised, 19), 19, onClick)
+        pressable(pillFill(selected, 19), 19, onClick)
     }
 
 /** A horizontally scrolling strip of chips or cards. */
@@ -252,10 +254,10 @@ internal fun Context.pillButton(label: String, iconRes: Int?, filled: Boolean, o
     gravity = Gravity.CENTER
     setPadding(dp(18), 0, dp(20), 0)
     minimumHeight = dp(48)
-    val fg = if (filled) Theme.c.onAccent else Theme.c.text
+    val fg = pillInk(if (filled) Theme.c.onAccent else Theme.c.text)
     if (iconRes != null) add(icon(iconRes, fg), dp(18), dp(18), right = 9)
     add(text(label, 14f, fg, 700, 1), WRAP, WRAP)
-    pressable(if (filled) accentFill(24) else box(Theme.c.raised, 24), 24, onClick)
+    pressable(if (Theme.tape) pillFill(filled, 24) else if (filled) accentFill(24) else box(Theme.c.raised, 24), 24, onClick)
 }
 
 internal fun Context.scroller(content: LinearLayout): ScrollView = ScrollView(this).apply {

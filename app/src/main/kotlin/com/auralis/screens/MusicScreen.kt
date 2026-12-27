@@ -53,7 +53,8 @@ internal class MusicScreen(app: MainActivity, private val startQuery: String = "
             setPadding(dp(13), dp(9), dp(13), dp(9))
             maxWidth = dp(180)
             contentDescription = "Change country"
-            pressable(app.box(Theme.c.raised, 18), 18) { chooseCountry() }
+            setTextColor(pillInk(Theme.c.text))
+            pressable(app.pillFill(false, 18), 18) { chooseCountry() }
         }
         refreshArrow = app.iconButton(R.drawable.ic_refresh, "Refresh", Theme.c.muted, 42, 20) { refreshPage() }
         spin = Spin(refreshArrow)
