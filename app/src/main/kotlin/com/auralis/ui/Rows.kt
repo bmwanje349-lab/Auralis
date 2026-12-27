@@ -59,6 +59,20 @@ internal abstract class Screen(protected val app: MainActivity) {
 }
 
 /**
+ * The label of a record whose song has no cover: the sleeve's label colour with a printed line, so the turning can
+ * be seen. The whole sleeve has a record in it, so it is never used as a record's label.
+ */
+internal fun drawSleeveLabel(canvas: Canvas, paint: Paint, box: RectF, cx: Float, cy: Float, radius: Float, color: Int) {
+    paint.shader = null
+    paint.style = Paint.Style.FILL
+    paint.color = color
+    canvas.drawCircle(cx, cy, radius, paint)
+    paint.color = 0xFFF0E6D0.toInt()
+    box.set(cx - radius * 0.42f, cy + radius * 0.45f, cx + radius * 0.42f, cy + radius * 0.583f)
+    canvas.drawRoundRect(box, radius * 0.069f, radius * 0.069f, paint)
+}
+
+/**
  * The playing song's cover, turned into the label of a small record. It spins at 33 rpm with the tonearm resting on
  * it; on pause the record stops where it is and the arm lifts away.
  */
@@ -154,12 +168,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
             labelPaint.shader.setLocalMatrix(crop)
             canvas.drawCircle(cx, cy, radius, labelPaint)
         } else {
-            // No cover: the label of its sleeve, with a printed line so the turning can be seen.
-            paint.color = (picture as? PlaceholderCover)?.label ?: Theme.c.accent
-            canvas.drawCircle(cx, cy, radius, paint)
-            paint.color = 0xFFF0E6D0.toInt()
-            box.set(cx - radius * 0.42f, cy + radius * 0.45f, cx + radius * 0.42f, cy + radius * 0.45f + s * 0.035f)
-            canvas.drawRoundRect(box, s * 0.018f, s * 0.018f, paint)
+            drawSleeveLabel(canvas, paint, box, cx, cy, radius, (picture as? PlaceholderCover)?.label ?: Theme.c.accent)
         }
         canvas.restore()
     }

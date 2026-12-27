@@ -5,6 +5,7 @@ import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.TransitionDrawable
 import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
@@ -145,7 +146,10 @@ internal class VinylView(context: Context) : ThemedCover(context) {
         rect.set(cx - r, cy - r, cx + r, cy + r)
         canvas.save(); canvas.rotate(angle, cx, cy)
         canvas.drawBitmap(disc, null, rect, paint)
-        drawArt(canvas, r)
+        var picture = drawable
+        if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
+        if (picture is PlaceholderCover) drawSleeveLabel(canvas, paint, rect, cx, cy, r * 0.59f, picture.label)
+        else drawArt(canvas, r)
         canvas.restore()
         rect.set(cx - r, cy - r, cx + r, cy + r)
         canvas.drawBitmap(sheen, null, rect, paint)
