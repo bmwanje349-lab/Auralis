@@ -179,9 +179,12 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
             addView(pull, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(fade, FrameLayout.LayoutParams(MATCH, dp(26), Gravity.TOP))
             addView(scroller, FrameLayout.LayoutParams(MATCH, MATCH))
-            locate = app.iconButton(R.drawable.ic_locate, "Go to the song playing", Theme.c.muted, 40, 24) { goToPlaying() }
-            addView(locate, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM or Gravity.END).apply {
-                marginEnd = dp(18)
+            locate = app.iconButton(R.drawable.ic_locate, "Go to the song playing", Theme.c.muted, 34, 22) { goToPlaying() }
+            // Without a metal key around it the mark itself can sit right at the bottom.
+            if (!Theme.tape) locate.setPadding(dp(6), dp(12), dp(6), 0)
+            // Low, and clear of the three dots at the end of each row.
+            addView(locate, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(52)
             })
         }, MATCH, 0, 1f)
         showTab(tab)

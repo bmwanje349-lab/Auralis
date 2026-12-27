@@ -476,9 +476,16 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         art.visibility = if (current) INVISIBLE else VISIBLE
         record.visibility = if (current) VISIBLE else GONE
         (record as PlayingCover).moving = current && playing
-        // A cassette is wider than it is tall, so the playing row gives it the room.
-        val wide = context.dp(if (current && Theme.tape) 78 else 50)
-        if (artBox.layoutParams.width != wide) artBox.layoutParams = artBox.layoutParams.apply { width = wide }
+        // A cassette is wider than it is tall, so the playing row gives it more room, taken evenly from both sides:
+        // it stays centred under the other covers (the reel of a song with no artwork sits exactly where they do)
+        // and the titles stay in line.
+        val wide = context.dp(if (current && Theme.tape) 70 else 50)
+        if (artBox.layoutParams.width != wide) artBox.layoutParams = (artBox.layoutParams as LinearLayout.LayoutParams).apply {
+            val extra = wide - context.dp(50)
+            width = wide
+            marginStart = -(extra / 2)
+            marginEnd = context.dp(14) - (extra - extra / 2)
+        }
         words.visibility = if (LyricsStore.has(context, track)) VISIBLE else GONE
         title.text = track.title
         title.setTextColor(if (current) Theme.c.accent else Theme.c.text)
