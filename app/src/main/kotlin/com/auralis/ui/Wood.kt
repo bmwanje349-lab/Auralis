@@ -75,23 +75,11 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
             // A close cut of the maple, so the grain reads even on a small icon.
             val grain = Art.get(context, R.drawable.wood_grain)
             val cut = Rect(0, 0, grain.width / 3, grain.height / 3)
-            val face = piece { c, p -> c.drawBitmap(grain, cut, Rect(0, 0, size, size), p) }
+            val face = Relief.carve(mask, grain, 0xFFFFFF, u * 3.2f, grain.width / 3f / size, 0.45f)
             val side = piece { c, p ->
                 p.colorFilter = LightingColorFilter(0x7A4A24, 0)
                 c.drawBitmap(grain, cut, Rect(0, 0, size, size), p)
             }
-            fun edge(dx: Float, dy: Float, color: Int) {
-                val rim = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                val c = Canvas(rim)
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                c.drawBitmap(mask, 0f, 0f, paint)
-                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-                c.drawBitmap(mask, dx, dy, paint)
-                c.drawColor(color, PorterDuff.Mode.SRC_IN)
-                Canvas(face).drawBitmap(rim, 0f, 0f, null)
-            }
-            edge(u * 1.4f, u * 1.4f, 0xE0FFF4D6.toInt())
-            edge(-u * 1.4f, -u * 1.4f, 0xB03A1C06.toInt())
             val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             Canvas(out).let { c ->
                 val shadow = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -114,7 +102,9 @@ private fun woodStain(color: Int): Int =
  * The text's own colour stains the face, so chosen words and highlights still change.
  */
 internal class WoodText(context: Context) : TextView(context) {
-    private val grain = BitmapShader(Art.get(context, R.drawable.wood_grain), Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+    private val grain = Art.get(context, R.drawable.wood_grain)
+    private var made: Bitmap? = null
+    private var madeFor = ""
 
     /** How far the block stands out, growing with the size of the letters. */
     private val depth get() = (textSize * 0.11f).coerceIn(dpf(1.2f), dpf(3.5f))
@@ -126,29 +116,21 @@ internal class WoodText(context: Context) : TextView(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
         val color = currentTextColor
-        val face = woodStain(color)
-        // Dark letters sit on pale blocks, so their sides are darker still.
-        val side = if (Color.luminance(color) < 0.12f) 0x2A1404 else 0x70431F
-        val layers = (depth / dpf(0.6f)).toInt().coerceIn(2, 6)
-        paint.shader = grain
-        paint.colorFilter = LightingColorFilter(side, 0)
-        for (i in layers downTo 1) {
-            if (i == layers) paint.setShadowLayer(depth, depth * 0.3f, depth * 0.8f, 0xF0080300.toInt())
-            else paint.clearShadowLayer()
-            canvas.save()
-            canvas.translate(depth * 0.25f * i / layers, depth * i / layers)
-            super.onDraw(canvas)
-            canvas.restore()
+        val key = "$text|$width|$height|$scrollX|$scrollY|$color|$textSize|${layout?.getEllipsisCount(0)}"
+        if (key != madeFor) {
+            val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val c = Canvas(mask)
+            c.translate(-scrollX.toFloat(), -scrollY.toFloat())
+            super.onDraw(c)
+            val carved = Relief.carve(mask, grain, woodStain(color), maxOf(depth * 0.9f, dpf(1.6f)), 0.6f, 0.45f)
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            Relief.stand(Canvas(out), carved, depth)
+            made = out
+            madeFor = key
         }
-        paint.clearShadowLayer()
-        // A bright arris along the top of each letter, then the face over it.
-        paint.shader = null
-        paint.colorFilter = LightingColorFilter(0, 0xFFF0C8)
-        canvas.save(); canvas.translate(0f, -dpf(0.6f)); super.onDraw(canvas); canvas.restore()
-        paint.shader = grain
-        paint.colorFilter = LightingColorFilter(face, 0)
-        super.onDraw(canvas)
+        made?.let { canvas.drawBitmap(it, scrollX.toFloat(), scrollY.toFloat(), null) }
     }
 }
 
@@ -159,34 +141,50 @@ internal class WoodText(context: Context) : TextView(context) {
 internal class WoodBlock(context: Context, private val radius: Float, private val stain: Int) : GradientDrawable() {
     private val d = context.resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val grain = BitmapShader(Art.get(context, R.drawable.wood_grain), Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
-        .apply { setLocalMatrix(Matrix().apply { setScale(d * 0.9f, d * 0.55f) }) }
-    private val face = RectF()
+    private val grain = Art.get(context, R.drawable.wood_grain)
 
     init { cornerRadius = radius; setColor(stain or (0xFF shl 24)) }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.isEmpty) return
-        val depth = minOf(4f * d, b.height() * 0.1f)
-        val r = minOf(radius, (b.height() - depth) / 2f)
-        paint.style = Paint.Style.FILL
-        paint.shader = grain
-        paint.colorFilter = LightingColorFilter(blend(stain or (0xFF shl 24), Color.BLACK, 0.55f) and 0xFFFFFF, 0)
-        face.set(b.left.toFloat(), b.top + depth, b.right.toFloat(), b.bottom.toFloat())
-        canvas.drawRoundRect(face, r, r, paint)
-        paint.colorFilter = LightingColorFilter(stain and 0xFFFFFF, 0)
-        face.set(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom - depth)
-        canvas.drawRoundRect(face, r, r, paint)
-        // The bevel: light catching the top edge, shade gathering along the bottom one.
-        paint.colorFilter = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.6f * d
-        face.inset(0.8f * d, 0.8f * d)
-        paint.shader = LinearGradient(0f, face.top, 0f, face.bottom,
-            intArrayOf(0xB0FFEBC0.toInt(), 0x20FFEBC0, 0x20200D00, 0xA0200D00.toInt()),
-            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(face, r, r, paint)
+        val key = "block ${b.width()} ${b.height()} $radius $stain"
+        val made = Relief.cache.get(key) ?: build(b.width(), b.height()).also { Relief.cache.put(key, it) }
+        canvas.drawBitmap(made, null, b, paint)
+    }
+
+    private fun build(width: Int, height: Int): Bitmap {
+        // Big panels are lit at half size to keep scrolling smooth.
+        val k = if (width * height > 220_000) 0.5f else 1f
+        val w = (width * k).toInt().coerceAtLeast(2)
+        val h = (height * k).toInt().coerceAtLeast(2)
+        val u = d * k
+        val depth = minOf(4f * u, h * 0.1f)
+        val r = minOf(radius * k, (h - depth) / 2f)
+        fun shape(draw: (Canvas, Paint) -> Unit) =
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { draw(Canvas(it), Paint(Paint.ANTI_ALIAS_FLAG)) }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val board = shape { m, p -> m.drawRoundRect(RectF(0f, 0f, w - depth * 0.4f, h - depth * 1.6f), r, r, p) }
+        Relief.stand(c, Relief.carve(board, grain, stain and 0xFFFFFF, minOf(7f * u, h * 0.22f), 1.2f / u), depth)
+        if (h > 30f * u) {
+            // A raised brass bead and, on wide pieces, two domed pins, like the fittings on the arm.
+            val inset = 3.5f * u
+            val bead = shape { m, p ->
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.8f * u
+                val ri = maxOf(r - inset, 0f)
+                m.drawRoundRect(RectF(inset, inset, w - depth * 0.4f - inset, h - depth * 1.6f - inset), ri, ri, p)
+            }
+            Relief.stand(c, Relief.carve(bead, null, 0xC49846, 0.9f * u, 1f, 0.9f), u)
+            if (w > h * 2.4f && h < 72f * u) {
+                val pins = shape { m, p ->
+                    for (x in floatArrayOf(inset + 6f * u, w - inset - 6f * u)) m.drawCircle(x, (h - depth * 1.6f) / 2f, 2.3f * u, p)
+                }
+                Relief.stand(c, Relief.carve(pins, null, 0xC49846, 2.3f * u, 1f, 0.9f), 1.5f * u)
+            }
+        }
+        return out
     }
 }
 
