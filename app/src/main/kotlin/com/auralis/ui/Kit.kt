@@ -42,7 +42,7 @@ internal object Theme {
     private val partners = intArrayOf(0xFF8B45F5.toInt(), 0xFFD83FC8.toInt(), 0xFF12B5CF.toInt(),
         0xFFF53B62.toInt(), 0xFF6D45E8.toInt(), 0xFF1397B8.toInt())
 
-    val styleNames = arrayOf("Auralis", "Wooden", "Cassette")
+    val styleNames = arrayOf("Original", "Wooden", "Cassette")
     var aurum = false
         private set
     private val gold = Palette(false, 0xFF100A06.toInt(), 0xFF22170E.toInt(), 0xFF332314.toInt(), 0xFF4A361F.toInt(),
