@@ -2,47 +2,109 @@ package com.auralis
 
 import android.content.Context
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.RippleDrawable
+import android.view.View
+import android.widget.ImageView
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 internal const val METAL_INK = 0xFF17181C.toInt()
 internal const val METAL_LIP = 0xA0FFFFFF.toInt()
 
-/** Home's brushed metal blocks, cut to any pill, tab or button. Copper marks the chosen one, steel the rest. */
-internal class MetalPlate(context: Context, private val radius: Float, chosen: Boolean) : GradientDrawable() {
-    private val face = Art.get(context, if (chosen) R.drawable.metal_copper else R.drawable.metal_steel)
-    private val d = context.resources.displayMetrics.density
-    private val shader = BitmapShader(face, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val move = Matrix()
-    private val rect = RectF()
+internal const val METAL_STEEL = 0
+internal const val METAL_BRASS = 1
+internal const val METAL_COPPER = 2
 
-    init {
-        cornerRadius = radius
-        setColor(Color.TRANSPARENT)
+/**
+ * A solid block of brushed metal like Home's, cut to any pill, tab, button or tile. The corners, sides and screws
+ * keep their shape and only the middle stretches. Copper marks the chosen one, steel the rest. It gives under the
+ * finger.
+ */
+internal class MetalBlock(private val context: Context, metal: Int, private val inset: Int = 0) : Drawable() {
+    var metal = metal
+        set(value) { if (field != value) { field = value; invalidateSelf() } }
+    private val d = context.resources.displayMetrics.density
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val from = Rect()
+    private val to = Rect()
+    private var down = false
+
+    /** A grey leaves the metal bare; a colour is laid into it, with the brushing still showing through. */
+    fun anodise(color: Int) {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        val strength = ((hsv[1] - 0.12f) / 0.4f).coerceIn(0f, 1f)
+        paint.colorFilter = if (strength == 0f) null else LightingColorFilter(
+            blend(Color.WHITE, color, strength) and 0xFFFFFF, blend(Color.BLACK, 0xFF1C1208.toInt(), strength) and 0xFFFFFF)
+        invalidateSelf()
     }
 
     override fun draw(canvas: Canvas) {
-        rect.set(bounds)
-        // One scale both ways, cropped to fit, so the brushing is never stretched.
-        val scale = maxOf(rect.width() / face.width, rect.height() / face.height)
-        move.setScale(scale, scale)
-        move.postTranslate(rect.centerX() - face.width * scale / 2, rect.centerY() - face.height * scale / 2)
-        shader.setLocalMatrix(move)
-        paint.shader = shader
-        paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(rect, radius, radius, paint)
-        // A dark rim with a bright line inside it, so the plate stands off the page.
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = d
-        rect.inset(d / 2, d / 2)
-        paint.color = 0xC0202228.toInt()
-        canvas.drawRoundRect(rect, radius, radius, paint)
-        rect.inset(d, d)
-        paint.color = 0x80FFFFFF.toInt()
-        canvas.drawRoundRect(rect, radius, radius, paint)
+        val w = bounds.width() - 2 * inset
+        val h = bounds.height() - 2 * inset
+        if (w <= 0 || h <= 0) return
+        // Screws only where there is room for them to read as screws.
+        val art = Art.get(context, (if (minOf(w, h) >= d * 41) SLABS else KEYS)[metal])
+        val k = minOf(d * 0.30f, h / 115f, w / 100f)
+        val left = bounds.left + inset
+        val top = bounds.top + inset
+        val sink = if (down) (8 * k).roundToInt() else 0
+        val side = (SIDE * k).roundToInt()
+        val xs = intArrayOf(0, SIDE, art.width - SIDE, art.width)
+        val ys = intArrayOf(0, TOP, art.height - FOOT, art.height)
+        val dx = intArrayOf(left, left + side, left + w - side, left + w)
+        val dy = intArrayOf(top + sink, top + sink + (TOP * k).roundToInt(), top + h - (FOOT * k).roundToInt(), top + h)
+        for (i in 0..2) for (j in 0..2) {
+            from.set(xs[i], ys[j], xs[i + 1], ys[j + 1])
+            to.set(dx[i], dy[j], dx[i + 1], dy[j + 1])
+            if (!to.isEmpty) canvas.drawBitmap(art, from, to, paint)
+        }
     }
+
+    override fun isStateful() = true
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val now = android.R.attr.state_pressed in state
+        if (now == down) return false
+        down = now
+        invalidateSelf()
+        return true
+    }
+
+    override fun getOutline(outline: Outline) {
+        outline.setRoundRect(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset, d * 10)
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
+    override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter; invalidateSelf() }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+    private companion object {
+        // Where the pictures are cut, in their own pixels.
+        const val SIDE = 42
+        const val TOP = 41
+        const val FOOT = 55
+        val SLABS = intArrayOf(R.drawable.slab_steel, R.drawable.slab_brass, R.drawable.slab_copper)
+        val KEYS = intArrayOf(R.drawable.key_steel, R.drawable.key_brass, R.drawable.key_copper)
+    }
+}
+
+/** The metal block behind a view, if it has one. */
+internal fun View.metalBlock(): MetalBlock? =
+    (background as? RippleDrawable)?.takeIf { it.numberOfLayers > 1 }?.getDrawable(0) as? MetalBlock
+        ?: background as? MetalBlock
+
+/** Lifts a block's words or mark onto its face, which sits above the block's side. */
+internal fun View.seatOnMetal() {
+    if (Theme.tape) setPadding(paddingLeft, paddingTop, paddingRight, paddingBottom + context.dp(4))
+}
+
+/** A mark stamped into a small block of its own, for menus and lists. */
+internal fun Context.metalBadge(res: Int, stain: Int? = null): ImageView = icon(res, METAL_INK).apply {
+    background = MetalBlock(context, METAL_STEEL).apply { if (stain != null) anodise(stain) }
+    setPadding(dp(7), dp(5), dp(7), dp(9))
 }
 
 /** Letters in polished metal of the text's own colour. Dark letters are stamped into a plate instead. */
@@ -74,8 +136,8 @@ internal class MetalText(context: Context) : TextView(context) {
 }
 
 /** The fill of a pill or tab in the theme in use. */
-internal fun Context.pillFill(on: Boolean, radius: Int): GradientDrawable =
-    if (Theme.tape) MetalPlate(this, dpf(radius * 0.75f), on)
+internal fun Context.pillFill(on: Boolean, radius: Int): Drawable =
+    if (Theme.tape) MetalBlock(this, if (on) METAL_COPPER else METAL_STEEL)
     else box(if (on) Theme.c.accent else Theme.c.raised, radius)
 
 /** The colour of what is written or drawn on that fill. */

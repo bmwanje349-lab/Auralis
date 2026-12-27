@@ -216,23 +216,35 @@ internal fun Context.icon(res: Int, tint: Int = Theme.c.text): ImageView = Image
 
 internal fun Context.iconButton(res: Int, description: String, tint: Int = Theme.c.text, size: Int = 44,
                                 glyph: Int = 22, background: Int? = null, onClick: () -> Unit): ImageView =
-    icon(res, if (background != null) pillInk(tint) else tint).apply {
+    icon(res, if (Theme.tape) METAL_INK else tint).apply {
         contentDescription = description
         val pad = dp((size - glyph) / 2)
         setPadding(pad, pad, pad, pad)
-        pressable(background?.let {
-            if (Theme.tape) pillFill(it == Theme.c.accent, size / 2) else box(it, size / 2)
-        }, size / 2, onClick)
+        if (Theme.tape) {
+            // Every button is a metal key, kept a little inside its touch area so neighbours stay apart.
+            val lift = minOf(pad, dp(2))
+            setPadding(pad, pad - lift, pad, pad + lift)
+            val inset = dp(if (size >= 56) 3 else if (size >= 44) 4 else if (size >= 34) 2 else 1)
+            val chosen = background == Theme.c.accent
+            pressable(MetalBlock(context, if (chosen) METAL_COPPER else METAL_STEEL, inset), size / 4, onClick)
+            if (!chosen) this.tint(tint)
+        } else pressable(background?.let { box(it, size / 2) }, size / 2, onClick)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
-internal fun ImageView.tint(color: Int) { imageTintList = ColorStateList.valueOf(color) }
+/** On a metal key the colour goes into the metal and the mark stays stamped; elsewhere it colours the mark. */
+internal fun ImageView.tint(color: Int) {
+    val key = if (Theme.tape) metalBlock() else null
+    key?.anodise(color)
+    imageTintList = ColorStateList.valueOf(if (key != null) METAL_INK else color)
+}
 
 internal fun Context.chip(label: String, selected: Boolean, onClick: () -> Unit): TextView =
     text(label, 13f, pillInk(if (selected) Theme.c.onAccent else Theme.c.text), 600).apply {
         gravity = Gravity.CENTER
         setPadding(dp(16), 0, dp(16), 0)
-        minHeight = dp(38)
+        minHeight = dp(if (Theme.tape) 42 else 38)
+        seatOnMetal()
         pressable(pillFill(selected, 19), 19, onClick)
     }
 
@@ -257,6 +269,7 @@ internal fun Context.pillButton(label: String, iconRes: Int?, filled: Boolean, o
     val fg = pillInk(if (filled) Theme.c.onAccent else Theme.c.text)
     if (iconRes != null) add(icon(iconRes, fg), dp(18), dp(18), right = 9)
     add(text(label, 14f, fg, 700, 1), WRAP, WRAP)
+    seatOnMetal()
     pressable(if (Theme.tape) pillFill(filled, 24) else if (filled) accentFill(24) else box(Theme.c.raised, 24), 24, onClick)
 }
 
@@ -283,9 +296,10 @@ internal fun Context.emptyState(iconRes: Int?, title: String, detail: String, ac
                                 onAction: () -> Unit = {}): LinearLayout = column {
     gravity = Gravity.CENTER_HORIZONTAL
     setPadding(dp(36), dp(if (iconRes != null) 56 else 32), dp(36), dp(40))
-    if (iconRes != null) add(icon(iconRes, Theme.c.accent).apply {
-        background = box(alpha(Theme.c.accent, 30), 36)
+    if (iconRes != null) add(icon(iconRes, if (Theme.tape) METAL_INK else Theme.c.accent).apply {
+        background = if (Theme.tape) MetalBlock(context, METAL_STEEL) else box(alpha(Theme.c.accent, 30), 36)
         setPadding(dp(20), dp(20), dp(20), dp(20))
+        seatOnMetal()
     }, dp(72), dp(72))
     add(text(title, 18f, Theme.c.text, 760).apply { gravity = Gravity.CENTER }, top = if (iconRes != null) 20 else 0)
     if (detail.isNotEmpty()) add(text(detail, 14f, Theme.c.muted).apply { gravity = Gravity.CENTER }, top = 8)

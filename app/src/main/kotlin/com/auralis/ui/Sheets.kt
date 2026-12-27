@@ -156,7 +156,8 @@ internal class Sheets(private val context: Context, val host: FrameLayout) {
             add(context.row {
                 setPadding(dp(22), 0, dp(22), 0)
                 minimumHeight = dp(52)
-                add(context.icon(item.icon, if (item.danger) color else Theme.c.muted), dp(22), dp(22), right = 18)
+                if (Theme.tape) add(context.metalBadge(item.icon, if (item.danger) color else null), dp(36), dp(36), right = 14)
+                else add(context.icon(item.icon, if (item.danger) color else Theme.c.muted), dp(22), dp(22), right = 18)
                 add(context.text(item.label, 15f, color, 550, 2), 0, WRAP, 1f)
                 if (item.checked) add(context.icon(R.drawable.ic_check, Theme.c.accent), dp(20), dp(20))
                 pressable(null, 0) { close(); item.action() }

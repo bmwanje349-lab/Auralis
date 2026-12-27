@@ -378,8 +378,6 @@ class MainActivity : Activity() {
 
     private fun chosenIcon() = if (Theme.tape) METAL_INK else if (Theme.aurum) Theme.c.onAccent else Color.WHITE
 
-    private fun navFill(chosen: Boolean) = if (Theme.tape) pillFill(chosen, 16) else accentFill(16)
-
     private fun buildNavigation() {
         navigation.removeAllViews()
         navIcons.clear()
@@ -389,21 +387,26 @@ class MainActivity : Activity() {
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
             val image: ImageView = icon(iconRes, if (chosen) chosenIcon() else pillInk(Theme.c.muted)).apply {
-                if (chosen || Theme.tape) background = navFill(chosen)
-                setPadding(dp(18), dp(5), dp(18), dp(5))
+                // In Cassette the whole tab is one block, so the mark has no plate of its own.
+                if (!Theme.tape) {
+                    if (chosen) background = accentFill(16)
+                    setPadding(dp(18), dp(5), dp(18), dp(5))
+                }
             }
-            val label = text(name, 11.5f, if (chosen) Theme.c.text else Theme.c.muted, if (chosen) 780 else 600, 1)
+            val label = text(name, 11.5f, pillInk(if (chosen) Theme.c.text else Theme.c.muted), if (chosen) 780 else 600, 1)
                 .apply { gravity = Gravity.CENTER }
             navIcons.add(image)
             navLabels.add(label)
             navigation.add(column {
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(0, dp(3), 0, dp(3))
-                add(image, dp(60), dp(32))
-                add(label, MATCH, WRAP, top = 5)
+                setPadding(0, dp(if (Theme.tape) 7 else 3), 0, dp(if (Theme.tape) 11 else 3))
+                add(image, dp(60), dp(if (Theme.tape) 22 else 32))
+                add(label, MATCH, WRAP, top = if (Theme.tape) 4 else 5)
                 contentDescription = name
-                pressable(null, 18) { selectTab(i) }
-            }, 0, WRAP, 1f)
+                val block = if (Theme.tape) MetalBlock(context, if (chosen) METAL_COPPER else METAL_STEEL) else null
+                pressable(block, 18) { selectTab(i) }
+            }, 0, WRAP, 1f, left = if (!Theme.tape) 0 else if (i == 0) 8 else 3,
+                right = if (!Theme.tape) 0 else if (i == items.lastIndex) 8 else 3)
         }
     }
 
@@ -416,11 +419,12 @@ class MainActivity : Activity() {
         navIcons.forEachIndexed { i, image ->
             val chosen = i == tab
             image.tint(if (chosen) chosenIcon() else pillInk(Theme.c.muted))
-            image.background = if (chosen || Theme.tape) navFill(chosen) else null
+            image.background = if (chosen && !Theme.tape) accentFill(16) else null
+            (image.parent as View).metalBlock()?.metal = if (chosen) METAL_COPPER else METAL_STEEL
         }
         navLabels.forEachIndexed { i, label ->
             val chosen = i == tab
-            label.setTextColor(if (chosen) Theme.c.text else Theme.c.muted)
+            label.setTextColor(pillInk(if (chosen) Theme.c.text else Theme.c.muted))
             label.typeface = Theme.font(if (chosen) 780 else 600)
         }
     }

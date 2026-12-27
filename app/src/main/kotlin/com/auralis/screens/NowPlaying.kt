@@ -264,6 +264,7 @@ internal class NowPlaying(private val app: MainActivity) {
             gravity = Gravity.CENTER
             setPadding(app.dp(12), app.dp(7), app.dp(12), app.dp(7))
             setTextColor(pillInk(Theme.c.text))
+            seatOnMetal()
             pressable(if (Theme.tape) app.pillFill(false, 16) else app.box(if (Theme.aurum) Theme.c.raised else alpha(Theme.c.text, 28), 16), 16) { gameTapped() }
         }
         column.add(app.row {
@@ -345,6 +346,15 @@ internal class NowPlaying(private val app: MainActivity) {
             contentDescription = "Volume"
             pressable(null, 24) { app.volumeSheet() }
         }
+        if (Theme.tape) {
+            // Speed and volume are read on keys of the same metal as their neighbours.
+            for ((key, open) in listOf<Pair<TextView, () -> Unit>>(speedButton to { app.speedSheet() },
+                    volumeButton to { app.volumeSheet() })) {
+                key.pressable(MetalBlock(app, METAL_STEEL, app.dp(4)), 12, open)
+                key.seatOnMetal()
+                key.setTextColor(METAL_INK)
+            }
+        }
         val equalizer = app.iconButton(R.drawable.ic_equalizer, "Equalizer and effects", Theme.c.muted, 48, 23) {
             app.prefs.soundButtonTapped = true
             soundBlink?.stop()
@@ -400,7 +410,13 @@ internal class NowPlaying(private val app: MainActivity) {
         if (!built) return
         val percent = app.volumePercent()
         volumeButton.text = "$percent%"
-        volumeButton.setTextColor(VolumeScale.colorAt(percent))
+        // Bare metal up to the phone's own full volume; the warning colours begin above it.
+        readout(volumeButton, if (Theme.tape && percent <= 100) Theme.c.muted else VolumeScale.colorAt(percent))
+    }
+
+    private fun readout(key: TextView, color: Int) {
+        key.metalBlock()?.anodise(color)
+        key.setTextColor(pillInk(color))
     }
 
     private fun artGestures() {
@@ -605,7 +621,7 @@ internal class NowPlaying(private val app: MainActivity) {
         updateGameChip()
         val speed = service.playbackSpeed()
         speedButton.text = speedLabel(speed)
-        speedButton.setTextColor(if (speed != 1.0f) Theme.c.accent else Theme.c.muted)
+        readout(speedButton, if (speed != 1.0f) Theme.c.accent else Theme.c.muted)
         updateVolume()
         val tall = app.resources.configuration.screenHeightDp >= 660
         spectrum.visibility = if (app.prefs.visualizer && tall && !lyricsOpen) View.VISIBLE else View.GONE

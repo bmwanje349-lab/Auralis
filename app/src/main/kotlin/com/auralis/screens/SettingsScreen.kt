@@ -120,7 +120,12 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                                   onClick: () -> Unit) {
         add(app.row {
             minimumHeight = dp(56)
-            add(app.icon(icon).apply { imageTintList = tint?.let { ColorStateList.valueOf(it) } }, dp(22), dp(22), right = 16)
+            if (Theme.tape) {
+                // A mark with its own colours, such as the crown, is left as it is but keeps the same column.
+                val mark = if (tint != null) app.metalBadge(icon, tint.takeIf { it != Theme.c.accent })
+                    else app.icon(icon).apply { imageTintList = null; setPadding(dp(7), dp(7), dp(7), dp(7)) }
+                add(mark, dp(36), dp(36), right = 14)
+            } else add(app.icon(icon).apply { imageTintList = tint?.let { ColorStateList.valueOf(it) } }, dp(22), dp(22), right = 16)
             add(app.column {
                 add(app.text(title, 15f, Theme.c.text, 700))
                 if (detail.isNotEmpty()) add(app.text(detail, 12.5f, Theme.c.muted, 400, 2), top = 4)

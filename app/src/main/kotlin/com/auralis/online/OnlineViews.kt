@@ -199,6 +199,7 @@ internal fun MainActivity.glassButton(label: String, iconRes: Int, filled: Boole
     setPadding(dp(16), 0, dp(18), 0)
     add(icon(iconRes, pillInk(Color.WHITE)), dp(17), dp(17), right = 8)
     add(text(label, 13.5f, pillInk(Color.WHITE), 700, 1), WRAP, WRAP)
+    seatOnMetal()
     pressable(if (Theme.tape) pillFill(filled, 22) else if (filled) accentFill(22) else box(Color.argb(70, 255, 255, 255), 22), 22, onClick)
 }
 

@@ -57,8 +57,9 @@ internal class SoundScreen(app: MainActivity) : Screen(app) {
         arrayOf("Equalizer", "Effects").forEachIndexed { i, name ->
             tabs.add(app.text(name, 14f, pillInk(if (i == tab) Theme.c.onAccent else Theme.c.muted), 700, 1).apply {
                 gravity = Gravity.CENTER
+                seatOnMetal()
                 pressable(if (i == tab || Theme.tape) app.pillFill(i == tab, 18) else null, 18) { showTab(i) }
-            }, 0, app.dp(38), 1f)
+            }, 0, app.dp(if (Theme.tape) 42 else 38), 1f, left = if (Theme.tape) 3 else 0, right = if (Theme.tape) 3 else 0)
         }
         body.removeAllViews()
         if (service == null) {

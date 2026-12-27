@@ -566,9 +566,20 @@ internal fun Context.groupRow(cover: View, title: String, subtitle: String, onMo
 }
 
 internal fun Context.iconTile(res: Int, from: Int, to: Int, radiusDp: Int = 12, glyphPadding: Int = 15): ImageView =
-    icon(res, Color.WHITE).apply {
-        background = gradient(from, to, radiusDp)
+    icon(res, if (Theme.tape) METAL_INK else Color.WHITE).apply {
         setPadding(dp(glyphPadding), dp(glyphPadding), dp(glyphPadding), dp(glyphPadding))
+        if (Theme.tape) {
+            // The metals match Home's: copper for what is loved, brass for the most played, steel for the newest.
+            val metal = when (from) {
+                SmartList.FAVOURITES.from, Theme.c.accent -> METAL_COPPER
+                SmartList.MOST_PLAYED.from -> METAL_BRASS
+                else -> METAL_STEEL
+            }
+            background = MetalBlock(context, metal).apply {
+                if (metal == METAL_STEEL && from != SmartList.RECENTLY_ADDED.from) anodise(from)
+            }
+            setPadding(paddingLeft, paddingTop - dp(2), paddingRight, paddingBottom + dp(2))
+        } else background = gradient(from, to, radiusDp)
     }
 
 /** A cover card with two lines under it, used in grids and sideways strips. */

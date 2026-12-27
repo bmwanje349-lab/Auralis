@@ -135,6 +135,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             if (Theme.tape) {
                 gear.tint(0xFF17181C.toInt())
                 gear.pressable(metal(R.drawable.metal_steel), 10) { app.openSettings() }
+                gear.setPadding(app.dp(11), app.dp(11), app.dp(11), app.dp(11))
             }
             add(gear, dp(46), dp(46))
         })
