@@ -460,10 +460,11 @@ def moon():
     a = smooth(1.0, 0.975, np.sqrt(rr))
     save(np.dstack([g, g * 0.985, g * 0.93, a]), 'flight_moon', 90)
 
-render_plane()
-for i, s in enumerate((3, 11, 29, 47)):
-    cumulus(s, f'flight_cloud_{i}')
-cloud_sea()
-land()
-town()
-moon()
+if __name__ == '__main__':
+    render_plane()
+    for i, s in enumerate((3, 11, 29, 47)):
+        cumulus(s, f'flight_cloud_{i}')
+    cloud_sea()
+    land()
+    town()
+    moon()
