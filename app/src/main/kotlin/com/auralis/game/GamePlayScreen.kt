@@ -314,6 +314,7 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
 
     private fun showReady() {
         choosingTheme = false
+        game.visibility = View.VISIBLE
         game.phase = GameView.IDLE
         game.countdown = 0f
         // A skin that came with premium goes back to Classic if premium ends.
@@ -503,9 +504,11 @@ internal class GamePlayScreen(app: MainActivity, private val track: MusicTrack, 
         add(app.text(label, 10.5f, alpha(Color.WHITE, 130), 700, 1).apply { gravity = Gravity.CENTER }, top = 6)
     }
 
-    /** Every theme as a large live window, two to a row. */
+    /** Every theme as a large picture, two to a row. */
     private fun showThemes() {
         choosingTheme = true
+        // The page covers the game, so it stops drawing behind it.
+        game.visibility = View.INVISIBLE
         page {
             add(app.iconButton(R.drawable.ic_back, "Back", Color.WHITE, 44, 22) { showReady() }, app.dp(44), app.dp(44))
             add(app.text("Select theme", 24f, Color.WHITE, 780, 1).apply { gravity = Gravity.CENTER }, top = 4)

@@ -660,41 +660,86 @@ internal class SkinPainter(private val res: Resources) {
     }
 }
 
-/** A live window onto a skin, drawn by the same painter as the game, for choosing one. */
+/**
+ * A still picture of a skin, drawn by the same painter as the game. It is drawn once, away from the main
+ * thread, so the theme page opens at once and scrolls smoothly.
+ */
 internal class SkinPreview(context: Context, private val skin: GameSkin, private val selected: Boolean) : View(context) {
-    private val painter = SkinPainter(context.resources)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clip = Path()
-    private val r = RectF()
+    private var picture: Bitmap? = null
+
+    override fun onSizeChanged(newW: Int, newH: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(newW, newH, oldW, oldH)
+        clip.reset()
+        clip.addRoundRect(0f, 0f, newW.toFloat(), newH.toFloat(), newW * 0.11f, newW * 0.11f, Path.Direction.CW)
+        picture = null
+        if (newW < 1 || newH < 1) return
+        val accent = Theme.c.accent
+        val key = "${skin.name}/$newW/$newH/$accent"
+        picture = cache.get(key)
+        if (picture != null) return
+        val res = context.applicationContext.resources
+        worker.execute {
+            val made = cache.get(key) ?: try {
+                render(res, skin, newW, newH, accent).also { cache.put(key, it) }
+            } catch (t: Throwable) {
+                android.util.Log.w("SkinPreview", "Could not draw " + skin.name, t)
+                return@execute
+            }
+            post {
+                if (width == newW && height == newH) {
+                    picture = made
+                    invalidate()
+                }
+            }
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
-        val h = height.toFloat()
-        if (w < 1f || h < 1f) return
-        val time = (System.currentTimeMillis() % 100_000L) / 1000f
-        val beat = (1f - (time * 1.9f) % 1f * 2.5f).coerceAtLeast(0f)
-        clip.reset()
-        clip.addRoundRect(0f, 0f, w, h, w * 0.11f, w * 0.11f, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(clip)
-        if (skin == GameSkin.CLASSIC) canvas.drawColor(0xFF1C1230.toInt()) else painter.backdrop(canvas, skin, w, h, time, beat)
-        val tw = w * 0.34f
-        val th = tw * 1.55f
-        for (i in 0..1) {
-            val y = ((time * 0.45f + i * 0.5f) % 1f) * (h + th) - th
-            val left = if (i == 0) w * 0.11f else w * 0.55f
-            r.set(left, y, left + tw, y + th)
-            if (skin == GameSkin.CLASSIC) {
-                paint.style = Paint.Style.FILL
-                paint.color = Theme.c.accent
-                canvas.drawRoundRect(r, tw * 0.16f, tw * 0.16f, paint)
-            } else painter.tile(canvas, skin, r, i + 1, 0.3f + beat * 0.5f, time)
-        }
+        val ready = picture
+        if (ready != null) canvas.drawBitmap(ready, 0f, 0f, paint) else canvas.drawColor(if (skin == GameSkin.CLASSIC) 0xFF1C1230.toInt() else skin.base)
         canvas.restore()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = if (selected) w * 0.045f else w * 0.01f
         paint.color = if (selected) Color.WHITE else 0x55FFFFFF
         canvas.drawPath(clip, paint)
-        postInvalidateDelayed(33L)
+    }
+
+    private companion object {
+        /** The moment of the scene that the picture shows. */
+        const val TIME = 4f
+        const val BEAT = 0.3f
+        val worker: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val cache = object : android.util.LruCache<String, Bitmap>(40 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+        }
+
+        fun render(res: android.content.res.Resources, skin: GameSkin, width: Int, height: Int, accent: Int): Bitmap {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val painter = SkinPainter(res)
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+            if (skin == GameSkin.CLASSIC) canvas.drawColor(0xFF1C1230.toInt())
+            else painter.backdrop(canvas, skin, w, h, TIME, BEAT)
+            val tw = w * 0.34f
+            val th = tw * 1.55f
+            val r = RectF()
+            for (i in 0..1) {
+                val left = if (i == 0) w * 0.11f else w * 0.55f
+                val top = if (i == 0) h * 0.18f else h * 0.52f
+                r.set(left, top, left + tw, top + th)
+                if (skin == GameSkin.CLASSIC) {
+                    fill.color = accent
+                    canvas.drawRoundRect(r, tw * 0.16f, tw * 0.16f, fill)
+                } else painter.tile(canvas, skin, r, i + 1, 0.3f + BEAT * 0.5f, TIME)
+            }
+            return bitmap
+        }
     }
 }
