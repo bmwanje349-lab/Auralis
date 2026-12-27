@@ -21,7 +21,6 @@ internal class VoyagePainter(private val res: Resources) {
     private var h = 0f
     private var sample = 1
     private var fetched: Stage? = null
-    private val space = SpaceRenderer()
     /** How solid the place being drawn is, and whether it is drawn in depth (so nothing may be skipped as off screen). */
     private var veil = 1f
     private var deep = false
@@ -105,31 +104,11 @@ internal class VoyagePainter(private val res: Resources) {
 
         c.save()
         c.clipRect(0f, 0f, w, h)
-        if (!space.failed) {
-            // The two newest places in view, the farther (newer) one first so the nearer is drawn over it.
-            val near = Stage.values().filter { it != Stage.EARTH && showing(plan.passing(it, t)) }.takeLast(2).reversed()
-            val first = near.getOrNull(0)
-            val second = near.getOrNull(1)
-            val picture = space.frame(w, h, floatArrayOf(time % 3600f, gone, plan.speed(t), lift, land, beat, plan.thrust(t),
-                first?.ordinal?.toFloat() ?: 0f, first?.let { plan.passing(it, t) } ?: 0f,
-                second?.ordinal?.toFloat() ?: 0f, second?.let { plan.passing(it, t) } ?: 0f))
-            if (!space.failed) {
-                c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
-                if (picture != null) {
-                    box.set(0f, 0f, w, h)
-                    c.drawBitmap(picture, null, box, fill(-1))
-                }
-                arrival(c, t)
-                caption(c, t)
-                c.restore()
-                return
-            }
-        }
-        // A phone that cannot draw space in depth keeps the painted voyage.
         fetch(plan.stage(t))
         c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
-        stars(c, gone, time)
+        sky(c, gone, time)
         air(c, t)
+        stars(c, gone, time)
         rush(c, gone, plan.speed(t))
         for (s in Stage.values()) {
             val q = plan.passing(s, t)
@@ -151,9 +130,6 @@ internal class VoyagePainter(private val res: Resources) {
         val cloud = plan.passing(Stage.NEBULA, t)
         if (showing(cloud)) wisps(c, cloud, gone, 4, 1.7f, 70)
         wormholeFlash(c, t)
-        fill(-1).shader = RadialGradient(w / 2f, h * 0.45f, h * 0.72f, intArrayOf(0, 0, 0x99000008.toInt()),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
         arrival(c, t)
         caption(c, t)
         c.restore()
@@ -226,15 +202,20 @@ internal class VoyagePainter(private val res: Resources) {
 
     // The sky ------------------------------------------------------------------------
 
+    private fun sky(c: Canvas, gone: Float, time: Float) {
+        val wide = max(w, h * 9f / 16f) * 1.18f
+        image(c, R.drawable.voyage_nebula, w / 2f + sin(time * 0.05f) * w * 0.06f, h / 2f + sin(gone * 0.04f) * h * 0.07f,
+            wide, wide * 16f / 9f)
+        image(c, R.drawable.voyage_galaxy, w * 0.2f, h * (0.3f + 0.04f * sin(gone * 0.06f)), w * 0.62f, w * 0.4f, 170, -14f, true)
+    }
+
     private fun stars(c: Canvas, gone: Float, time: Float) {
-        for (layer in 0..1) {
-            val wide = w * (1f + layer * 0.7f)
-            val tall = wide * 2f
-            var y = frac(gone * (0.035f + layer * 0.07f) * h / tall + layer * 0.37f) * tall - tall
-            while (y < h) {
-                image(c, R.drawable.voyage_stars, w / 2f, y + tall / 2f, wide, tall + 1f, if (layer == 0) 255 else 170)
-                y += tall
-            }
+        val wide = w * 1.5f
+        val tall = wide * 2f
+        var top = frac(gone * 0.09f * h / tall) * tall - tall
+        while (top < h) {
+            image(c, R.drawable.voyage_stars, w / 2f, top + tall / 2f, wide, tall + 1f, 200)
+            top += tall
         }
         // A few bright ones twinkle.
         for (i in 0 until 26) {
@@ -248,7 +229,7 @@ internal class VoyagePainter(private val res: Resources) {
     /** Stars at every depth, spreading out from far ahead: the near ones tear past, the far ones crawl. */
     private fun rush(c: Canvas, gone: Float, speed: Float) {
         val fast = (speed - 1f).coerceAtLeast(0f)
-        for (i in 0 until 110) {
+        for (i in 0 until 55) {
             val near = hash(i + 900).let { it * it }
             val f = frac(hash(i + 910) + gone * (0.05f + near * 0.3f))
             val side = hash(i + 920) - 0.5f
@@ -263,9 +244,9 @@ internal class VoyagePainter(private val res: Resources) {
 
     /** The colour of the space each place sits in; it washes over to the next as the rocket crosses. */
     private fun hue(s: Stage) = rgb(when (s) {
-        Stage.EARTH -> 0x123A78; Stage.MOON -> 0x2A2F45; Stage.MARS -> 0x6E2410; Stage.BELT -> 0x3E2E1E
-        Stage.JUPITER -> 0x5E3A1C; Stage.SATURN -> 0x4E4420; Stage.COMET -> 0x0E5058; Stage.NEBULA -> 0x4A1460
-        Stage.SUPERNOVA -> 0x6A1848; Stage.BLACKHOLE -> 0x3A1402; Stage.WORMHOLE -> 0x102A90
+        Stage.EARTH -> 0x3D7BF0; Stage.MOON -> 0x6A6FD8; Stage.MARS -> 0xE0603A; Stage.BELT -> 0xB08050
+        Stage.JUPITER -> 0xD89048; Stage.SATURN -> 0xC8A040; Stage.COMET -> 0x18B0B8; Stage.NEBULA -> 0xA040D0
+        Stage.SUPERNOVA -> 0xE04890; Stage.BLACKHOLE -> 0xD06018; Stage.WORMHOLE -> 0x3860F0
     })
 
     private fun air(c: Canvas, t: Float) {
@@ -277,7 +258,7 @@ internal class VoyagePainter(private val res: Resources) {
             lerp(Color.red(from).toFloat(), Color.red(to).toFloat(), k).toInt(),
             lerp(Color.green(from).toFloat(), Color.green(to).toFloat(), k).toInt(),
             lerp(Color.blue(from).toFloat(), Color.blue(to).toFloat(), k).toInt())
-        fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(tint(color, 150), tint(color, 55), tint(color, 10)),
+        fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(tint(color, 100), tint(color, 22), tint(rgb(0x12B5CF), 80)),
             floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
     }
@@ -388,7 +369,11 @@ internal class VoyagePainter(private val res: Resources) {
                 // Home, huge below, falling away; then the station slides by.
                 val wide = w * lerp(2.3f, 1.5f, q)
                 val top = lerp(h * 0.6f, h * 1.04f, ease(q))
-                image(c, R.drawable.voyage_earth, w * lerp(0.5f, 0.2f, q), top + wide * 0.458f, wide, wide, (255 * ease((q - 0.05f) * 7f)).toInt())
+                val x = w * lerp(0.5f, 0.2f, q)
+                val seen = ease((q - 0.05f) * 7f)
+                if (seen > 0f) c.drawCircle(x, top + wide * 0.466f, wide * 0.474f, line(tint(rgb(0x66C8FF), (90 * seen).toInt()), w * 0.05f))
+                image(c, R.drawable.voyage_earth, x, top + wide * 0.458f, wide, wide, (255 * seen).toInt())
+                if (seen > 0f) c.drawCircle(x, top + wide * 0.458f, wide * 0.466f, line(tint(rgb(0xA8E4FF), (170 * seen).toInt()), w * 0.01f))
                 val sx = w * lerp(1.45f, -0.45f, q)
                 val sy = h * lerp(0.2f, 0.34f, q)
                 image(c, R.drawable.voyage_station, sx, sy, w * 0.56f, w * 0.56f * 420f / 620f, 255, sin(time * 0.3f) * 6f - 8f)
@@ -396,11 +381,14 @@ internal class VoyagePainter(private val res: Resources) {
             }
             Stage.MOON -> {
                 val wide = w * lerp(0.8f, 1.15f, q)
-                image(c, R.drawable.voyage_moon, w * 0.14f, fall(q, wide / 2f), wide, wide)
+                val y = fall(q, wide / 2f)
+                glow(c, rgb(0x9DB4FF), w * 0.14f, y, wide * 0.8f, 140)
+                image(c, R.drawable.voyage_moon, w * 0.14f, y, wide, wide)
             }
             Stage.MARS -> {
                 val wide = w * lerp(0.85f, 1.25f, q)
                 val y = fall(q, wide / 2f)
+                glow(c, rgb(0xFF7A4A), w * 0.87f, y, wide * 0.8f, 150)
                 image(c, R.drawable.voyage_mars, w * 0.87f, y, wide, wide)
                 // Its two little moons.
                 for (i in 0..1) {
@@ -413,6 +401,7 @@ internal class VoyagePainter(private val res: Resources) {
             Stage.JUPITER -> {
                 val wide = w * lerp(1.45f, 1.85f, q)
                 val y = fall(q, wide / 2f)
+                glow(c, rgb(0xFFC07A), w * 0.02f, y, wide * 0.75f, 140)
                 image(c, R.drawable.voyage_jupiter, w * 0.02f, y, wide, wide)
                 for (i in 0..2) {
                     val x = w * (0.72f + 0.09f * i) + sin(time * 0.4f + i) * w * 0.03f
@@ -426,6 +415,7 @@ internal class VoyagePainter(private val res: Resources) {
                 val tall = wide * 900f / 1400f
                 val y = fall(q, tall / 2f)
                 val x = w * lerp(0.86f, 0.62f, q)
+                glow(c, rgb(0xFFB36A), x, y, wide * 0.55f, 165)
                 image(c, R.drawable.voyage_saturn, x, y, wide, tall)
                 // Sunlight catching the ice in the rings.
                 val roll = -13f / 57.2958f
@@ -624,7 +614,7 @@ internal class VoyagePainter(private val res: Resources) {
         val top = if (land > 0f) lerp(flying, ground, land) else lerp(standing, flying, ease(lift))
         val free = lift * (1f - land)
         var x = w / 2f + sin(time * 0.7f) * w * 0.025f * free
-        var lean = sin(time * 0.7f + 1.2f) * 2.5f * free
+        var lean = (14f + sin(time * 0.7f + 1.2f) * 2.5f) * free
         // In the belt it weaves; by the black hole it has to fight the pull.
         val belt = plan.passing(Stage.BELT, t)
         if (showing(belt)) {
@@ -656,7 +646,7 @@ internal class VoyagePainter(private val res: Resources) {
             image(c, R.drawable.voyage_booster, bx, by, boosterWide, boosterTall, 255, side * g * 26f)
             if (away > 0f && away < 0.5f) glow(c, rgb(0xFFF0D0), x + side * wide * 0.15f, y + nozzle - boosterTall * 0.6f, w * 0.1f, (255 * (1f - away * 2f)).toInt())
         }
-        flame(c, x, y + nozzle, wide * 0.17f, tall * (0.42f + 0.1f * beat) * thrust, time, beat, 0)
+        flame(c, x, y + nozzle, wide * 0.17f, tall * (0.54f + 0.12f * beat) * thrust, time, beat, 0)
         image(c, R.drawable.voyage_rocket, x, y + tall / 2f, wide, tall)
         // Small steering jets puff now and then.
         if (free > 0.9f) for (i in 0..1) {
