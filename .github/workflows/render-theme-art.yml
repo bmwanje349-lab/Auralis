@@ -3,7 +3,7 @@ name: Render theme art
 # Draws the painted themes' pictures from tools/theme-art and commits them to the branch they changed on.
 on:
   push:
-    branches: [feature/painted-themes]
+    branches: [feature/painted-themes, feature/cassette-art]
     paths: ['tools/theme-art/**', '.github/workflows/render-theme-art.yml']
   workflow_dispatch:
 
