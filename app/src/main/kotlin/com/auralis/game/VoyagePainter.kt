@@ -159,6 +159,47 @@ internal class VoyagePainter(private val res: Resources) {
         c.restore()
     }
 
+    /**
+     * The theme page's still card: the rocket climbing past Saturn, with home below. It is put together from
+     * pictures rather than traced by [SpaceRenderer], so it is there at once, and in full colour, on every phone.
+     */
+    fun cover(c: Canvas, width: Float, height: Float) {
+        w = width; h = height
+        sample = if (w <= 540f) 2 else 1
+        val u = min(w, h / 1.5f)
+        c.save()
+        c.clipRect(0f, 0f, w, h)
+        c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
+        val sky = max(w, h * 9f / 16f)
+        image(c, R.drawable.voyage_nebula, w / 2f, h / 2f, sky, sky * 16f / 9f)
+        fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(0x665B3CF0, 0x14123A78, 0x5512B5CF), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, p)
+        for (i in 0 until 40) {
+            glow(c, if (i % 4 == 0) rgb(0xFFD9A8) else rgb(0xD6E6FF), hash(i + 7) * w, hash(i + 50) * h,
+                u * (0.008f + hash(i + 3) * 0.018f), 120 + (hash(i) * 135).toInt())
+        }
+        glow(c, rgb(0xFFB36A), w * 0.72f, h * 0.15f, u * 0.62f, 165)
+        image(c, R.drawable.voyage_saturn, w * 0.72f, h * 0.15f, u * 0.98f, u * 0.98f * 900f / 1400f)
+        image(c, R.drawable.voyage_moon, w * 0.17f, h * 0.11f, u * 0.17f, u * 0.17f)
+        // Home, with the thin blue line of its air.
+        val globe = w * 1.6f
+        val x = w * 0.28f
+        val middle = h * 0.81f + globe * 0.466f
+        c.drawCircle(x, middle, globe * 0.474f, line(0x4466C8FF, u * 0.05f))
+        image(c, R.drawable.voyage_earth, x, middle, globe, globe)
+        c.drawCircle(x, middle, globe * 0.466f, line(0x99A8E4FF.toInt(), u * 0.01f))
+        // The rocket, under full power and leaning into its climb.
+        val tall = u * 0.83f
+        val top = h * 0.47f - tall * 0.45f
+        val nozzle = top + tall * 801f / 900f
+        c.save()
+        c.rotate(28f, w / 2f, h * 0.47f)
+        flame(c, w / 2f, nozzle, tall * 0.068f, tall * 0.42f, 1.3f, 0.4f, 0)
+        image(c, R.drawable.voyage_rocket, w / 2f, top + tall / 2f, tall * 0.4f, tall)
+        c.restore()
+        c.restore()
+    }
+
     /** Reads the next place's pictures ahead on another thread, so flying into it does not stutter. */
     private fun fetch(now: Stage) {
         if (fetched == now) return

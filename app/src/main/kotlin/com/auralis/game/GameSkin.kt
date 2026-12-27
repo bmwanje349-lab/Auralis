@@ -279,6 +279,9 @@ internal class SkinPainter(private val res: Resources) {
         }
     }
 
+    /** The Orrery's card on the theme page: its live space cannot be relied on for a single still frame. */
+    fun cover(c: Canvas, width: Float, height: Float) = voyage.cover(c, width, height)
+
     /** [song] and [length] are seconds into the round and its full length; only the Departures flight and the Orrery voyage follow them. */
     fun backdrop(c: Canvas, s: GameSkin, width: Float, height: Float, time: Float, beat: Float, song: Float = 0f, length: Float = 0f) {
         if (s == GameSkin.CLASSIC || width < 1f || height < 1f) return
@@ -725,14 +728,17 @@ internal class SkinPreview(context: Context, private val skin: GameSkin, private
             val h = height.toFloat()
             val painter = SkinPainter(res)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+            val orrery = skin == GameSkin.ORRERY
             if (skin == GameSkin.CLASSIC) canvas.drawColor(0xFF1C1230.toInt())
+            else if (orrery) painter.cover(canvas, w, h)
             else painter.backdrop(canvas, skin, w, h, TIME, BEAT)
-            val tw = w * 0.34f
-            val th = tw * 1.55f
+            // The Orrery's two tiles are small and to the sides, so its rocket shows between them.
+            val tw = if (orrery) minOf(w, h / 1.5f) * 0.2f else w * 0.34f
+            val th = tw * if (orrery) 1.4f else 1.55f
             val r = RectF()
             for (i in 0..1) {
-                val left = if (i == 0) w * 0.11f else w * 0.55f
-                val top = if (i == 0) h * 0.18f else h * 0.52f
+                val left = w * if (i == 0) { if (orrery) 0.07f else 0.11f } else { if (orrery) 0.73f else 0.55f }
+                val top = h * if (i == 0) { if (orrery) 0.3f else 0.18f } else { if (orrery) 0.58f else 0.52f }
                 r.set(left, top, left + tw, top + th)
                 if (skin == GameSkin.CLASSIC) {
                     fill.color = accent
