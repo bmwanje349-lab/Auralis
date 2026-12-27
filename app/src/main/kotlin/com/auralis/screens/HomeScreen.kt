@@ -1,5 +1,6 @@
 package com.auralis
 
+import android.graphics.drawable.BitmapDrawable
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
@@ -129,7 +130,12 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
             add(app.column {
                 add(app.text("MBS Player", 30f, if (Theme.painted) Theme.c.accent else Theme.c.text, 760))
             }, 0, WRAP, 1f)
-            add(app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }, dp(46), dp(46))
+            val gear = app.iconButton(R.drawable.ic_settings, "Settings", Theme.c.text, 46, 23) { app.openSettings() }
+            if (Theme.tape) {
+                gear.tint(0xFF17181C.toInt())
+                gear.pressable(metal(R.drawable.metal_steel), 10) { app.openSettings() }
+            }
+            add(gear, dp(46), dp(46))
         })
 
         if (!app.hasAudioPermission()) {
@@ -156,12 +162,13 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         body.add(hero(data), MATCH, WRAP, left = 20, right = 20, top = 16)
 
         val favourites = favouriteCount(data)
+        val tall = app.dp(if (Theme.tape) 128 else 112)
         body.add(app.row {
             val liked = tile(SmartList.FAVOURITES, "Favourites", songCount(favourites))
             favouritesLabel = liked.getChildAt(liked.childCount - 1) as TextView
-            add(liked, 0, app.dp(112), 1f, right = 5)
-            add(tile(SmartList.MOST_PLAYED, "Most played", "Your top songs"), 0, app.dp(112), 1f, left = 5, right = 5)
-            add(tile(SmartList.RECENTLY_ADDED, "Just added", "Newest first"), 0, app.dp(112), 1f, left = 5)
+            add(liked, 0, tall, 1f, right = 5)
+            add(tile(SmartList.MOST_PLAYED, "Most played", "Your top songs"), 0, tall, 1f, left = 5, right = 5)
+            add(tile(SmartList.RECENTLY_ADDED, "Just added", "Newest first"), 0, tall, 1f, left = 5)
         }, left = 20, right = 20, top = 10)
 
         recentBox = app.column().also {
@@ -264,7 +271,31 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         setOnClickListener { app.shuffle(data.tracks) }
     }
 
-    private fun tile(list: SmartList, title: String, detail: String): LinearLayout = app.column {
+    private fun metal(res: Int) = BitmapDrawable(app.resources, Art.get(app, res))
+
+    /** Cassette: the shortcut as a solid block of brushed metal, its mark and name stamped into the face. */
+    private fun metalTile(list: SmartList, title: String, detail: String): LinearLayout = app.column {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(8), dp(14), dp(8), dp(30))
+        val ink = 0xFF17181C.toInt()
+        val lip = 0xA0FFFFFF.toInt()
+        // A light copy just below the dark one reads as a cut into the metal.
+        add(FrameLayout(app).apply {
+            addView(app.icon(list.icon, lip).apply { translationY = app.dpf(1.2f) })
+            addView(app.icon(list.icon, ink))
+        }, dp(26), dp(26))
+        space()
+        add(app.text(title, 12.5f, ink, 780, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) })
+        add(app.text(detail, 10.5f, 0xFF2A2B30.toInt(), 700, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) }, WRAP, WRAP, top = 4)
+        val block = when (list) {
+            SmartList.FAVOURITES -> R.drawable.metal_copper
+            SmartList.MOST_PLAYED -> R.drawable.metal_brass
+            else -> R.drawable.metal_steel
+        }
+        pressable(metal(block), 14) { app.openSmartList(list) }
+    }
+
+    private fun tile(list: SmartList, title: String, detail: String): LinearLayout = if (Theme.tape) metalTile(list, title, detail) else app.column {
         setPadding(dp(13), dp(13), dp(10), dp(13))
         add(app.icon(list.icon, Color.WHITE), dp(24), dp(24))
         space()

@@ -200,17 +200,35 @@ private fun cassetteLabel() = Path().apply {
 
 private fun cassetteReel(c: Canvas, paint: Paint, x: Float, tape: Float, hub: Float, turn: Float) {
     val y = 336f
-    paint.shader = null
     paint.style = Paint.Style.FILL
-    paint.color = 0xFF35231A.toInt()
+    paint.color = Color.BLACK
+    // The wound tape: brown oxide, darker towards the hub, with the fine rings of its layers.
+    paint.shader = RadialGradient(x, y, tape.coerceAtLeast(1f), intArrayOf(0xFF1E120C.toInt(), 0xFF4A2F20.toInt(), 0xFF2A1A12.toInt()),
+        floatArrayOf(0.3f, 0.82f, 1f), Shader.TileMode.CLAMP)
     c.drawCircle(x, y, tape, paint)
-    paint.color = 0xFFF2EEE4.toInt()
+    paint.shader = null
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 1.4f
+    paint.color = 0x22FFD9B0
+    var ring = hub + 6f
+    while (ring < tape) { c.drawCircle(x, y, ring, paint); ring += 6f }
+    paint.style = Paint.Style.FILL
+    paint.color = Color.BLACK
+    // Two glints lying across the layers; they stay put while the reel turns.
+    paint.shader = SweepGradient(x, y, intArrayOf(0, 0x40FFDFC0, 0, 0, 0x28FFDFC0, 0, 0), floatArrayOf(0f, 0.1f, 0.2f, 0.5f, 0.6f, 0.7f, 1f))
+    c.drawCircle(x, y, tape, paint)
+    // The moulded hub.
+    paint.shader = RadialGradient(x - hub * 0.35f, y - hub * 0.45f, hub * 1.7f,
+        intArrayOf(Color.WHITE, 0xFFD9D4C8.toInt(), 0xFF7F7A70.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
     c.drawCircle(x, y, hub, paint)
-    paint.color = 0xFF141212.toInt()
-    c.drawCircle(x, y, hub * 0.59f, paint)
+    paint.shader = null
+    paint.color = 0xFF0C0B0B.toInt()
+    c.drawCircle(x, y, hub * 0.6f, paint)
     c.save(); c.rotate(turn, x, y)
-    paint.color = 0xFFF2EEE4.toInt()
-    for (i in 0 until 6) { c.drawRect(x - hub * 0.09f, y - hub * 0.63f, x + hub * 0.09f, y - hub * 0.37f, paint); c.rotate(60f, x, y) }
+    paint.color = 0xFFE4DFD3.toInt()
+    for (i in 0 until 6) { c.drawRoundRect(x - hub * 0.09f, y - hub * 0.63f, x + hub * 0.09f, y - hub * 0.36f, 3f, 3f, paint); c.rotate(60f, x, y) }
+    paint.color = 0xFF6D685F.toInt()
+    c.drawCircle(x, y - hub * 0.8f, hub * 0.07f, paint)
     c.restore()
 }
 
@@ -235,6 +253,7 @@ internal class CassetteView(context: Context) : ThemedCover(context) {
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val face = runCatching { Typeface.createFromAsset(context.assets, "fonts/barlow.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
     private val label = cassetteLabel()
+    private val gloss = Art.get(context, R.drawable.cassette_gloss)
     private var angle = 0f
     private var k = 1f
     private var left = 0f
@@ -284,7 +303,9 @@ internal class CassetteView(context: Context) : ThemedCover(context) {
         fill(0xFFE8B562.toInt()); canvas.drawRect(52f, 495f, 948f, 500f, paint)
         canvas.restore()
         line(0xFF141212.toInt(), 10f); rect.set(197f, 233f, 803f, 440f); canvas.drawRoundRect(rect, 103f, 103f, paint)
-        line(0x55F2E8D2, 3f); rect.set(52f, 46f, 948f, 500f); canvas.drawRoundRect(rect, 22f, 22f, paint)
+        // Paper grain, worn edges and the shine of the plastic, over the print.
+        paint.shader = null; paint.style = Paint.Style.FILL; paint.color = Color.WHITE
+        rect.set(0f, 0f, 1000f, 640f); canvas.drawBitmap(gloss, null, rect, paint)
 
         fill(0xFFF0E6D0.toInt()); canvas.drawCircle(112f, 112f, 40f, paint)
         ink.typeface = face; ink.clearShadowLayer()
@@ -306,6 +327,7 @@ internal class PlayingCassette(context: Context, private val art: ImageView) : V
     private val shell = Art.get(context, R.drawable.cassette_shell)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val label = cassetteLabel()
+    private val gloss = Art.get(context, R.drawable.cassette_gloss)
     private val clip = Path()
     private val box = RectF()
     private var angle = 0f
@@ -344,10 +366,8 @@ internal class PlayingCassette(context: Context, private val art: ImageView) : V
             canvas.drawRect(box, paint)
         }
         canvas.restore()
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 14f
-        paint.color = 0xFF141212.toInt()
-        box.set(197f, 233f, 803f, 440f); canvas.drawRoundRect(box, 103f, 103f, paint)
+        paint.color = Color.WHITE
+        box.set(0f, 0f, 1000f, 640f); canvas.drawBitmap(gloss, null, box, paint)
         canvas.restore()
 
         if (!isShown) return
