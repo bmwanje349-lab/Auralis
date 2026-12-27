@@ -24,8 +24,10 @@ internal class MetalPlate(context: Context, private val radius: Float, chosen: B
 
     override fun draw(canvas: Canvas) {
         rect.set(bounds)
-        move.setScale(rect.width() / face.width, rect.height() / face.height)
-        move.postTranslate(rect.left, rect.top)
+        // One scale both ways, cropped to fit, so the brushing is never stretched.
+        val scale = maxOf(rect.width() / face.width, rect.height() / face.height)
+        move.setScale(scale, scale)
+        move.postTranslate(rect.centerX() - face.width * scale / 2, rect.centerY() - face.height * scale / 2)
         shader.setLocalMatrix(move)
         paint.shader = shader
         paint.style = Paint.Style.FILL

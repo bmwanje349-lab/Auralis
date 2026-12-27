@@ -238,7 +238,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         val covers = data.tracks.distinctBy { it.albumId }.let { list ->
             if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
         }
-        addView(View(app).apply { background = if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
+        addView(View(app).apply { background = if (Theme.tape) context.pillFill(true, 37) else if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music, on a layer of its own under the words.
         val deck = FrameLayout(app)
@@ -255,13 +255,13 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         addView(deck, FrameLayout.LayoutParams(MATCH, MATCH))
         addView(app.column {
             setPadding(dp(20), dp(18), dp(20), dp(18))
-            add(app.text("Shuffle my music", 20f, Color.WHITE, 780, 2), dp(160), WRAP)
-            add(app.text(songCount(data.tracks.size), 13f, Color.argb(215, 255, 255, 255), 600, 1), top = 6)
+            add(app.text("Shuffle my music", 20f, pillInk(Color.WHITE), 780, 2), dp(160), WRAP)
+            add(app.text(songCount(data.tracks.size), 13f, pillInk(Color.argb(215, 255, 255, 255)), 600, 1), top = 6)
             space()
             add(app.row {
                 setPadding(dp(14), dp(6), dp(18), dp(6))
                 minimumHeight = dp(42)
-                background = if (Theme.tape) context.pillFill(true, 21) else context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
+                background = if (Theme.tape) context.pillFill(false, 21) else context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
                 add(app.icon(R.drawable.ic_play, pillInk(Theme.c.accent)), dp(18), dp(18), right = 7)
                 add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
             }, WRAP, WRAP)
