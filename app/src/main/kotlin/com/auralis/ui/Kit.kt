@@ -95,6 +95,7 @@ internal object Theme {
         aurum = Prefs(context).style == 1
         tape = Prefs(context).style == 2
         aurora = Prefs(context).style == 3
+        TapeReel.use(context, tape)
         c = if (aurora) north else if (tape) deck else if (aurum) gold else palette(resolved(context), Prefs(context).accent)
         if (regularFace == null) {
             regularFace = face(context, 470)

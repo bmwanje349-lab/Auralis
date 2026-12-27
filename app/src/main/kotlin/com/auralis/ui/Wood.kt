@@ -9,9 +9,14 @@ import android.util.LruCache
 import android.widget.ImageView
 import android.widget.TextView
 
-/** Sets an icon: carved from wood in Aurum, the flat glyph everywhere else. */
+/** Sets an icon: carved from wood in Aurum, machined from metal in Cassette, the flat glyph elsewhere. */
 internal fun ImageView.glyph(res: Int) {
-    if (Theme.aurum && res != R.drawable.ic_crown_gold) setImageDrawable(WoodIcon(context, res)) else setImageResource(res)
+    when {
+        res == R.drawable.ic_crown_gold -> setImageResource(res)
+        Theme.aurum -> setImageDrawable(WoodIcon(context, res))
+        Theme.tape -> setImageDrawable(MetalIcon(context, res))
+        else -> setImageResource(res)
+    }
 }
 
 /**
