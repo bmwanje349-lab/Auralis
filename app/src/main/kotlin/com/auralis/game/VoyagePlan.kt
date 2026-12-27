@@ -61,7 +61,19 @@ internal class VoyagePlan(val length: Float) {
         val w = Stage.WORMHOLE
         val rush = if (t > start(w) - 1f) ease(part(t, start(w) - 1f, start(w) + span(w) * 0.5f)) *
             (1f - ease(part(t, start(w) + span(w) * 0.6f, start(w) + span(w) + 1f))) else 0f
-        return go * (1f + 4f * rush) * (1f - ease(part(t, descent - 1f, descent + (stop - descent) * 0.6f)))
+        return go * (1f + 4f * rush + surge(t)) * (1f - ease(part(t, descent - 1f, descent + (stop - descent) * 0.6f)))
+    }
+
+    /** A burst of speed as the rocket crosses into each new place, gentler when a short song packs them close. */
+    private fun surge(t: Float): Float {
+        var most = 0f
+        for (s in Stage.values()) {
+            if (s == Stage.EARTH) continue
+            val wide = min(1.8f, span(s) * 0.8f)
+            val x = (t - start(s) + wide / 2f) / wide
+            if (x > 0f && x < 1f) most = max(most, sin(x * PI.toFloat()).pow(2) * 2.4f * min(1f, span(s) / 3f))
+        }
+        return most
     }
 
     /** Distance flown, in seconds of cruising. */

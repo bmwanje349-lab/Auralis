@@ -21,6 +21,10 @@ internal class VoyagePainter(private val res: Resources) {
     private var h = 0f
     private var sample = 1
     private var fetched: Stage? = null
+    /** How solid the place being drawn is, and whether it is drawn in depth (so nothing may be skipped as off screen). */
+    private var veil = 1f
+    private var deep = false
+    private var puffs: Array<Bitmap>? = null
 
     private fun frac(v: Float) = v - floor(v)
     private fun hash(i: Int) = frac(sin(i * 127.1f) * 43758.547f)
@@ -36,7 +40,8 @@ internal class VoyagePainter(private val res: Resources) {
 
     private fun line(color: Int, width: Float) = fill(color).apply { style = Style.STROKE; strokeWidth = width; strokeCap = Paint.Cap.ROUND }
 
-    private fun glow(c: Canvas, color: Int, x: Float, y: Float, r: Float, a: Int) {
+    private fun glow(c: Canvas, color: Int, x: Float, y: Float, r: Float, strength: Int) {
+        val a = (strength * veil).toInt()
         if (a <= 0 || r <= 0f) return
         val g = glows.getOrPut(color) {
             Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
@@ -57,11 +62,12 @@ internal class VoyagePainter(private val res: Resources) {
 
     /** A picture centred on ([x], [y]), [wide] across, turned by [turn] degrees. */
     private fun image(c: Canvas, id: Int, x: Float, y: Float, wide: Float, tall: Float, alpha: Int = 255, turn: Float = 0f, light: Boolean = false) {
-        if (alpha <= 0) return
+        val solid = (alpha * veil).toInt()
+        if (solid <= 0) return
         val reach = if (turn == 0f) 0f else max(wide, tall) * 0.25f
-        if (y - tall / 2f - reach >= h || y + tall / 2f + reach <= 0f || x - wide / 2f - reach >= w || x + wide / 2f + reach <= 0f) return
+        if (!deep && (y - tall / 2f - reach >= h || y + tall / 2f + reach <= 0f || x - wide / 2f - reach >= w || x + wide / 2f + reach <= 0f)) return
         if (turn != 0f) { c.save(); c.rotate(turn, x, y) }
-        fill(-1).alpha = alpha.coerceAtMost(255)
+        fill(-1).alpha = solid.coerceAtMost(255)
         if (light) p.xfermode = add
         box.set(x - wide / 2f, y - tall / 2f, x + wide / 2f, y + tall / 2f)
         c.drawBitmap(picture(id), null, box, p)
@@ -74,7 +80,7 @@ internal class VoyagePainter(private val res: Resources) {
      * there is time to take it in.
      */
     private fun fall(q: Float, half: Float): Float {
-        val s = q + 0.75f * sin(q * 6.2832f) / 6.2832f
+        val s = q + 0.3f * sin(q * 6.2832f) / 6.2832f
         return lerp(-half, h + half, s)
     }
 
@@ -101,23 +107,32 @@ internal class VoyagePainter(private val res: Resources) {
         c.clipRect(0f, 0f, w, h)
         c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
         stars(c, gone, time)
+        air(c, t)
+        rush(c, gone, plan.speed(t))
         for (s in Stage.values()) {
             val q = plan.passing(s, t)
-            if (showing(q)) scene(c, s, q, time, beat)
+            if (!showing(q)) continue
+            when (s) {
+                Stage.NEBULA -> nebula(c, q, time, beat, gone)
+                Stage.EARTH, Stage.COMET, Stage.BELT, Stage.WORMHOLE -> scene(c, s, q, time, beat)
+                else -> inDepth(c, q) { scene(c, s, q, time, beat) }
+            }
         }
         if (t < plan.cruise + 4f) homeward(c, t, lift)
         if (t > plan.descent - 2f) newWorld(c, t, time, land)
-        streaks(c, gone, plan.speed(t))
         ship(c, t, time, beat, lift, land)
         if (t < plan.cruise) pad(c, t, time, lift, true)
         for (s in Stage.values()) if (s == Stage.BELT) {
             val q = plan.passing(s, t)
             if (showing(q)) rocks(c, q, time, true)
         }
+        val cloud = plan.passing(Stage.NEBULA, t)
+        if (showing(cloud)) wisps(c, cloud, gone, 4, 1.7f, 70)
         wormholeFlash(c, t)
         fill(-1).shader = RadialGradient(w / 2f, h * 0.45f, h * 0.72f, intArrayOf(0, 0, 0x99000008.toInt()),
             floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, p)
+        arrival(c, t)
         caption(c, t)
         c.restore()
     }
@@ -152,7 +167,7 @@ internal class VoyagePainter(private val res: Resources) {
         for (layer in 0..1) {
             val wide = w * (1f + layer * 0.7f)
             val tall = wide * 2f
-            var y = frac(gone * (0.012f + layer * 0.022f) * h / tall + layer * 0.37f) * tall - tall
+            var y = frac(gone * (0.035f + layer * 0.07f) * h / tall + layer * 0.37f) * tall - tall
             while (y < h) {
                 image(c, R.drawable.voyage_stars, w / 2f, y + tall / 2f, wide, tall + 1f, if (layer == 0) 255 else 170)
                 y += tall
@@ -167,16 +182,139 @@ internal class VoyagePainter(private val res: Resources) {
         }
     }
 
-    private fun streaks(c: Canvas, gone: Float, speed: Float) {
-        if (speed <= 0.05f) return
+    /** Stars at every depth, spreading out from far ahead: the near ones tear past, the far ones crawl. */
+    private fun rush(c: Canvas, gone: Float, speed: Float) {
         val fast = (speed - 1f).coerceAtLeast(0f)
-        for (i in 0 until 34) {
-            val near = hash(i + 900)
-            val y = frac(hash(i + 910) + gone * (0.12f + near * 0.3f)) * h * 1.2f - h * 0.1f
-            val x = hash(i + 920) * w
-            val long = h * (0.006f + near * 0.012f) * speed * (1f + fast)
-            c.drawLine(x, y - long, x, y, line(tint(rgb(0xCFE4FF), (speed.coerceAtMost(1f) * (30 + near * 60) + fast * 40).toInt()), w * (0.001f + near * 0.002f)))
+        for (i in 0 until 110) {
+            val near = hash(i + 900).let { it * it }
+            val f = frac(hash(i + 910) + gone * (0.05f + near * 0.3f))
+            val side = hash(i + 920) - 0.5f
+            val x = w / 2f + side * w * (0.55f + f * (0.6f + near))
+            val y = f * h * 1.15f - h * 0.08f
+            val long = h * near * f * (0.01f * speed + 0.035f * fast)
+            val a = ((40 + near * 180) * ease(f * 4f)).toInt()
+            c.drawLine(x - side * long * 0.35f, y - long, x, y,
+                line(tint(rgb(if (i % 5 == 0) 0xFFE2BA else 0xCFE4FF), a), w * (0.0012f + near * 0.0034f)))
         }
+    }
+
+    /** The colour of the space each place sits in; it washes over to the next as the rocket crosses. */
+    private fun hue(s: Stage) = rgb(when (s) {
+        Stage.EARTH -> 0x123A78; Stage.MOON -> 0x2A2F45; Stage.MARS -> 0x6E2410; Stage.BELT -> 0x3E2E1E
+        Stage.JUPITER -> 0x5E3A1C; Stage.SATURN -> 0x4E4420; Stage.COMET -> 0x0E5058; Stage.NEBULA -> 0x4A1460
+        Stage.SUPERNOVA -> 0x6A1848; Stage.BLACKHOLE -> 0x3A1402; Stage.WORMHOLE -> 0x102A90
+    })
+
+    private fun air(c: Canvas, t: Float) {
+        val now = plan.stage(t)
+        val before = Stage.values()[max(0, now.ordinal - 1)]
+        val k = ease((t - plan.start(now) + 0.6f) / 1.8f)
+        val from = hue(before); val to = hue(now)
+        val color = Color.rgb(
+            lerp(Color.red(from).toFloat(), Color.red(to).toFloat(), k).toInt(),
+            lerp(Color.green(from).toFloat(), Color.green(to).toFloat(), k).toInt(),
+            lerp(Color.blue(from).toFloat(), Color.blue(to).toFloat(), k).toInt())
+        fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(tint(color, 150), tint(color, 55), tint(color, 10)),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, p)
+    }
+
+    /** Draws a place coming out of the distance: tiny far ahead, full size alongside, then sweeping past. */
+    private inline fun inDepth(c: Canvas, q: Float, draw: () -> Unit) {
+        val k = if (q < 0.5f) lerp(0.1f, 1f, ease(q * 2f)) else 1f + (q - 0.5f) * (q - 0.5f) * 4f
+        veil = ease(q * 7f)
+        deep = true
+        c.save()
+        c.scale(k, k, w / 2f, h * 0.14f)
+        draw()
+        c.restore()
+        deep = false
+        veil = 1f
+    }
+
+    /** Soft ragged clouds, made once. */
+    private fun clouds(): Array<Bitmap> = puffs ?: Array(3) { n ->
+        val color = rgb(longArrayOf(0x2FC6C0, 0xC4488E, 0xE89A5C)[n])
+        Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).also { b ->
+            val on = Canvas(b)
+            val soft = Paint(Paint.ANTI_ALIAS_FLAG)
+            for (i in 0 until 46) {
+                val a = hash(n * 97 + i) * 6.2832f
+                val d = hash(n * 97 + i + 50) * 46f
+                val x = 80f + cos(a) * d; val y = 80f + sin(a) * d * 0.75f
+                val r = 10f + hash(n * 97 + i + 100) * 22f
+                soft.shader = RadialGradient(x, y, r, tint(color, 46), tint(color, 0), Shader.TileMode.CLAMP)
+                on.drawCircle(x, y, r, soft)
+            }
+        }
+    }.also { puffs = it }
+
+    /** Banks of cloud rushing out of the distance and past the ship. */
+    private fun wisps(c: Canvas, q: Float, gone: Float, count: Int, size: Float, strength: Int) {
+        val banks = clouds()
+        val here = ease(q * 4f) * ease((1f - q) * 4f)
+        for (i in 0 until count) {
+            val seed = i + count * 31
+            val f = frac(hash(seed + 500) + gone * 0.13f)
+            val side = (if (i % 2 == 0) 1f else -1f) * (0.15f + hash(seed + 501) * 0.6f)
+            val x = w / 2f + side * w * (0.2f + f * f * 1.3f)
+            val y = h * 0.14f + f * f * h
+            val r = w * (0.08f + f * f * 0.85f) * size
+            fill(-1).alpha = (strength * here * sin(f * 3.1416f)).toInt().coerceIn(0, 255)
+            box.set(x - r, y - r, x + r, y + r)
+            c.drawBitmap(banks[i % 3], null, box, p)
+        }
+    }
+
+    /** Flying into the nebula: it opens up from ahead until it is all around, with lightning deep inside. */
+    private fun nebula(c: Canvas, q: Float, time: Float, beat: Float, gone: Float) {
+        val here = ease(q * 3.5f) * ease((1f - q) * 3.5f)
+        val zoom = 0.35f + 0.75f * ease(q * 2.5f) + q * q * 0.9f
+        val tall = max(h, w * 16f / 9f) * 1.15f
+        c.save()
+        c.scale(zoom, zoom, w / 2f, h * 0.3f)
+        deep = true
+        image(c, R.drawable.voyage_nebula, w / 2f, h * 0.45f, tall * 9f / 16f, tall, (235 * here).toInt())
+        deep = false
+        c.restore()
+        wisps(c, q, gone, 16, 1f, 200)
+        val strike = (time / 1.7f).toInt()
+        val since = time / 1.7f - strike
+        val flash = max(beat * 0.7f, if (since < 0.25f) 1f - since * 4f else 0f)
+        glow(c, rgb(0xE6D4FF), w * (0.15f + hash(strike + 40) * 0.7f), h * (0.1f + hash(strike + 41) * 0.4f),
+            w * 0.55f, (170 * flash * here).toInt())
+        // Young stars lighting up as they come near.
+        for (i in 0 until 22) {
+            val f = frac(hash(i + 130) + gone * 0.17f)
+            val x = w / 2f + (hash(i + 131) - 0.5f) * w * (0.3f + f * f * 2f)
+            glow(c, rgb(0xFFF0D0), x, h * 0.14f + f * f * h, w * (0.006f + f * f * 0.05f), (240 * here * sin(f * 3.1416f)).toInt())
+        }
+    }
+
+    /** The name of each new place, large for a moment as the rocket enters it. */
+    private fun arrival(c: Canvas, t: Float) {
+        if (t < plan.cruise || t >= plan.descent) return
+        val s = plan.stage(t)
+        if (s == Stage.EARTH) return
+        val long = min(2.4f, plan.span(s) * 0.85f)
+        val x = (t - plan.start(s)) / long
+        if (x < 0f || x > 1f) return
+        val a = ease(x * 5f) * ease((1f - x) * 3f)
+        val y = h * 0.27f
+        p.shader = null
+        fill(tint(Color.WHITE, (a * 255).toInt()))
+        p.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        p.textAlign = Paint.Align.CENTER
+        p.letterSpacing = 0.16f - 0.08f * ease(x * 2f)
+        p.textSize = w * 0.075f
+        val wide = p.measureText(s.caption)
+        if (wide > w * 0.9f) p.textSize *= w * 0.9f / wide
+        p.setShadowLayer(w * 0.03f, 0f, 0f, tint(Color.BLACK, (a * 230).toInt()))
+        c.drawText(s.caption, w / 2f, y, p)
+        p.clearShadowLayer()
+        p.letterSpacing = 0f
+        val half = w * 0.36f * ease(x * 3f)
+        c.drawLine(w / 2f - half, y + w * 0.035f, w / 2f + half, y + w * 0.035f, line(tint(rgb(0x8FE3FF), (a * 220).toInt()), w * 0.004f))
     }
 
     // The wonders ----------------------------------------------------------------------
@@ -252,19 +390,7 @@ internal class VoyagePainter(private val res: Resources) {
                 }
                 glow(c, rgb(0xCFFFF8), hx, hy, w * (0.22f + beat * 0.06f), fade(q) * 2 / 3)
             }
-            Stage.NEBULA -> {
-                val wide = w * 1.25f
-                val tall = wide * 16f / 9f
-                val y = fall(q, tall / 2f)
-                glow(c, rgb(0x14707A), w * 0.3f, y - tall * 0.2f, w * 1.1f, fade(q) / 2)
-                glow(c, rgb(0x8A2A68), w * 0.8f, y + tall * 0.1f, w * 0.9f, fade(q) / 2)
-                image(c, R.drawable.voyage_nebula, w * 0.5f, y, wide, tall, fade(q))
-                for (i in 0 until 18) {
-                    val tw = max(0f, sin(time * 2f + i * 2.3f))
-                    glow(c, rgb(0xFFF0D0), hash(i + 130) * w, y + (hash(i + 131) - 0.6f) * tall * 0.8f,
-                        w * 0.035f * tw, (tw * fade(q)).toInt())
-                }
-            }
+            Stage.NEBULA -> {} // Flown through, not passed: see [nebula].
             Stage.SUPERNOVA -> {
                 val wide = w * lerp(0.7f, 2.1f, q)
                 val x = w * 0.5f
@@ -338,8 +464,11 @@ internal class VoyagePainter(private val res: Resources) {
             val from = if (front) 0.25f + i * 0.23f else hash(seed + 1) * 1.1f - 0.05f
             val y = h * 0.5f + (q - from) * h * (if (front) 2.2f else 1.25f) * pace
             if (y < -size || y > h + size) continue
-            val x = if (front) w * (if (i % 2 == 0) 0.02f else 0.98f) else w * (hash(seed + 2) * 1.2f - 0.1f)
-            image(c, ROCKS[seed % 4], x, y, size, size, if (front) 255 else (140 + near * 115).toInt(), time * (hash(seed + 3) - 0.5f) * 50f + seed * 40f)
+            val down = (y / h).coerceIn(0f, 1.3f)
+            val x = if (front) w * (if (i % 2 == 0) 0.02f else 0.98f)
+                else w / 2f + w * (hash(seed + 2) * 1.2f - 0.6f) * (0.45f + down * 0.9f)
+            val grown = if (front) size else size * (0.3f + down * 1.2f)
+            image(c, ROCKS[seed % 4], x, y, grown, grown, if (front) 255 else (140 + near * 115).toInt(), time * (hash(seed + 3) - 0.5f) * 50f + seed * 40f)
         }
     }
 
