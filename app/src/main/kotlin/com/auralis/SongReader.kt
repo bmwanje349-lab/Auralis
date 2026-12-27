@@ -15,9 +15,11 @@ internal class SongReader(val uri: Uri) {
     /** Held by whoever is reading and decoding, so two sessions never use them at once. */
     val inUse = Semaphore(1)
     private val holders = AtomicInteger(1)
+    /** The file is being opened right now, which on a long mix takes a while. */
+    @Volatile var opening = false
     var extractor: MediaExtractor? = null
     var format: MediaFormat? = null
-    var replayGain: ReplayGainTags? = null
+    @Volatile var replayGain: ReplayGainTags? = null
     var codec: MediaCodec? = null
     /** The decoder has put out sound, so it can be emptied and used again. */
     var warm = false

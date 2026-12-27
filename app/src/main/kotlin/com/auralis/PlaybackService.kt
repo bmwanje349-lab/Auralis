@@ -899,6 +899,11 @@ class PlaybackService : Service() {
 
     /** Opens the file and picks its sound track. On a long mix this reads a big index, so it takes a while. */
     private fun openFile(reader: SongReader) {
+        reader.opening = true
+        try { readFile(reader) } finally { reader.opening = false }
+    }
+
+    private fun readFile(reader: SongReader) {
         val opened = MediaExtractor()
         reader.extractor = opened
         opened.setDataSource(this, reader.uri, null)
@@ -913,49 +918,83 @@ class PlaybackService : Service() {
         }
     }
 
-    // The song before the current one, opened ahead of time so Previous does not wait for a long file to be read.
+    // Songs opened ahead of time, so a long file is not read while the listener waits: the one before the current
+    // one for Previous, and with Repeat One the one after it too (the next-song preload then holds the same song).
     private val spareLock = Any()
-    private var spare: SongReader? = null
-    private var spareUri: Uri? = null
+    private val spares = HashMap<Uri, SongReader>()
 
     private fun warmPrevious(active: PlaybackSession) {
         if (active.framesConsumed < active.sampleRate.toLong() * EARLY_PRELOAD_AFTER_MS / 1000L) return
-        val uri = synchronized(queueLock) {
-            queue.getOrNull(if (queueIndex > 0) queueIndex - 1 else queue.lastIndex)?.uri
-        } ?: return
-        if (uri == active.entry.uri) return
-        synchronized(spareLock) {
-            if (spareUri == uri) return
-            spare?.drop()
-            spare = null
-            spareUri = uri
+        var previous: Uri? = null
+        var next: Uri? = null
+        synchronized(queueLock) {
+            previous = queue.getOrNull(if (queueIndex > 0) queueIndex - 1 else queue.lastIndex)?.uri
+            if (repeatMode == REPEAT_ONE) next = queue.getOrNull(if (queueIndex + 1 < queue.size) queueIndex + 1 else 0)?.uri
         }
+        if (previous == active.entry.uri) previous = null
+        if (next == active.entry.uri) next = null
+        synchronized(spareLock) {
+            val stale = spares.keys.filter { it != previous && it != next }
+            stale.forEach { spares.remove(it)?.drop() }
+            previous?.let { warm(it) }
+            next?.let { warm(it) }
+        }
+    }
+
+    /** Called with [spareLock] held. The reader can be taken while it is still opening. */
+    private fun warm(uri: Uri) {
+        if (uri in spares) return
+        val reader = SongReader(uri)
+        reader.inUse.tryAcquire()
+        reader.opening = true
+        spares[uri] = reader
+        // The thread's own hold, so the file is never closed while it is still being read.
+        reader.share()
         Thread({
-            val reader = SongReader(uri)
-            val ready = runCatching {
-                openFile(reader)
-                reader.replayGain = ReplayGainReader.read(this, uri) ?: ReplayGainTags()
-            }.isSuccess && reader.format != null
-            synchronized(spareLock) {
-                if (ready && spareUri == uri && spare == null) spare = reader else reader.drop()
+            try {
+                // A file that fails here is opened afresh, and reported, by whoever takes it.
+                runCatching {
+                    openFile(reader)
+                    reader.replayGain = ReplayGainReader.read(this, uri) ?: ReplayGainTags()
+                }
+            } finally {
+                reader.opening = false
+                reader.inUse.release()
+                reader.drop()
             }
         }, "Auralis-warm").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
-    private fun takeSpare(uri: Uri): SongReader? = synchronized(spareLock) {
-        val ready = spare?.takeIf { it.uri == uri } ?: return@synchronized null
-        spare = null
-        spareUri = null
-        ready
+    private fun takeSpare(uri: Uri): SongReader? = synchronized(spareLock) { spares.remove(uri) }
+
+    private fun dropSpares() = synchronized(spareLock) {
+        spares.values.forEach { it.drop() }
+        spares.clear()
     }
 
     private fun prepareAndStart(s: PlaybackSession, forPreload: Boolean = false) {
         var holding = false
+        val begun = SystemClock.elapsedRealtime()
+        var last = begun
+        val steps = StringBuilder()
+        fun timed(step: String) {
+            val now = SystemClock.elapsedRealtime()
+            steps.append(' ').append(step).append('=').append(now - last).append("ms")
+            last = now
+        }
         try {
             var reader = s.reader
             if (reader != null) {
                 // Handed over by a seek: the session before lets go of it within a few milliseconds.
-                holding = reader.inUse.tryAcquire(READER_WAIT_MS, TimeUnit.MILLISECONDS)
+                // While the file is still being opened the wait is as long as that takes: opening it a second
+                // time would be slower. Once it is open, whoever holds it lets go quickly.
+                var waited = 0L
+                while (!holding && stillWanted(s, forPreload) && waited < READER_WAIT_MS) {
+                    val opening = reader.opening
+                    holding = reader.inUse.tryAcquire(READER_STEP_MS, TimeUnit.MILLISECONDS)
+                    if (!opening) waited += READER_STEP_MS
+                }
+                if (!stillWanted(s, forPreload)) throw IOException("Playback request was superseded")
                 if (!holding || reader.broken || reader.extractor == null || reader.format == null) {
                     if (holding) reader.inUse.release()
                     holding = false
@@ -965,12 +1004,15 @@ class PlaybackService : Service() {
                 }
             }
             val reused = reader != null
+            if (reused) timed("wait")
             if (reader == null) {
+                if (!stillWanted(s, forPreload)) throw IOException("Playback request was superseded")
                 reader = SongReader(s.uri)
                 reader.inUse.acquire()
                 holding = true
                 s.reader = reader
                 openFile(reader)
+                timed("open")
             }
             val song = checkNotNull(reader)
             val extractor = song.extractor ?: throw IOException("The selected file could not be opened")
@@ -992,6 +1034,7 @@ class PlaybackService : Service() {
             // their rate, some leave it out), so the output is set up from the first decoded sound.
             val start = probeDecoder(s, codec, extractor, format)
             song.warm = true
+            timed("decoder")
             // Seeks that follow each other quickly replace the song before it has opened; the song they replace
             // holds the file until it lets go, so it lets go as early as it can.
             if (!stillWanted(s, forPreload)) throw IOException("Playback request was superseded")
@@ -1008,17 +1051,21 @@ class PlaybackService : Service() {
             }
             s.audioTrack = track
             s.sampleRate = sampleRate
+            timed("output")
             if (!stillWanted(s, forPreload)) {
                 try { track?.release() } catch (_: Throwable) { }
                 throw IOException("Playback request was superseded")
             }
 
-            val replayGainTags = song.replayGain
-                ?: (ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()).also { song.replayGain = it }
+            // With levelling off the tags change nothing that is heard, so they are read after the sound has started.
+            val knownTags = song.replayGain
+                ?: if (sound.levelling != 0) (ReplayGainReader.read(this, s.uri) ?: ReplayGainTags()).also { song.replayGain = it }
+                else null
+            timed("tags")
             val nativeEngine = NativeAudioEngine(sampleRate)
             s.engine = nativeEngine
             synchronized(configLock) {
-                nativeEngine.setReplayGainMetadata(replayGainTags)
+                knownTags?.let { nativeEngine.setReplayGainMetadata(it) }
                 soundApplier.apply(nativeEngine, sound, SoundPart.ALL, EffectsPass.open(this@PlaybackService, PaidEffect.BASS), EffectsPass.open(this@PlaybackService, PaidEffect.WIDE))
             }
 
@@ -1068,6 +1115,10 @@ class PlaybackService : Service() {
                     updateNotification()
                 }
             }
+            timed("start")
+            android.util.Log.i("AuralisOpen", "${if (forPreload) "next" else "play"} total=" +
+                "${SystemClock.elapsedRealtime() - begun}ms$steps length=${s.durationMs / 1000}s mime=$mime")
+            if (knownTags == null) readTagsLater(s.uri, song, nativeEngine)
         } catch (t: Throwable) {
             s.running.set(false)
             s.reader?.let {
@@ -1108,6 +1159,21 @@ class PlaybackService : Service() {
                 Handler(Looper.getMainLooper()).post { startQueueEntry(target, 0L, shouldPlay) }
             }
             scheduleSessionCleanup(s)
+        }
+    }
+
+    private val tagExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Auralis-tags").apply { isDaemon = true }
+    }
+
+    /** So that switching levelling on during the song still finds its tags. A closed engine ignores them. */
+    private fun readTagsLater(uri: Uri, song: SongReader, engine: NativeAudioEngine) {
+        runCatching {
+            tagExecutor.execute {
+                val tags = ReplayGainReader.read(this, uri) ?: ReplayGainTags()
+                song.replayGain = tags
+                synchronized(configLock) { engine.setReplayGainMetadata(tags) }
+            }
         }
     }
 
@@ -1991,7 +2057,7 @@ class PlaybackService : Service() {
         val reader = if (keepReader) session?.reader?.takeIf { it.uri == entry.uri && !it.broken }?.share() else null
         // A song already made ready as the next one keeps its open file, even when it has to start on a new output.
         val ready = if (reader != null) null else synchronized(sessionLock) {
-            preloadedSession?.takeIf { it.entry.uri == entry.uri && it.running.get() }?.reader?.takeIf { !it.broken }?.share()
+            preloadedSession?.takeIf { it.entry.uri == entry.uri }?.reader?.takeIf { !it.broken }?.share()
         }
         stopCurrent(changingSong = true)
         heldPositionMs = 0L
@@ -2081,15 +2147,17 @@ class PlaybackService : Service() {
             return
         }
         val existing = preloadedSession
-        if (existing != null && existing.entry.uri == entry.uri && existing.running.get()) {
-            if (session?.sampleRate == existing.sampleRate) {
-                manualIncoming = existing
-                pendingManualTarget = index
-                pendingManualDurationMs = crossfadeMs
-            } else {
+        // Already being made ready, finished or not: wait for it. Opening it again would throw away the work done
+        // so far, and a long mix takes a while. Its rate is only known once it runs; the output thread checks again.
+        if (existing != null && existing.entry.uri == entry.uri) {
+            if (existing.running.get() && session?.sampleRate != existing.sampleRate) {
                 startQueueEntry(index, 0L, autoPlay)
                 return
             }
+            synchronized(queueLock) { preloadedQueueIndex = index }
+            manualIncoming = existing
+            pendingManualDurationMs = crossfadeMs
+            pendingManualTarget = index
             announceSkip()
             return
         }
@@ -2512,11 +2580,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        synchronized(spareLock) {
-            spare?.drop()
-            spare = null
-            spareUri = null
-        }
+        dropSpares()
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         MetaEngine.removeListener(coverFound)
         if (noisyReceiverRegistered) {
@@ -2538,6 +2602,7 @@ class PlaybackService : Service() {
         cleanupExecutor.shutdown()
         artExecutor.shutdown()
         persistExecutor.shutdown()
+        tagExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -2583,6 +2648,7 @@ class PlaybackService : Service() {
         private const val LISTEN_STEP_MS = 500L
         private const val DRAIN_STALL_MS = 150L
         private const val READER_WAIT_MS = 1_500L
+        private const val READER_STEP_MS = 50L
         const val REPEAT_OFF = 0
         const val REPEAT_ALL = 1
         const val REPEAT_ONE = 2
