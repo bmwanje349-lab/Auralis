@@ -20,6 +20,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
@@ -158,7 +159,36 @@ internal class PlaceholderCover(private val seed: String) : Drawable() {
     }
     private fun inks() = INKS[(seed.hashCode() and 0x7FFFFFFF) % INKS.size]
 
+    /** Cassette only: the reel turns while its song plays. */
+    var spinning = false
+        set(v) { if (field != v) { field = v; invalidateSelf() } }
+    private val next = Runnable { invalidateSelf() }
+
+    private fun drawReel(canvas: Canvas) {
+        val s = minOf(bounds.width(), bounds.height()).toFloat()
+        val left = bounds.left + (bounds.width() - s) / 2f
+        val top = bounds.top + (bounds.height() - s) / 2f
+        val layer = if (fade < 255) canvas.saveLayerAlpha(bounds.left.toFloat(), bounds.top.toFloat(),
+            bounds.right.toFloat(), bounds.bottom.toFloat(), fade) else -1
+        paint.style = Paint.Style.FILL
+        paint.color = blend(0xFF8A8D94.toInt(), inks()[0], 0.45f)
+        canvas.drawRect(bounds, paint)
+        box.set(left, top, left + s, top + s)
+        val turn = if (spinning) (SystemClock.uptimeMillis() % 3000L) * 0.12f else 0f
+        TapeReel.draw(canvas, paint, box, turn, 1f, inks()[0])
+        if (layer >= 0) canvas.restoreToCount(layer)
+        unscheduleSelf(next)
+        if (spinning && isVisible) scheduleSelf(next, SystemClock.uptimeMillis() + 32L)
+    }
+
+    /** The song's colour, for the reel's plate. */
+    val plate: Int get() = inks()[0]
+
     override fun draw(canvas: Canvas) {
+        if (TapeReel.active) {
+            if (!bounds.isEmpty) drawReel(canvas)
+            return
+        }
         val w = bounds.width().toFloat()
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return

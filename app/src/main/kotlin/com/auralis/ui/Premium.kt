@@ -269,9 +269,32 @@ internal class CassetteView(context: Context) : ThemedCover(context) {
             (w - left - 948f * k).toInt(), (h - top - 500f * k).toInt())
     }
 
+    /** A song with no picture: one big reel in place of the cassette, its tape running off as the song plays. */
+    private fun reel(canvas: Canvas, sleeve: PlaceholderCover) {
+        val side = min(width, height) * 0.94f
+        rect.set((width - side) / 2f, (height - side) / 2f, (width + side) / 2f, (height + side) / 2f)
+        val round = side * 0.07f
+        shadow(canvas, rect, round, side * 0.04f)
+        clip.rewind()
+        clip.addRoundRect(rect, round, round, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clip)
+        TapeReel.draw(canvas, paint, rect, angle, 1f - 0.25f * progress.coerceIn(0f, 1f), sleeve.plate)
+        canvas.restore()
+        line(0x66FFFFFF, side * 0.004f)
+        canvas.drawRoundRect(rect, round, round, paint)
+    }
+
     @android.annotation.SuppressLint("WrongCall")
     override fun onDraw(canvas: Canvas) {
         angle = (angle + step() * 0.12f) % 360f
+        var picture = drawable
+        if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
+        if (picture is PlaceholderCover && TapeReel.active) {
+            reel(canvas, picture)
+            nextFrame()
+            return
+        }
         canvas.save()
         canvas.translate(left, top)
         canvas.scale(k, k)
@@ -340,6 +363,20 @@ internal class PlayingCassette(context: Context, private val art: ImageView) : V
         val now = SystemClock.uptimeMillis()
         if (moving && last != 0L) angle = (angle + min(now - last, 100L) * 0.15f) % 360f
         last = now
+        var picture = art.drawable
+        if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
+        if (picture is PlaceholderCover && TapeReel.active) {
+            val side = min(width, height).toFloat()
+            box.set((width - side) / 2f, (height - side) / 2f, (width + side) / 2f, (height + side) / 2f)
+            clip.rewind()
+            clip.addRoundRect(box, side * 0.14f, side * 0.14f, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clip)
+            TapeReel.draw(canvas, paint, box, angle, 1f, picture.plate)
+            canvas.restore()
+            if (isShown) postInvalidateDelayed(if (moving) 40L else 400L)
+            return
+        }
         val k = min(width / 1000f, height / 640f)
         canvas.save()
         canvas.translate((width - 1000f * k) / 2f, (height - 640f * k) / 2f)
@@ -349,8 +386,6 @@ internal class PlayingCassette(context: Context, private val art: ImageView) : V
         paint.shader = null; paint.color = Color.WHITE
         box.set(0f, 0f, 1000f, 640f); canvas.drawBitmap(shell, null, box, paint)
 
-        var picture = art.drawable
-        if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
         val bitmap = (picture as? BitmapDrawable)?.bitmap
         canvas.save()
         canvas.clipPath(label)

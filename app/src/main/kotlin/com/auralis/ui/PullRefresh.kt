@@ -2,6 +2,9 @@ package com.auralis
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Shader
+import android.graphics.LinearGradient
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -172,6 +175,14 @@ internal class PullRefresh(context: Context) : FrameLayout(context) {
         private var turning: ValueAnimator? = null
 
         init {
+            // Cassette: the arrow is polished metal like the other marks.
+            if (Theme.tape) {
+                val chrome = LinearGradient(0f, 10 * density, 0f, 32 * density,
+                    intArrayOf(Color.WHITE, 0xFFAAB1BC.toInt(), 0xFF6D747F.toInt(), 0xFFF2F5F9.toInt()),
+                    floatArrayOf(0f, 0.45f, 0.58f, 1f), Shader.TileMode.CLAMP)
+                line.shader = chrome
+                head.shader = chrome
+            }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Theme.c.raised)
