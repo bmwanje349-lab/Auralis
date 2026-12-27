@@ -8,7 +8,7 @@ import kotlin.math.*
 
 /**
  * The Orrery theme: one rocket voyage per song. The rocket, the worlds and the far places are pictures rendered by
- * tools/theme-art/voyage.py; this flies past them as the song goes (see [VoyagePlan]).
+ * tools/theme-art/voyage.py for phones that cannot draw [SpaceRenderer]'s space; this flies past them as the song goes (see [VoyagePlan]).
  */
 internal class VoyagePainter(private val res: Resources) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -21,6 +21,7 @@ internal class VoyagePainter(private val res: Resources) {
     private var h = 0f
     private var sample = 1
     private var fetched: Stage? = null
+    private val space = SpaceRenderer()
     /** How solid the place being drawn is, and whether it is drawn in depth (so nothing may be skipped as off screen). */
     private var veil = 1f
     private var deep = false
@@ -101,10 +102,31 @@ internal class VoyagePainter(private val res: Resources) {
         val lift = plan.lift(t)
         val land = plan.land(t)
         val gone = plan.travel(t)
-        fetch(plan.stage(t))
 
         c.save()
         c.clipRect(0f, 0f, w, h)
+        if (!space.failed) {
+            // The two newest places in view, the farther (newer) one first so the nearer is drawn over it.
+            val near = Stage.values().filter { it != Stage.EARTH && showing(plan.passing(it, t)) }.takeLast(2).reversed()
+            val first = near.getOrNull(0)
+            val second = near.getOrNull(1)
+            val picture = space.frame(w, h, floatArrayOf(time % 3600f, gone, plan.speed(t), lift, land, beat, plan.thrust(t),
+                first?.ordinal?.toFloat() ?: 0f, first?.let { plan.passing(it, t) } ?: 0f,
+                second?.ordinal?.toFloat() ?: 0f, second?.let { plan.passing(it, t) } ?: 0f))
+            if (!space.failed) {
+                c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
+                if (picture != null) {
+                    box.set(0f, 0f, w, h)
+                    c.drawBitmap(picture, null, box, fill(-1))
+                }
+                arrival(c, t)
+                caption(c, t)
+                c.restore()
+                return
+            }
+        }
+        // A phone that cannot draw space in depth keeps the painted voyage.
+        fetch(plan.stage(t))
         c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
         stars(c, gone, time)
         air(c, t)
