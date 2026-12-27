@@ -291,6 +291,9 @@ class MainActivity : Activity() {
             readInsets(insets)
             insets
         }
+        // After recreate() the window is kept, so the new views are already on screen and are not sent the
+        // insets unless they ask.
+        root.requestApplyInsets()
         buildNavigation()
         ads.start()
         premium.connect()
@@ -359,12 +362,18 @@ class MainActivity : Activity() {
         shell.setPadding(left, 0, right, keyboard)
         content.setPadding(0, if (immersive) 0 else top, 0, 0)
         navigation.setPadding(0, dp(6), 0, dp(6) + if (keyboard > 0) 0 else bottom)
-        navigation.visibility = if (keyboard > 0 || immersive) View.GONE else View.VISIBLE
-        mini.suppress(keyboard > 0 || immersive)
+        showBars()
         sheets.topInset = top
         sheets.bottomInset = if (keyboard > 0) keyboard else bottom
         nowPlaying.insets(top, bottom)
         (snack.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(150) + maxOf(bottom, keyboard)
+    }
+
+    /** The tab bar and mini player make way for the keyboard and for a game. */
+    private fun showBars() {
+        val hide = keyboardOpen || immersive
+        navigation.visibility = if (hide) View.GONE else View.VISIBLE
+        mini.suppress(hide)
     }
 
     private fun chosenIcon() = if (Theme.aurum) Theme.c.onAccent else Color.WHITE
@@ -617,6 +626,7 @@ class MainActivity : Activity() {
         root.background = if (on) android.graphics.drawable.ColorDrawable(Color.BLACK)
             else Art.backdrop(this, 0x66000000) ?: android.graphics.drawable.ColorDrawable(Theme.c.bg)
         styleSystemBars(on)
+        showBars()  // not left to the insets, which may not have arrived
         lastInsets?.let { readInsets(it) }
         applyScreenOn()
     }
