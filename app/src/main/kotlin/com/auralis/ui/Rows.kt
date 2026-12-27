@@ -418,7 +418,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         add(check, dp(24), dp(24), right = 12)
         number = context.text("", 14f, Theme.c.muted, 600, 1).apply { gravity = Gravity.CENTER }
         add(number, dp(30), WRAP, right = 8)
-        art = ImageView(context).apply { roundCorners(10) }
+        art = ImageView(context).apply { roundCorners(10); woodFrame() }
         record = PlayingRecord(context, art)
         artBox = FrameLayout(context).apply {
             addView(art, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -562,7 +562,7 @@ internal fun Context.iconTile(res: Int, from: Int, to: Int, radiusDp: Int = 12, 
 /** A cover card with two lines under it, used in grids and sideways strips. */
 internal fun Context.coverCard(track: MusicTrack?, title: String, subtitle: String, widthDp: Int, round: Boolean = false,
                                songs: List<MusicTrack>? = null, onLong: (() -> Unit)? = null, onClick: () -> Unit): LinearLayout = column {
-    val art = SquareImage(context).apply { roundCorners(if (round) widthDp / 2 else 16); if (round) woodFrame() }
+    val art = SquareImage(context).apply { roundCorners(if (round) widthDp / 2 else 16); woodFrame(round) }
     if (songs != null) Artwork.bindGroup(art, songs, title, dp(widthDp))
     else Artwork.bind(art, track?.uri, track?.uri?.toString() ?: title, dp(widthDp))
     add(art, MATCH, WRAP)

@@ -378,7 +378,8 @@ class MainActivity : Activity() {
         items.forEachIndexed { i, (iconRes, name) ->
             val chosen = i == tab
             val image: ImageView = icon(iconRes, if (chosen) chosenIcon() else Theme.c.muted).apply {
-                if (chosen) background = accentFill(16)
+                if (chosen) background = accentFill(16) else if (Theme.aurum) background = woodBlock(Theme.c.raised, 16)
+                (background as? WoodBlock)?.dress(this, name)
                 setPadding(dp(18), dp(5), dp(18), dp(5))
             }
             val label = text(name, 11.5f, if (chosen) Theme.c.text else Theme.c.muted, if (chosen) 780 else 600, 1)
@@ -405,7 +406,8 @@ class MainActivity : Activity() {
         navIcons.forEachIndexed { i, image ->
             val chosen = i == tab
             image.tint(if (chosen) chosenIcon() else Theme.c.muted)
-            image.background = if (chosen) accentFill(16) else null
+            image.background = if (chosen) accentFill(16) else woodBlock(Theme.c.raised, 16)
+            (image.background as? WoodBlock)?.dress(image, navLabels[i].text)
         }
         navLabels.forEachIndexed { i, label ->
             val chosen = i == tab

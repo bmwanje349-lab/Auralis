@@ -932,7 +932,7 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     }
 
     private inner class AlbumCard : LinearLayout(app) {
-        val art = SquareImage(app).apply { roundCorners(18) }
+        val art = SquareImage(app).apply { roundCorners(18); woodFrame() }
         val title = app.text("", 14f, Theme.c.text, 600, 1)
         val subtitle = app.text("", 12f, Theme.c.muted, 400, 1)
 
@@ -949,8 +949,8 @@ internal class LibraryScreen(app: MainActivity) : Screen(app) {
     /** One row of the Artists and Folders lists. It is reused while scrolling, so its cover is not rebuilt each time. */
     private inner class GroupRow(val kind: GroupKind) : LinearLayout(app) {
         val cover: ImageView = when (kind) {
-            GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28); woodFrame() }
-            GroupKind.ALBUM -> ImageView(app).apply { roundCorners(12) }
+            GroupKind.ARTIST -> ImageView(app).apply { roundCorners(28); woodFrame(true) }
+            GroupKind.ALBUM -> ImageView(app).apply { roundCorners(12); woodFrame() }
             GroupKind.FOLDER -> app.iconTile(R.drawable.ic_folder, Theme.c.raised, Theme.c.raised, 14, 16)
                 .apply { tint(Theme.c.accent) }
         }

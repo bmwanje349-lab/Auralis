@@ -201,5 +201,86 @@ fr.image().save(OUT + "/wood_frame.webp", quality=93, method=6)
 kn = Layer((0.0, 0.0, 0.3, 0.3))
 kn.dome(.15, .15, .148, WALNUT, 121, 0.2, False, 0.4, 0)
 turned(kn, .15, .15, .122, .140, BRASS, 122, 0.9)
-kn.dome(.15, .15, .123, MAPLE, 123, 0.3, True, 0.4)
+kn.dome(.15, .15, .123, OLIVE, 123, 0.3, True, 0.4)
 kn.image().save(OUT + "/wood_knob.webp", quality=93, method=6)
+
+# Raw planed wood, matte: growth lines, open pores, broad colour bands and two small knots.
+from PIL import ImageDraw
+G = np.random.default_rng(29)
+
+def raw_wood(w=768, h=384):
+    r = np.random.default_rng(5)
+    x = np.arange(w, dtype=np.float32)[None, :] * np.ones((h, 1), np.float32)
+    y = np.arange(h, dtype=np.float32)[:, None] * np.ones((1, w), np.float32)
+    v = y + (noise(x / 150, y / 90, 201) - 0.5) * 46 + (noise(x / 45, y / 30, 202) - 0.5) * 9
+    for kx, ky, kr in ((180, 110, 15), (560, 290, 11)):
+        d2 = ((x - kx) / 3.2) ** 2 + (y - ky) ** 2
+        v += np.sign(y - ky) * kr * 1.6 * np.exp(-d2 / (kr * kr * 3))
+    col = np.array((204, 150, 88), np.float32) * np.ones((h, w, 1), np.float32)
+    col += ((noise(x / 260, v / 38, 203) - 0.5) * 2)[..., None] * np.array((34, 28, 18), np.float32)
+    lines = np.zeros((h, w), np.float32)
+    at = 0.0
+    while at < h + 40:
+        at += r.uniform(9, 30); wide = r.uniform(1.0, 3.6); dark = r.uniform(0.35, 0.9)
+        t = v - at
+        lines += dark * np.where(t < 0, np.exp(-(t / (wide * 2.6)) ** 2), np.exp(-(t / (wide * 0.7)) ** 2))
+    col += np.clip(lines, 0, 1)[..., None] * (np.array((112, 64, 28), np.float32) - col)
+    pores = np.clip((noise(x / 7, v / 1.3, 204) - 0.70) * 5, 0, 1)
+    col += (pores * 0.55)[..., None] * (np.array((98, 58, 28), np.float32) - col)
+    col += ((noise(x / 2.0, v / 1.1, 205) - 0.5) * 24)[..., None]
+    for kx, ky, kr in ((180, 110, 15), (560, 290, 11)):
+        k = np.clip(1.4 - np.hypot((x - kx) / 1.9, y - ky) / kr * 1.2, 0, 1) * 0.9
+        col += k[..., None] * (np.array((82, 44, 20), np.float32) - col)
+    return Image.fromarray(np.clip(col, 0, 255).astype(np.uint8), "RGB")
+raw_wood().save(OUT + "/wood_raw.webp", quality=90, method=6)
+
+def nail(s=64):
+    """A forged iron nail head with rust bleeding into the wood round it."""
+    p = (np.arange(s, dtype=np.float32) + 0.5) / s * 2 - 1
+    x = p[None, :] * np.ones((s, 1), np.float32); y = p[:, None] * np.ones((1, s), np.float32)
+    d = np.hypot(x, y); r = 0.56
+    rgba = np.zeros((s, s, 4), np.float32)
+    rgba[..., :3] = (52, 22, 6); rgba[..., 3] = np.clip(1 - (d - r) / 0.42, 0, 1) * 170
+    nx, ny = x / r * 0.8, y / r * 0.8
+    nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
+    light = np.clip(-0.55 * nx - 0.55 * ny + 0.62 * nz, 0, 1)
+    metal = np.array((96, 86, 78), np.float32) * (0.25 + light)[..., None] + (light ** 9 * 150)[..., None]
+    metal += ((noise(x * 7, y * 7, 311) - 0.5) * 60)[..., None]
+    m = np.clip((r - d) * s / 2, 0, 1)[..., None]
+    rgba[..., :3] = rgba[..., :3] * (1 - m) + metal * m
+    rgba[..., 3] = np.maximum(rgba[..., 3], m[..., 0] * 255)
+    return Image.fromarray(np.clip(rgba, 0, 255).astype(np.uint8), "RGBA")
+nail().save(OUT + "/wood_nail.webp", quality=95, method=6)
+
+def wear(kind, w=384, h=128):
+    """Damage laid over a block: scratches, splits running in from the ends, or dark patches."""
+    k = 3
+    im = Image.new("RGBA", (w * k, h * k)); d = ImageDraw.Draw(im)
+    def jag(pts, width, fill):
+        d.line([(px * k, py * k) for px, py in pts], fill=fill, width=max(1, int(width * k)))
+    if kind == "scratch":
+        for _ in range(16):
+            sx, sy, ln, sl = G.uniform(0, w), G.uniform(8, h - 8), G.uniform(20, 120), G.uniform(-0.45, 0.25)
+            jag([(sx, sy + 1.5), (sx + ln, sy + ln * sl + 1.5)], 1.2, (40, 16, 0, 140))
+            jag([(sx, sy), (sx + ln, sy + ln * sl)], 1.0, (255, 214, 170, int(G.uniform(70, 150))))
+    elif kind == "crack":
+        for sx, sy, dx in ((0, h * 0.42, 1), (w, h * 0.66, -1)):
+            pts = [(sx, sy)]
+            for i in range(11 if dx > 0 else 7):
+                pts.append((pts[-1][0] + dx * G.uniform(10, 20), pts[-1][1] + G.uniform(-7, 7)))
+            for i in range(len(pts) - 1):
+                wd = 6.5 * (1 - i / len(pts)) + 0.6
+                jag([(pts[i][0], pts[i][1] + wd * .7), (pts[i + 1][0], pts[i + 1][1] + wd * .7)], 1.2, (255, 200, 150, 110))
+                jag(pts[i:i + 2], wd, (22, 7, 0, 240))
+            jag([pts[3], (pts[3][0] + dx * 22, pts[3][1] - 15), (pts[3][0] + dx * 40, pts[3][1] - 18)], 1.4, (30, 10, 0, 220))
+    im = im.resize((w, h), Image.LANCZOS)
+    if kind == "stain":
+        x = np.arange(w, dtype=np.float32)[None, :] * np.ones((h, 1), np.float32)
+        y = np.arange(h, dtype=np.float32)[:, None] * np.ones((1, w), np.float32)
+        v = noise(x / 46 + noise(x / 14, y / 14, 321) * 1.3, y / 30 + noise(x / 18, y / 12, 322), 323)
+        a = np.clip((v - 0.48) * 3.2, 0, 1) * 125 + np.clip((noise(x / 4, y / 3, 324) - 0.76) * 6, 0, 1) * 120
+        rgba = np.zeros((h, w, 4), np.uint8); rgba[..., :3] = (36, 14, 4); rgba[..., 3] = np.clip(a, 0, 180)
+        im = Image.fromarray(rgba, "RGBA")
+    return im
+for kind in ("scratch", "crack", "stain"):
+    wear(kind).save(OUT + "/wood_%s.webp" % kind, quality=92, method=6)

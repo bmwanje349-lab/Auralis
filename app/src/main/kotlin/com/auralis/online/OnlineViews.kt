@@ -153,7 +153,7 @@ internal class OnlineRow(private val app: MainActivity, val song: OnlineSong, ra
 /** A square cover with two lines under it, for sideways strips. */
 internal fun MainActivity.onlineCard(artUrl: String, title: String, subtitle: String, widthDp: Int, round: Boolean = false,
                                      onClick: () -> Unit): LinearLayout = column {
-    val art = SquareImage(context).apply { roundCorners(if (round) widthDp / 2 else 16); if (round) woodFrame() }
+    val art = SquareImage(context).apply { roundCorners(if (round) widthDp / 2 else 16); if (round) woodFrame(true) }
     RemoteArt.bind(art, artUrl, title, dp(widthDp))
     add(art, MATCH, WRAP)
     add(text(title, 13.5f, Theme.c.text, 600, 1).apply { if (round) gravity = Gravity.CENTER_HORIZONTAL }, top = 9)

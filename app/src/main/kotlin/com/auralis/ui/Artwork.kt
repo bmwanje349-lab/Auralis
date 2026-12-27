@@ -600,6 +600,7 @@ internal object Artwork {
 
 internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
+    woodFrame()
     Artwork.bind(this, track?.uri, track?.uri?.toString() ?: "Auralis", dp(sizeDp))
 }
 
@@ -607,12 +608,14 @@ internal fun Context.cover(track: MusicTrack?, sizeDp: Int, radiusDp: Int = 10):
 internal fun Context.playlistCover(store: PlaylistStore, name: String, songs: List<MusicTrack>, sizeDp: Int,
                                    radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
+    woodFrame()
     Artwork.bindPlaylist(this, store, name, songs, dp(sizeDp))
 }
 
 /** An artist's picture, taken only from the artist's own songs. */
 internal fun Context.groupCover(songs: List<MusicTrack>, seed: String, sizeDp: Int, radiusDp: Int = 10): ImageView = ImageView(this).apply {
     roundCorners(radiusDp)
+    woodFrame()
     Artwork.bindGroup(this, songs, seed, dp(sizeDp))
 }
 

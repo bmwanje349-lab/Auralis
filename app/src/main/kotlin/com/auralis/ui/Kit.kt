@@ -101,7 +101,7 @@ internal object Theme {
             mediumFace = face(context, 600)
             boldFace = face(context, 780)
             woodFaces = runCatching {
-                listOf(470, 600, 750).map {
+                listOf(520, 700, 880).map {
                     Typeface.Builder(context.assets, "fonts/vollkorn.ttf").setFontVariationSettings("'wght' $it").build()!!
                 }
             }.getOrNull()
@@ -135,12 +135,12 @@ internal fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
     (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
 
 /** Aurum's woods: pale maple for what is chosen, mid and dark walnut for the rest. Null for anything else. */
-private fun Context.woodBlock(color: Int, radiusDp: Int): GradientDrawable? {
+internal fun Context.woodBlock(color: Int, radiusDp: Int): GradientDrawable? {
     if (!Theme.aurum) return null
     val stain = when (color) {
-        Theme.c.accent -> 0xFFF6D8
-        Theme.c.raised -> 0x8E5C36
-        Theme.c.surface -> 0x5C3A22
+        Theme.c.accent -> 0xFFE8E8
+        Theme.c.raised -> 0x90706A
+        Theme.c.surface -> 0x56403C
         else -> return null
     }
     return WoodBlock(this, dpf(radiusDp * 0.66f), stain)
@@ -165,6 +165,12 @@ internal fun Context.gradient(from: Int, to: Int, radiusDp: Int,
 
 /** Gives a view a touch ripple on top of an optional background. */
 internal fun View.pressable(background: Drawable? = null, radiusDp: Int = 14, onClick: () -> Unit) {
+    (background as? WoodBlock)?.let { block ->
+        // A block takes its wear from the name of what it carries.
+        val name = (this as? TextView)?.text?.takeIf { it.isNotEmpty() } ?: contentDescription
+            ?: (this as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { (g.getChildAt(it) as? TextView)?.text } }
+        if (name != null) block.dress(this, name)
+    }
     val mask = context.box(Color.WHITE, radiusDp)
     this.background = RippleDrawable(ColorStateList.valueOf(alpha(Theme.c.text, 34)), background, mask)
     isClickable = true
@@ -219,7 +225,8 @@ internal fun Context.iconButton(res: Int, description: String, tint: Int = Theme
         contentDescription = description
         val pad = dp((size - glyph) / 2)
         setPadding(pad, pad, pad, pad)
-        pressable(background?.let { box(it, size / 2) }, size / 2, onClick)
+        pressable(background?.let { box(it, size / 2) }
+            ?: if (size >= 40) woodBlock(Theme.c.raised, 14) else null, size / 2, onClick)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
