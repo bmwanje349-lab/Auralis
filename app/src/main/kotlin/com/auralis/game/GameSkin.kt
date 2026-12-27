@@ -669,6 +669,8 @@ internal class SkinPainter(private val res: Resources) {
  */
 internal class SkinPreview(context: Context, private val skin: GameSkin, private val selected: Boolean) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** The border's own paint: its see-through white must never fade the picture on a later redraw. */
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val clip = Path()
     private var picture: Bitmap? = null
 
@@ -706,10 +708,9 @@ internal class SkinPreview(context: Context, private val skin: GameSkin, private
         val ready = picture
         if (ready != null) canvas.drawBitmap(ready, 0f, 0f, paint) else canvas.drawColor(if (skin == GameSkin.CLASSIC) 0xFF1C1230.toInt() else skin.base)
         canvas.restore()
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = if (selected) w * 0.045f else w * 0.01f
-        paint.color = if (selected) Color.WHITE else 0x55FFFFFF
-        canvas.drawPath(clip, paint)
+        border.strokeWidth = if (selected) w * 0.045f else w * 0.01f
+        border.color = if (selected) Color.WHITE else 0x55FFFFFF
+        canvas.drawPath(clip, border)
     }
 
     private companion object {
