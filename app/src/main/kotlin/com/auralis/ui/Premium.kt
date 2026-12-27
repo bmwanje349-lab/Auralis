@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.LruCache
+import android.view.View
 import android.widget.ImageView
 import kotlin.math.*
 
@@ -185,63 +186,173 @@ internal class VinylView(context: Context) : ThemedCover(context) {
     private companion object { const val CX = 0.47f; const val CY = 0.52f; const val PARKED = -22f }
 }
 
-/** Cassette: the cover is the tape's inlay card, and the tape winds from one reel to the other. */
+/** Something that stands in for the cover of the playing song and moves while it plays. */
+internal interface PlayingCover {
+    var moving: Boolean
+}
+
+/** The paper of the shell, less the reel window: where the artwork is printed. In the shell's 1000 x 640 units. */
+private fun cassetteLabel() = Path().apply {
+    fillType = Path.FillType.EVEN_ODD
+    addRoundRect(RectF(52f, 46f, 948f, 500f), 22f, 22f, Path.Direction.CW)
+    addRoundRect(RectF(197f, 233f, 803f, 440f), 103f, 103f, Path.Direction.CW)
+}
+
+private fun cassetteReel(c: Canvas, paint: Paint, x: Float, tape: Float, hub: Float, turn: Float) {
+    val y = 336f
+    paint.shader = null
+    paint.style = Paint.Style.FILL
+    paint.color = 0xFF35231A.toInt()
+    c.drawCircle(x, y, tape, paint)
+    paint.color = 0xFFF2EEE4.toInt()
+    c.drawCircle(x, y, hub, paint)
+    paint.color = 0xFF141212.toInt()
+    c.drawCircle(x, y, hub * 0.59f, paint)
+    c.save(); c.rotate(turn, x, y)
+    paint.color = 0xFFF2EEE4.toInt()
+    for (i in 0 until 6) { c.drawRect(x - hub * 0.09f, y - hub * 0.63f, x + hub * 0.09f, y - hub * 0.37f, paint); c.rotate(60f, x, y) }
+    c.restore()
+}
+
+/** The window behind the shell, with both reels; [done] is how much of the tape has wound across. */
+private fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, done: Float, turn: Float) {
+    val box = RectF(228f, 254f, 772f, 418f)
+    paint.shader = null
+    paint.style = Paint.Style.FILL
+    paint.color = 0xFF0D0C0C.toInt()
+    c.drawRoundRect(box, 80f, 80f, paint)
+    c.save()
+    clip.rewind(); clip.addRoundRect(box, 80f, 80f, Path.Direction.CW); c.clipPath(clip)
+    val core = hub * hub
+    cassetteReel(c, paint, 340f, sqrt(core + (150f * 150f - core) * (1f - done)), hub, turn)
+    cassetteReel(c, paint, 660f, sqrt(core + (150f * 150f - core) * done), hub, turn)
+    c.restore()
+}
+
+/** Cassette: the artwork is printed on the tape's own label, and the tape winds from one reel to the other. */
 internal class CassetteView(context: Context) : ThemedCover(context) {
     private val shell = Art.get(context, R.drawable.cassette_shell)
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val face = runCatching { Typeface.createFromAsset(context.assets, "fonts/barlow.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
+    private val label = cassetteLabel()
     private var angle = 0f
+    private var k = 1f
+    private var left = 0f
+    private var top = 0f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        setPadding((w * 0.2f).toInt(), (h * 0.01f).toInt(), (w * 0.2f).toInt(), (h * 0.39f).toInt())
+        k = min(w * 0.99f / 1000f, h * 0.96f / 640f)
+        left = (w - 1000f * k) / 2f
+        top = (h - 640f * k) / 2f
+        // The picture is laid out to fill the label exactly.
+        setPadding((left + 52f * k).toInt(), (top + 46f * k).toInt(),
+            (w - left - 948f * k).toInt(), (h - top - 500f * k).toInt())
     }
 
+    @android.annotation.SuppressLint("WrongCall")
     override fun onDraw(canvas: Canvas) {
-        val s = min(width, height).toFloat()
         angle = (angle + step() * 0.12f) % 360f
-        rect.set(paddingLeft.toFloat(), paddingTop.toFloat(), width - paddingRight.toFloat(), height - paddingBottom.toFloat())
-        shadow(canvas, rect, s * 0.02f, s * 0.035f)
-        drawArt(canvas, s * 0.018f)
-        // Everything below is in the shell picture's own 1000 x 640 units.
-        val k = width * 0.95f / 1000f
         canvas.save()
-        canvas.translate(width * 0.025f, height - 640f * k - s * 0.012f)
+        canvas.translate(left, top)
         canvas.scale(k, k)
         rect.set(6f, 6f, 994f, 634f)
-        shadow(canvas, rect, 36f, 30f)
-        fill(0xFF0D0C0C.toInt()); rect.set(228f, 254f, 772f, 418f); canvas.drawRoundRect(rect, 80f, 80f, paint)
-        canvas.save()
-        clip.rewind(); clip.addRoundRect(rect, 80f, 80f, Path.Direction.CW); canvas.clipPath(clip)
-        val done = progress.coerceIn(0f, 1f)
-        reel(canvas, 340f, sqrt(46f * 46f + (150f * 150f - 46f * 46f) * (1f - done)), angle)
-        reel(canvas, 660f, sqrt(46f * 46f + (150f * 150f - 46f * 46f) * done), angle)
-        canvas.restore()
+        shadow(canvas, rect, 36f, 34f)
+        cassetteWindow(canvas, paint, clip, 46f, progress.coerceIn(0f, 1f), angle)
         paint.shader = null; paint.color = Color.WHITE
         rect.set(0f, 0f, 1000f, 640f); canvas.drawBitmap(shell, null, rect, paint)
-        ink.typeface = face; ink.color = 0xFF2A2420.toInt()
-        ink.textSize = 50f
-        canvas.drawText(TextUtils.ellipsize(songTitle, ink, 750f, TextUtils.TruncateAt.END).toString(), 150f, 84f, ink)
-        ink.textSize = 32f; ink.color = 0xFF6F5F4C.toInt()
-        canvas.drawText(TextUtils.ellipsize(songArtist, ink, 750f, TextUtils.TruncateAt.END).toString(), 150f, 120f, ink)
-        ink.textSize = 80f; ink.color = 0xFFB4532A.toInt()
-        canvas.drawText("A", 84f, 118f, ink)
+        canvas.restore()
+
+        // The artwork over the paper, leaving the reel window open.
+        clip.rewind()
+        clip.addPath(label, Matrix().apply { setScale(k, k); postTranslate(left, top) })
+        clip.fillType = Path.FillType.EVEN_ODD
+        canvas.save(); canvas.clipPath(clip); super.onDraw(canvas); canvas.restore()
+        clip.fillType = Path.FillType.WINDING
+
+        canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(k, k)
+        // Shade at the head of the label so the writing reads on any artwork.
+        canvas.save(); canvas.clipPath(label)
+        paint.style = Paint.Style.FILL; paint.color = Color.BLACK
+        paint.shader = LinearGradient(0f, 46f, 0f, 232f, 0xD9000000.toInt(), 0, Shader.TileMode.CLAMP)
+        canvas.drawRect(52f, 46f, 948f, 232f, paint)
+        // The three stripes of the old sleeve, along the foot.
+        fill(0xFFB4532A.toInt()); canvas.drawRect(52f, 458f, 948f, 478f, paint)
+        fill(0xFFDA8A3A.toInt()); canvas.drawRect(52f, 482f, 948f, 492f, paint)
+        fill(0xFFE8B562.toInt()); canvas.drawRect(52f, 495f, 948f, 500f, paint)
+        canvas.restore()
+        line(0xFF141212.toInt(), 10f); rect.set(197f, 233f, 803f, 440f); canvas.drawRoundRect(rect, 103f, 103f, paint)
+        line(0x55F2E8D2, 3f); rect.set(52f, 46f, 948f, 500f); canvas.drawRoundRect(rect, 22f, 22f, paint)
+
+        fill(0xFFF0E6D0.toInt()); canvas.drawCircle(112f, 112f, 40f, paint)
+        ink.typeface = face; ink.clearShadowLayer()
+        ink.textSize = 58f; ink.color = 0xFFB4532A.toInt(); ink.textAlign = Paint.Align.CENTER
+        canvas.drawText("A", 112f, 133f, ink)
+        ink.textAlign = Paint.Align.LEFT
+        ink.setShadowLayer(8f, 0f, 3f, 0xE0000000.toInt())
+        ink.textSize = 54f; ink.color = 0xFFF7EFDD.toInt()
+        canvas.drawText(TextUtils.ellipsize(songTitle, ink, 750f, TextUtils.TruncateAt.END).toString(), 172f, 110f, ink)
+        ink.textSize = 34f; ink.color = 0xFFDCCFB4.toInt()
+        canvas.drawText(TextUtils.ellipsize(songArtist, ink, 750f, TextUtils.TruncateAt.END).toString(), 172f, 150f, ink)
         canvas.restore()
         nextFrame()
     }
+}
 
-    private fun reel(c: Canvas, x: Float, tape: Float, turn: Float) {
-        val y = 336f
-        fill(0xFF35231A.toInt()); c.drawCircle(x, y, tape, paint)
-        line(0x18FFFFFF, 2f)
-        var ring = 58f
-        while (ring < tape) { c.drawCircle(x, y, ring, paint); ring += 11f }
-        fill(0xFFF2EEE4.toInt()); c.drawCircle(x, y, 46f, paint)
-        fill(0xFF141212.toInt()); c.drawCircle(x, y, 27f, paint)
-        c.save(); c.rotate(turn, x, y)
-        fill(0xFFF2EEE4.toInt())
-        for (i in 0 until 6) { c.drawRect(x - 4f, y - 29f, x + 4f, y - 17f, paint); c.rotate(60f, x, y) }
-        c.restore()
+/** The playing song's row: a little cassette with its artwork on the label, reels turning while it plays. */
+internal class PlayingCassette(context: Context, private val art: ImageView) : View(context), PlayingCover {
+    private val shell = Art.get(context, R.drawable.cassette_shell)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val label = cassetteLabel()
+    private val clip = Path()
+    private val box = RectF()
+    private var angle = 0f
+    private var last = 0L
+    override var moving = false
+        set(v) { field = v; last = 0L; invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        val now = SystemClock.uptimeMillis()
+        if (moving && last != 0L) angle = (angle + min(now - last, 100L) * 0.15f) % 360f
+        last = now
+        val k = min(width / 1000f, height / 640f)
+        canvas.save()
+        canvas.translate((width - 1000f * k) / 2f, (height - 640f * k) / 2f)
+        canvas.scale(k, k)
+        // Bigger hubs than on the player, so the turning can be seen at this size.
+        cassetteWindow(canvas, paint, clip, 68f, 0.5f, angle)
+        paint.shader = null; paint.color = Color.WHITE
+        box.set(0f, 0f, 1000f, 640f); canvas.drawBitmap(shell, null, box, paint)
+
+        var picture = art.drawable
+        if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
+        val bitmap = (picture as? BitmapDrawable)?.bitmap
+        canvas.save()
+        canvas.clipPath(label)
+        box.set(52f, 46f, 948f, 500f)
+        if (bitmap != null) {
+            // The middle band of the cover, cropped to the label's shape.
+            val cut = (bitmap.width * box.height() / box.width()).toInt().coerceIn(1, bitmap.height)
+            val from = (bitmap.height - cut) / 2
+            paint.color = Color.WHITE
+            canvas.drawBitmap(bitmap, Rect(0, from, bitmap.width, from + cut), box, paint)
+        } else {
+            paint.color = (picture as? PlaceholderCover)?.label ?: Theme.c.accent
+            canvas.drawRect(box, paint)
+        }
+        canvas.restore()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 14f
+        paint.color = 0xFF141212.toInt()
+        box.set(197f, 233f, 803f, 440f); canvas.drawRoundRect(box, 103f, 103f, paint)
+        canvas.restore()
+
+        if (!isShown) return
+        // While still, look again now and then: the cover may only just have been read.
+        postInvalidateDelayed(if (moving) 40L else 400L)
     }
 }
 

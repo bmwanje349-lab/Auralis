@@ -76,7 +76,7 @@ internal fun drawSleeveLabel(canvas: Canvas, paint: Paint, box: RectF, cx: Float
  * The playing song's cover, turned into the label of a small record. It spins at 33 rpm with the tonearm resting on
  * it; on pause the record stops where it is and the arm lifts away.
  */
-internal class PlayingRecord(context: Context, private val art: ImageView) : View(context) {
+internal class PlayingRecord(context: Context, private val art: ImageView) : View(context), PlayingCover {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wooden = if (Theme.aurum) WoodArm(context) else null
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -93,7 +93,7 @@ internal class PlayingRecord(context: Context, private val art: ImageView) : Vie
     /** 0 with the arm lifted, 1 with it on the record. */
     private var arm = 0f
     private var last = 0L
-    var moving = false
+    override var moving = false
         set(v) { field = v; last = 0L; invalidate() }
 
     override fun onDraw(canvas: Canvas) {
@@ -407,7 +407,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
     private val number: TextView
     private val art: ImageView
     private val artBox: FrameLayout
-    private val record: PlayingRecord
+    private val record: View
     private val title: TextView
     private val subtitle: TextView
     private val words: TextView
@@ -428,7 +428,7 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         number = context.text("", 14f, Theme.c.muted, 600, 1).apply { gravity = Gravity.CENTER }
         add(number, dp(30), WRAP, right = 8)
         art = ImageView(context).apply { roundCorners(10) }
-        record = PlayingRecord(context, art)
+        record = if (Theme.tape) PlayingCassette(context, art) else PlayingRecord(context, art)
         artBox = FrameLayout(context).apply {
             addView(art, FrameLayout.LayoutParams(MATCH, MATCH))
             addView(record, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -475,7 +475,10 @@ internal class TrackRow(context: Context) : LinearLayout(context) {
         }
         art.visibility = if (current) INVISIBLE else VISIBLE
         record.visibility = if (current) VISIBLE else GONE
-        record.moving = current && playing
+        (record as PlayingCover).moving = current && playing
+        // A cassette is wider than it is tall, so the playing row gives it the room.
+        val wide = context.dp(if (current && Theme.tape) 78 else 50)
+        if (artBox.layoutParams.width != wide) artBox.layoutParams = artBox.layoutParams.apply { width = wide }
         words.visibility = if (LyricsStore.has(context, track)) VISIBLE else GONE
         title.text = track.title
         title.setTextColor(if (current) Theme.c.accent else Theme.c.text)
