@@ -627,17 +627,16 @@ internal class VoyagePainter(private val res: Resources) {
         x += sin(time * 47f) * shake
         val y = top + sin(time * 1.3f) * h * 0.005f * free + cos(time * 53f) * shake
 
-        c.save()
+        // Upright to leave the pad and to land; in between it has tipped over and is seen from behind.
+        val turn = ease((lift - 0.55f) / 0.45f) * (1f - ease(land * 3f))
+        if (turn < 1f) {
+        val side = if (turn > 0f) c.saveLayerAlpha(0f, 0f, w, h, (255 * (1f - turn)).toInt()) else c.save()
+        c.scale(1f, 1f - 0.4f * turn, x, y + tall)
         c.rotate(lean, x, y + tall * 0.5f)
         val thrust = plan.thrust(t)
         val away = t - (plan.liftOff + (plan.cruise - plan.liftOff) * 0.72f)
         val boosterTall = tall * 0.6f
         val boosterWide = boosterTall * 90f / 640f
-        if (free > 0.1f) for (i in 0 until 18) {
-            val f = frac(hash(i + 950) + time * 0.9f)
-            glow(c, rgb(if (i % 2 == 0) 0xFFA050 else 0x6FAEFF), x + (hash(i + 951) - 0.5f) * wide * 1.6f * f,
-                y + nozzle + f * tall * 0.95f, w * (0.012f + 0.065f * f), (120 * (1f - f) * free).toInt())
-        }
         // The two boosters burn alongside, then are let go and tumble behind.
         if (away < 3.5f) for (side in floatArrayOf(-1f, 1f)) {
             val g = away.coerceAtLeast(0f)
@@ -655,7 +654,13 @@ internal class VoyagePainter(private val res: Resources) {
             if (f < 0.09f) glow(c, rgb(0xDDEBFF), x + (i * 2 - 1) * wide * 0.17f, y + tall * 0.3f, w * 0.035f, (200 * (1f - f / 0.09f)).toInt())
         }
         if (frac(time) < 0.1f) glow(c, rgb(0xFF4A4A), x, y + tall * 0.02f, w * 0.022f, 255)
-        c.restore()
+        c.restoreToCount(side)
+        }
+        if (turn > 0f) {
+            val rear = if (turn < 1f) c.saveLayerAlpha(0f, 0f, w, h, (255 * turn).toInt()) else c.save()
+            astern(c, x - w / 2f, sin(time * 1.3f) * h * 0.006f, lean, time, beat, max(plan.thrust(t), 0.6f))
+            c.restoreToCount(rear)
+        }
 
         // Dust thrown out as it settles.
         if (land > 0.8f && t < plan.stop + 2f) {
@@ -670,6 +675,90 @@ internal class VoyagePainter(private val res: Resources) {
     }
 
     /** An exhaust plume [half] wide at the nozzle and [long] downwards, with the bright knots of a real one. */
+    /** The ship from behind and a little above, nose toward the far point, so that it flies into the picture. */
+    private fun astern(c: Canvas, sway: Float, bob: Float, lean: Float, time: Float, beat: Float, thrust: Float) {
+        val r = w * 0.115f
+        val tx = w * 0.5f + sway
+        val ty = h * 0.69f + bob
+        // The nose is farther off, so it moves less than the tail.
+        val nx = w * 0.5f + sway * 0.35f
+        val ny = h * 0.47f + bob * 0.5f
+        val len = ty - ny
+        fun cx(f: Float) = lerp(tx, nx, f)
+        fun cy(f: Float) = lerp(ty, ny, f)
+
+        // Rings of hot gas widening as they come back toward the player.
+        for (i in 0 until 5) {
+            val f = frac(time * 1.3f + i / 5f)
+            val rr = r * (0.5f + f * 1.7f)
+            val y = ty + f * h * 0.2f
+            box.set(tx - rr, y - rr * 0.35f, tx + rr, y + rr * 0.35f)
+            c.drawOval(box, line(tint(rgb(0x8FD8FF), (160 * (1f - f) * thrust).toInt().coerceIn(0, 255)), r * 0.08f * (1f - f) + 1f))
+        }
+        glow(c, rgb(0xFF8A30), tx, ty + r * 0.4f, r * (2.7f + beat), (190 * thrust).toInt())
+
+        c.save()
+        c.rotate(lean * 1.6f, tx, ty)
+        for (s in floatArrayOf(-1f, 1f)) {
+            path.rewind()
+            path.moveTo(cx(0.55f) + s * r * 0.55f, cy(0.55f))
+            path.lineTo(tx + s * r * 2.2f, ty + len * 0.06f)
+            path.lineTo(tx + s * r * 2.05f, ty + len * 0.17f)
+            path.lineTo(tx + s * r * 0.75f, ty)
+            path.close()
+            fill(-1).shader = LinearGradient(tx, 0f, tx + s * r * 2.2f, 0f, rgb(0xC9D2EA), rgb(0x46527E), Shader.TileMode.CLAMP)
+            c.drawPath(path, p)
+            c.drawLine(cx(0.55f) + s * r * 0.55f, cy(0.55f), tx + s * r * 2.2f, ty + len * 0.06f, line(rgb(0xFF5A48), r * 0.09f))
+            glow(c, rgb(if (s < 0f) 0xFF4A4A else 0x4AFF9A), tx + s * r * 2.15f, ty + len * 0.11f, r * 0.3f, 230)
+        }
+        path.rewind()
+        path.moveTo(tx - r, ty)
+        path.cubicTo(tx - r * 1.05f, cy(0.45f), nx - r * 0.45f, cy(0.85f), nx, ny)
+        path.cubicTo(nx + r * 0.45f, cy(0.85f), tx + r * 1.05f, cy(0.45f), tx + r, ty)
+        path.close()
+        fill(-1).shader = LinearGradient(tx - r, 0f, tx + r, 0f,
+            intArrayOf(rgb(0x8C9BC4), Color.WHITE, rgb(0xC9D2EA), rgb(0x343E66)),
+            floatArrayOf(0f, 0.3f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        c.drawPath(path, p)
+        // Bands arch round the hull, closer together and narrower the farther they are.
+        for ((i, f) in floatArrayOf(0.16f, 0.34f, 0.5f, 0.63f, 0.84f).withIndex()) {
+            val half = r * (1f - 0.7f * f * f)
+            box.set(cx(f) - half, cy(f) - half * 0.42f, cx(f) + half, cy(f) + half * 0.42f)
+            val red = i == 1 || i == 4
+            c.drawArc(box, 184f, 172f, false, line(if (red) rgb(0xE8432F) else 0x66303A60, r * if (red) 0.13f else 0.025f))
+        }
+        // The cockpit, lit from within.
+        val glassY = cy(0.71f) - r * 0.16f
+        glow(c, rgb(0x5FE8FF), cx(0.71f), glassY, r * 0.55f, 170)
+        box.set(cx(0.71f) - r * 0.22f, glassY - r * 0.27f, cx(0.71f) + r * 0.22f, glassY + r * 0.2f)
+        c.drawOval(box, fill(rgb(0x1E6E9E)))
+        c.drawCircle(cx(0.71f) - r * 0.08f, glassY - r * 0.1f, r * 0.06f, fill(Color.WHITE))
+        // The upright tail fin.
+        path.rewind()
+        path.moveTo(cx(0.48f), cy(0.48f) - r * 0.3f)
+        path.lineTo(tx - r * 0.07f, ty - r * 1.35f)
+        path.lineTo(tx + r * 0.09f, ty - r * 1.3f)
+        path.lineTo(tx + r * 0.13f, ty - r * 0.3f)
+        path.close()
+        fill(-1).shader = LinearGradient(tx - r * 0.1f, 0f, tx + r * 0.13f, 0f, rgb(0xFF7A5A), rgb(0x8A1E22), Shader.TileMode.CLAMP)
+        c.drawPath(path, p)
+        // The engine end, facing the player, with its three bells burning.
+        box.set(tx - r, ty - r * 0.5f, tx + r, ty + r * 0.5f)
+        c.drawOval(box, fill(rgb(0x1A2038)))
+        c.drawOval(box, line(rgb(0xAEBBE0), r * 0.08f))
+        val bells = floatArrayOf(-0.48f, 0.07f, 0.48f, 0.07f, 0f, -0.17f)
+        for (i in 0..2) {
+            val bx = tx + bells[i * 2] * r
+            val by = ty + bells[i * 2 + 1] * r
+            box.set(bx - r * 0.29f, by - r * 0.2f, bx + r * 0.29f, by + r * 0.2f)
+            c.drawOval(box, fill(rgb(0x39435F)))
+            c.drawOval(box, line(rgb(0xD5DEF5), r * 0.04f))
+            flame(c, bx, by, r * 0.17f, h * 0.12f * thrust * (1f + 0.2f * beat), time, beat, i)
+            glow(c, rgb(0xFFE9B0), bx, by, r * 0.34f, 255)
+        }
+        c.restore()
+    }
+
     private fun flame(c: Canvas, x: Float, y: Float, half: Float, long: Float, time: Float, beat: Float, seed: Int) {
         if (long <= 1f) return
         val flicker = 0.9f + 0.1f * sin(time * 37f + seed * 2f) + 0.05f * sin(time * 61f)
