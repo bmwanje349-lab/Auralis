@@ -3,7 +3,6 @@ package com.auralis
 import android.graphics.drawable.BitmapDrawable
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.LightingColorFilter
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
@@ -28,6 +27,9 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
     /** The covers on the shuffle card; they are dealt while music plays. */
     private val swing = CoverSwing { app.isPlaying() && !app.nowPlayingOpen() }
 
+    /** Cassette's shuffle card has its own rack of tapes instead of the fan. */
+    private var changer: TapeChanger? = null
+
     /** The search box in the page itself; null while the page has nothing to search. */
     private var search: View? = null
 
@@ -49,6 +51,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         refresh()
         scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
             swing.scrolled()
+            changer?.scrolled()
             followScroll(y, y - oldY)
         }
         return FrameLayout(app).apply {
@@ -98,12 +101,18 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         }
     }
 
-    override fun playbackChanged() = swing.wake()
+    override fun playbackChanged() {
+        swing.wake()
+        changer?.wake()
+    }
 
     /** Called by the activity's ticker, so a start that sent no notice is still picked up. */
-    fun tick() = swing.wake()
+    fun tick() = playbackChanged()
 
-    override fun paused() = swing.rest()
+    override fun paused() {
+        swing.rest()
+        changer?.rest()
+    }
 
     override fun refresh() {
         val data = Library.data
@@ -120,6 +129,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         albumStrip = null
         artistStrip = null
         swing.clear()
+        changer = null
         body.removeAllViews()
         search = null
         favouritesLabel = null
@@ -237,9 +247,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         roundCorners(28)
         // At least the designed height, but taller when a bigger font or a wider system font needs the room.
         minimumHeight = app.dp(148)
-        val covers = data.tracks.distinctBy { it.albumId }.let { list ->
-            if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
-        }
+        val covers = todaysCovers(data)
         addView(View(app).apply { background = if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music, on a layer of its own under the words.
@@ -273,24 +281,40 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         setOnClickListener { app.shuffle(data.tracks) }
     }
 
-    /** Cassette: shuffle as one more block of brushed metal, built like the shortcuts under it, in orange. */
-    private fun metalHero(data: LibraryData): LinearLayout = app.column {
-        gravity = Gravity.CENTER_HORIZONTAL
-        minimumHeight = app.dp(148)
-        setPadding(dp(8), dp(22), dp(8), dp(30))
+    /** The three albums shown on the shuffle card; another three each day. */
+    private fun todaysCovers(data: LibraryData) = data.tracks.distinctBy { it.albumId }.let { list ->
+        if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
+    }
+
+    /**
+     * Cassette: the shuffle card as the face of a tape deck, a block of orange metal with the covers standing as
+     * tapes in a bay cut into it, and a steel Play key.
+     */
+    private fun metalHero(data: LibraryData): View = app.row {
         val ink = 0xFF17181C.toInt()
-        val lip = 0xA0FFFFFF.toInt()
-        add(FrameLayout(app).apply {
-            addView(app.icon(R.drawable.ic_shuffle, lip).apply { translationY = app.dpf(1.2f) })
-            addView(app.icon(R.drawable.ic_shuffle, ink))
-        }, dp(40), dp(40))
-        space()
-        add(app.text("Shuffle my music", 20f, ink, 780, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) }, WRAP, WRAP, top = 10)
-        add(app.text(songCount(data.tracks.size), 13f, ink, 700, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) }, WRAP, WRAP, top = 4)
-        // The steel block with the theme's orange laid into the metal, so its brushing and highlights stay.
-        val face = metal(R.drawable.metal_steel).apply {
-            colorFilter = LightingColorFilter(Theme.c.accent and 0xFFFFFF, 0x1C1208)
-        }
+        minimumHeight = app.dp(188)
+        setPadding(dp(18), dp(16), dp(14), dp(20))
+        add(app.column {
+            add(View(app).apply { background = ShuffleDial() }, dp(36), dp(36))
+            add(app.text("Shuffle my music", 20f, ink, 780, 2), top = 10)
+            add(app.text(songCount(data.tracks.size), 13f, ink, 700, 1), top = 4)
+            space()
+            add(app.row {
+                setPadding(dp(13), dp(6), dp(17), dp(10))
+                minimumHeight = dp(44)
+                background = MetalBlock(app, METAL_STEEL)
+                // The key goes down with the card under the finger.
+                isDuplicateParentStateEnabled = true
+                add(app.icon(R.drawable.ic_play, ink), dp(17), dp(17), right = 6)
+                add(app.text("Play", 14f, ink, 780, 1), WRAP, WRAP)
+            }, WRAP, WRAP, top = 10)
+        }, 0, MATCH, 0.8f, right = 8)
+        val tapes = todaysCovers(data).map { Tape(app.cover(it, 180, 0), it.title) }
+        val rack = TapeChanger(app, tapes) { app.isPlaying() && !app.nowPlayingOpen() }
+        changer = rack
+        add(rack, 0, MATCH, 1.3f)
+        // The steel block with the theme's orange laid into the metal; its corners and screws keep their shape.
+        val face = MetalBlock(app, METAL_STEEL).apply { anodise(Theme.c.accent) }
         contentDescription = "Shuffle all songs"
         pressable(face, 14) { app.shuffle(data.tracks) }
     }

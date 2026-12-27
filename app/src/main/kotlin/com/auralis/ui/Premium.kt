@@ -191,7 +191,7 @@ internal interface PlayingCover {
 }
 
 /** The paper of the shell, less the reel window: where the artwork is printed. In the shell's 1000 x 640 units. */
-private fun cassetteLabel() = Path().apply {
+internal fun cassetteLabel() = Path().apply {
     fillType = Path.FillType.EVEN_ODD
     addRoundRect(RectF(52f, 46f, 948f, 500f), 22f, 22f, Path.Direction.CW)
     addRoundRect(RectF(197f, 233f, 803f, 440f), 103f, 103f, Path.Direction.CW)
@@ -232,7 +232,7 @@ private fun cassetteReel(c: Canvas, paint: Paint, x: Float, tape: Float, hub: Fl
 }
 
 /** The window behind the shell, with both reels; [done] is how much of the tape has wound across. */
-private fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, done: Float, turn: Float) {
+internal fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, done: Float, turn: Float) {
     val box = RectF(228f, 254f, 772f, 418f)
     paint.shader = null
     paint.style = Paint.Style.FILL
