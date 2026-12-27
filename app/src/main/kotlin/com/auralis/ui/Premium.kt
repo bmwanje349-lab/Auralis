@@ -28,7 +28,6 @@ internal object Art {
         val res = when {
             Theme.aurum -> R.drawable.bg_aurum
             Theme.tape -> R.drawable.bg_deck
-            Theme.aurora -> R.drawable.bg_aurora
             else -> return null
         }
         return Backdrop(get(context, res), scrim)
@@ -408,28 +407,5 @@ internal class PlayingCassette(context: Context, private val art: ImageView) : V
         if (!isShown) return
         // While still, look again now and then: the cover may only just have been read.
         postInvalidateDelayed(if (moving) 40L else 400L)
-    }
-}
-
-/** Aurora: the cover floats, lit from behind in its own colour, and breathes while music plays. */
-internal class GlowCoverView(context: Context) : ThemedCover(context) {
-    private var time = 0L
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val p = (min(w, h) * 0.075f).toInt()
-        setPadding(p, p, p, p)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val s = min(width, height).toFloat()
-        time += step()
-        val breathe = 1f + 0.16f * sin(time / 900.0).toFloat()
-        val round = s * 0.07f
-        rect.set(paddingLeft.toFloat(), paddingTop.toFloat(), width - paddingRight.toFloat(), height - paddingBottom.toFloat())
-        shadow(canvas, rect, round, s * 0.075f * breathe, blend(glow, Theme.c.accent, 0.35f))
-        drawArt(canvas, round)
-        line(0x55FFFFFF, s * 0.004f); canvas.drawRoundRect(rect, round, round, paint)
-        nextFrame()
     }
 }

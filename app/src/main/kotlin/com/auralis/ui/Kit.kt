@@ -42,7 +42,7 @@ internal object Theme {
     private val partners = intArrayOf(0xFF8B45F5.toInt(), 0xFFD83FC8.toInt(), 0xFF12B5CF.toInt(),
         0xFFF53B62.toInt(), 0xFF6D45E8.toInt(), 0xFF1397B8.toInt())
 
-    val styleNames = arrayOf("Auralis", "Aurum", "Cassette", "Aurora")
+    val styleNames = arrayOf("Auralis", "Wooden", "Cassette")
     var aurum = false
         private set
     private val gold = Palette(false, 0xFF100A06.toInt(), 0xFF22170E.toInt(), 0xFF332314.toInt(), 0xFF4A361F.toInt(),
@@ -51,11 +51,7 @@ internal object Theme {
         private set
     private val deck = Palette(false, 0xFF161719.toInt(), 0xFF222428.toInt(), 0xFF303338.toInt(), 0xFF3D4046.toInt(),
         0xFFF3EDE0.toInt(), 0xFFA9A59C.toInt(), 0xFFEE9440.toInt(), 0xFFC4552B.toInt(), 0xFF1B1D20.toInt())
-    var aurora = false
-        private set
-    private val north = Palette(false, 0xFF04101C.toInt(), 0xFF0F1E31.toInt(), 0xFF1A2C45.toInt(), 0xFF263A57.toInt(),
-        0xFFF1F7FF.toInt(), 0xFFA3B4CF.toInt(), 0xFF63EBC0.toInt(), 0xFF6F8CFF.toInt(), 0xFF052019.toInt())
-    val painted: Boolean get() = aurum || tape || aurora
+    val painted: Boolean get() = aurum || tape
     private var woodFaces: List<Typeface>? = null
     private var labelFace: Typeface? = null
 
@@ -94,9 +90,8 @@ internal object Theme {
     fun init(context: Context) {
         aurum = Prefs(context).style == 1
         tape = Prefs(context).style == 2
-        aurora = Prefs(context).style == 3
         TapeReel.use(context, tape)
-        c = if (aurora) north else if (tape) deck else if (aurum) gold else palette(resolved(context), Prefs(context).accent)
+        c = if (tape) deck else if (aurum) gold else palette(resolved(context), Prefs(context).accent)
         if (regularFace == null) {
             regularFace = face(context, 470)
             mediumFace = face(context, 600)

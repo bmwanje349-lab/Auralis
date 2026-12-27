@@ -164,7 +164,7 @@ internal class NowPlaying(private val app: MainActivity) {
             add(app.iconButton(R.drawable.ic_more, "More options") { more() }, dp(48), dp(48))
         })
 
-        art = (if (Theme.aurum) VinylView(app) else if (Theme.tape) CassetteView(app) else if (Theme.aurora) GlowCoverView(app) else ImageView(app)).apply {
+        art = (if (Theme.aurum) VinylView(app) else if (Theme.tape) CassetteView(app) else ImageView(app)).apply {
             if (!Theme.painted) roundCorners(26)
             elevation = app.dpf(18f)
             contentDescription = "Album cover"

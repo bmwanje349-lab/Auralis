@@ -27,7 +27,6 @@ internal fun MainActivity.themeCards(): View = row {
             when (i) {
                 1 -> { layer(R.drawable.bg_aurum, ImageView.ScaleType.CENTER_CROP, 0); layer(R.drawable.vinyl, ImageView.ScaleType.FIT_CENTER, 9); layer(R.drawable.knob_brass, ImageView.ScaleType.FIT_CENTER, 26) }
                 2 -> { layer(R.drawable.bg_deck, ImageView.ScaleType.CENTER_CROP, 0); layer(R.drawable.cassette_shell, ImageView.ScaleType.FIT_CENTER, 7) }
-                3 -> layer(R.drawable.bg_aurora, ImageView.ScaleType.CENTER_CROP, 0)
                 else -> {}
             }
             foreground = box(0, 14, if (chosen) Theme.c.accent else Theme.c.line)
@@ -150,7 +149,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
         val prefs = app.prefs
 
         section("Look") {
-            label("App theme", "Aurum is a walnut turntable, Cassette a tape deck, Aurora the northern lights")
+            label("App theme", "Wooden is a walnut turntable, Cassette a tape deck")
             add(app.themeCards(), top = 12, bottom = 12)
             if (prefs.style == 0) {
                 label("Brightness")
@@ -240,7 +239,7 @@ internal class SettingsScreen(app: MainActivity) : Screen(app) {
                 runCatching { app.startActivity(page) }.onFailure { app.toast("No app can open the page") }
             }
             link(R.drawable.ic_info, "Font licence", "Plus Jakarta Sans, SIL Open Font License") { licence("licenses/PlusJakartaSans-OFL.txt", "SIL Open Font License 1.1") }
-            link(R.drawable.ic_info, "Aurum font licence", "Vollkorn, SIL Open Font License") { licence("licenses/Vollkorn-OFL.txt", "SIL Open Font License 1.1") }
+            link(R.drawable.ic_info, "Wooden theme font licence", "Vollkorn, SIL Open Font License") { licence("licenses/Vollkorn-OFL.txt", "SIL Open Font License 1.1") }
             link(R.drawable.ic_info, "WebRTC licence", "Limiter tables, BSD licence") { licence("licenses/WebRTC-BSD.txt", "WebRTC project authors, BSD licence") }
         }
     }

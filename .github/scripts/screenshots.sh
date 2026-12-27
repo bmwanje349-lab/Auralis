@@ -144,7 +144,7 @@ open "play:6";      shot 22-dark-now-playing 9
 open "sound:0";     shot 23-dark-equalizer 6
 
 # The painted app themes.
-for style in 1 2 3; do
+for style in 1 2; do
   prefs 0 0 ug
   adb shell "run-as $PKG sed -i 's#</map>#<int name=\"style\" value=\"$style\" /></map>#' shared_prefs/auralis.prefs.xml"
   open "play:0";      shot 4$style-a-player 9
