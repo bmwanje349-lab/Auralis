@@ -13,16 +13,18 @@ import android.view.View
 import android.widget.ImageView
 import kotlin.math.*
 
-/** One tape in the rack: the song's cover, read into [art], and its name for a tape that has no picture. */
+/** One tape on the drum: the song's cover, read into [art], and its name for a tape that has no picture. */
 internal class Tape(val art: ImageView, val title: String)
 
 /**
- * Cassette: the covers on the shuffle card, as tapes standing in a bay cut into the deck. While music plays the
- * front tape's reels turn, and every so often it is flipped down and filed at the back while the next one steps up
- * and catches the light. When nothing plays the rack stands still and nothing is redrawn.
+ * Cassette: the covers on the shuffle card, as tapes on a drum behind a chrome-framed window. The front tape faces
+ * the listener with its reels turning; the others stand turned in towards it, all mirrored in a polished floor.
+ * While music plays the drum moves round one tape at a time. When nothing plays it stands still.
+ *
+ * [light] is told where the light on the deck's faceplate should be, so that it runs across as the drum turns.
  */
-internal class TapeChanger(context: Context, private val tapes: List<Tape>, private val playing: () -> Boolean) :
-    View(context) {
+internal class TapeChanger(context: Context, private val tapes: List<Tape>, private val playing: () -> Boolean,
+    private val light: (Float) -> Unit) : View(context) {
 
     private val shell = Art.get(context, R.drawable.cassette_shell)
     private val gloss = Art.get(context, R.drawable.cassette_gloss)
@@ -31,24 +33,32 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
     private val box = RectF()
-    private val bay = RectF()
+    private val frame = RectF()
+    private val well = RectF()
     private val camera = Camera()
-    private val tilt = Matrix()
+    private val turned = Matrix()
     private val seen = Rect()
+    private val d = resources.displayMetrics.density
 
-    /** How many tapes have been filed; the front one is this far along the list. */
-    private var turns = 0
-    /** Seconds since the front tape arrived, or since the flip began. */
-    private var time = 0f
-    private var flipping = false
+    /** Places on the drum: the tapes over again until there are enough that none is seen jumping round the back. */
+    private val places = if (tapes.isEmpty()) 0 else tapes.size * ((PLACES + tapes.size - 1) / tapes.size)
+    private val order = IntArray(places)
+
+    /** The place at the front. */
+    private var front = 0
+    /** Seconds since the front tape arrived, or since the drum began to move. */
+    private var time = SHEEN
+    private var moving = false
     private var angle = 0f
+    private var clock = 0f
     private var last = 0L
     private var scrolledAt = 0L
+    private var scrollLight = 0f
 
     /**
      * A tape painted into pictures of its own, in ordinary memory: [face] is the shell and label with the reel
-     * window left open, [whole] has the reels in it too. Only an upright front tape is drawn part by part, so that
-     * its reels can turn; a tape that is askew or tipping is one flat picture, which every phone can bend safely.
+     * window left open, [whole] has the reels in it too. Only the front tape at rest is drawn part by part, so that
+     * its reels can turn; a tape that is turned or travelling is one flat picture, which every phone can bend safely.
      */
     private class Painted(val picture: Drawable?, val face: Bitmap) {
         var whole: Bitmap? = null
@@ -60,34 +70,258 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
 
     private var tapeW = 0f
     private var tapeH = 0f
-    private var centre = 0f
     private var floor = 0f
-    private val d = resources.displayMetrics.density
 
-    fun scrolled() { scrolledAt = SystemClock.uptimeMillis() }
+    private var wallShade: Shader? = null
+    private var floorShade: Shader? = null
+    private var lampShade: Shader? = null
+    private var chrome: Shader? = null
 
-    /** Starts the rack moving if music is playing; harmless to call often. */
+    /** The page has moved to [y]; the faceplate's light moves a little with it, as on real metal. */
+    fun scrolled(y: Int) {
+        scrolledAt = SystemClock.uptimeMillis()
+        scrollLight = y / (420f * d)
+        light(REST + scrollLight)
+    }
+
+    /** Starts the drum moving if music is playing; harmless to call often. */
     fun wake() { if (last == 0L && moves()) invalidate() }
 
-    /** Stops at once, every tape squarely in its place. */
+    /** Stops at once, the front tape squarely in its place. */
     fun rest() {
-        flipping = false
+        moving = false
         time = SHEEN
         last = 0L
+        light(REST + scrollLight)
         invalidate()
     }
 
     private fun moves() = playing() && ValueAnimator.areAnimatorsEnabled() && isShown && getGlobalVisibleRect(seen)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        bay.set(d, d, w - d, h - d * 2f)
-        tapeW = min(bay.width() - 24f * d, (bay.height() - 18f * d - 2 * STEP * d) / 0.64f).coerceAtLeast(1f)
-        tapeH = tapeW * 0.64f
-        centre = bay.centerX()
-        floor = bay.centerY() + (tapeH + 2 * STEP * d) / 2f
+        frame.set(0f, 0f, w.toFloat(), h.toFloat())
+        well.set(frame)
+        well.inset(9f * d, 9f * d)
+        tapeH = min(well.height() * 0.68f, well.width() * 0.57f * 0.64f).coerceAtLeast(1f)
+        tapeW = tapeH / 0.64f
+        floor = well.top + well.height() * 0.80f
+        wallShade = LinearGradient(0f, well.top, 0f, floor,
+            intArrayOf(0xFF030304.toInt(), 0xFF141318.toInt(), 0xFF2B2830.toInt()), floatArrayOf(0f, 0.6f, 1f),
+            Shader.TileMode.CLAMP)
+        // Laid over the reflections, letting less of them through the further down they go.
+        floorShade = LinearGradient(0f, floor, 0f, well.bottom,
+            intArrayOf(0x14121116, 0xC4121116.toInt(), 0xFF08080A.toInt()), floatArrayOf(0f, 0.65f, 1f),
+            Shader.TileMode.CLAMP)
+        lampShade = RadialGradient(well.centerX(), floor - tapeH * 0.55f, tapeW * 0.95f,
+            intArrayOf(0x66FF9A32, 0x22FF7A1A, 0), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        // The bezel round the window, in the accent colour, anodised.
+        val accent = Theme.c.accent
+        chrome = LinearGradient(0f, 0f, w * 0.18f, h.toFloat(),
+            intArrayOf(shade(accent, 0.72f), shade(accent, 0.08f), shade(accent, -0.45f), shade(accent, 0.30f),
+                accent, shade(accent, -0.40f), shade(accent, 0.55f)),
+            floatArrayOf(0f, 0.12f, 0.34f, 0.52f, 0.66f, 0.86f, 1f), Shader.TileMode.CLAMP)
         time = SHEEN
         pictured.clear()
     }
+
+    override fun onDraw(canvas: Canvas) {
+        val live = moves()
+        val now = SystemClock.uptimeMillis()
+        val settled = now - scrolledAt >= SETTLE_MS
+        // A turn that has begun is always finished, so a pause never leaves the drum between two tapes.
+        val going = (live || moving) && settled && isShown
+        val passed = if (going && last != 0L) min((now - last) / 1000f, 0.05f) else 0f
+        last = if (going) now else 0L
+        if (live) {
+            angle = (angle + passed * 150f) % 360f
+            clock += passed
+        }
+        time += passed
+        if (moving && time >= TRAVEL) {
+            moving = false
+            time = 0f
+            if (places > 0) front = (front + 1) % places
+            light(REST + scrollLight)
+        } else if (!moving && live && tapes.size > 1 && time >= HOLD) {
+            moving = true
+            time = 0f
+            // The tapes are pictured again, with their reels where they have just stopped.
+            for (made in pictured.values) made.fresh = false
+        }
+        var along = 0f
+        if (moving) {
+            val t = (time / TRAVEL).coerceIn(0f, 1f)
+            // Away gently, a little past the mark, and back onto it.
+            along = smooth(t) + 0.05f * sin(((t - 0.6f) / 0.4f).coerceIn(0f, 1f) * PI.toFloat())
+            val run = smooth(t) * 2f
+            light((if (run <= 1f) REST + run else REST + run - 2f) + scrollLight)
+        }
+
+        deck(canvas)
+        canvas.save()
+        canvas.clipRect(well)
+        drum(canvas, front + along)
+        canvas.restore()
+        glass(canvas)
+
+        when {
+            !isShown -> Unit
+            !settled -> postInvalidateDelayed(SETTLE_MS)
+            live || moving -> postInvalidateOnAnimation()
+            // Paused: look again now and then, as a cover may only just have been read.
+            else -> postInvalidateDelayed(600L)
+        }
+    }
+
+    /** How far round the drum [place] is from the front: 0 at the front, negative to the left. */
+    private fun offset(place: Int, at: Float): Float {
+        var o = (place - at) % places
+        if (o > places / 2f) o -= places
+        if (o < -places / 2f) o += places
+        return o
+    }
+
+    private fun drum(c: Canvas, at: Float) {
+        if (places == 0) return
+        // Furthest first, so that each tape covers the ones behind it.
+        for (i in 0 until places) {
+            var j = i
+            while (j > 0 && abs(offset(order[j - 1], at)) < abs(offset(i, at))) {
+                order[j] = order[j - 1]
+                j--
+            }
+            order[j] = i
+        }
+        for (place in order) draw(c, tapes[place % tapes.size], offset(place, at), true)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
+        paint.shader = floorShade
+        c.drawRect(well.left, floor, well.right, well.bottom, paint)
+        // The edge of the floor catches the light.
+        paint.shader = LinearGradient(well.left, 0f, well.right, 0f, intArrayOf(0, 0x80FFD9A8.toInt(), 0), null,
+            Shader.TileMode.CLAMP)
+        c.drawRect(well.left, floor, well.right, floor + d, paint)
+        paint.shader = null
+        for (place in order) draw(c, tapes[place % tapes.size], offset(place, at), false)
+    }
+
+    /** One tape [o] places from the front, or its image in the floor. */
+    private fun draw(c: Canvas, tape: Tape, o: Float, mirrored: Boolean) {
+        val away = abs(o)
+        val alpha = (3f - away).coerceIn(0f, 1f)
+        if (alpha <= 0f) return
+        val side = sign(o)
+        val near = min(away, 1f)
+        val far = (away - 1f).coerceIn(0f, 1f)
+        val size = 1f - 0.15f * near - 0.14f * far
+        val w = tapeW * size
+        val h = tapeH * size
+        val x = well.centerX() + side * well.width() * (0.335f * near + 0.095f * (away - 1f).coerceAtLeast(0f))
+        // The front tape floats just off the floor.
+        val lift = (1f - near) * (5f * d + 2f * d * sin(clock * 2.1f))
+        val bottom = floor - lift
+        val atRest = o == 0f
+        val made = painted(tape)
+
+        c.save()
+        if (mirrored) c.scale(1f, -1f, x, floor)
+        if (side != 0f) {
+            camera.save()
+            camera.setLocation(0f, 0f, -11f * d)
+            // Each tape turns in to face the front one.
+            camera.rotateY(-side * near * 48f)
+            camera.getMatrix(turned)
+            camera.restore()
+            turned.preTranslate(-x, -(bottom - h / 2f))
+            turned.postTranslate(x, bottom - h / 2f)
+            c.concat(turned)
+        }
+        c.translate(x - w / 2f, bottom - h)
+        c.scale(w / 1000f, w / 1000f)
+
+        // Tapes further round stand in shadow.
+        val lit = (255 - 45f * near - 75f * far).toInt().coerceIn(0, 255)
+        paint.style = Paint.Style.FILL
+        paint.shader = null
+        paint.color = Color.WHITE
+        paint.alpha = (255 * alpha * if (mirrored) 0.75f else 1f).toInt()
+        paint.colorFilter = if (lit < 255) LightingColorFilter(Color.rgb(lit, lit, lit), 0) else null
+        box.set(0f, 0f, 1000f, 640f)
+        if (atRest && !mirrored) {
+            // Smaller than on the player, so the hubs are drawn a little bigger for their turning to be seen.
+            cassetteWindow(c, paint, clip, 68f, 0.42f, angle)
+            paint.shader = null
+            paint.color = Color.WHITE
+            box.set(0f, 0f, 1000f, 640f)
+            c.drawBitmap(made.face, null, box, paint)
+        } else {
+            c.drawBitmap(whole(made, angle), null, box, paint)
+        }
+        paint.colorFilter = null
+        paint.alpha = 255
+
+        if (atRest && !mirrored && time < SHEEN) {
+            val at = -420f + 1840f * smooth(time / SHEEN)
+            paint.color = Color.WHITE
+            paint.shader = LinearGradient(at - 220f, 0f, at + 220f, 140f,
+                intArrayOf(0, 0x30FFF4DE, 0x99FFFFFF.toInt(), 0x30FFF4DE, 0),
+                floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f), Shader.TileMode.CLAMP)
+            box.set(2f, 2f, 998f, 638f)
+            c.drawRoundRect(box, 34f, 34f, paint)
+            paint.shader = null
+        }
+        c.restore()
+    }
+
+    /** The window's chrome frame and the dark room behind it, lit from the middle. */
+    private fun deck(c: Canvas) {
+        paint.style = Paint.Style.FILL
+        // The bezel sits in a dark cut in the faceplate, which sets it off from the metal round it.
+        paint.shader = null
+        paint.color = 0xFF2A2D33.toInt()
+        c.drawRoundRect(frame, 20f * d, 20f * d, paint)
+        paint.color = Color.BLACK
+        paint.shader = chrome
+        box.set(frame)
+        box.inset(3f * d, 3f * d)
+        c.drawRoundRect(box, 17f * d, 17f * d, paint)
+        paint.shader = wallShade
+        c.drawRoundRect(well, 13f * d, 13f * d, paint)
+        paint.shader = lampShade
+        c.drawRoundRect(well, 13f * d, 13f * d, paint)
+        paint.shader = null
+    }
+
+    /** What lies in front of the tapes: the shade under the frame and the pane's own reflection. */
+    private fun glass(c: Canvas) {
+        c.save()
+        clip.rewind()
+        clip.addRoundRect(well, 13f * d, 13f * d, Path.Direction.CW)
+        c.clipPath(clip)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
+        paint.shader = LinearGradient(0f, well.top, 0f, well.top + 18f * d, 0xB0000000.toInt(), 0,
+            Shader.TileMode.CLAMP)
+        c.drawRect(well.left, well.top, well.right, well.top + 18f * d, paint)
+        for (end in floatArrayOf(well.left, well.right)) {
+            val inner = if (end == well.left) end + 16f * d else end - 16f * d
+            paint.shader = LinearGradient(end, 0f, inner, 0f, 0x90000000.toInt(), 0, Shader.TileMode.CLAMP)
+            c.drawRect(min(end, inner), well.top, max(end, inner), well.bottom, paint)
+        }
+        paint.shader = LinearGradient(well.left, well.top, well.left + well.width() * 0.42f, well.bottom,
+            intArrayOf(0, 0, 0x14FFFFFF, 0x05FFFFFF, 0), floatArrayOf(0f, 0.34f, 0.36f, 0.6f, 0.61f),
+            Shader.TileMode.CLAMP)
+        c.drawRect(well, paint)
+        c.restore()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f * d
+        paint.shader = null
+        paint.color = 0xE6000000.toInt()
+        c.drawRoundRect(well, 13f * d, 13f * d, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    private fun smooth(t: Float) = t * t * (3f - 2f * t)
 
     private fun painted(tape: Tape): Painted {
         var picture: Drawable? = tape.art.drawable
@@ -130,146 +364,6 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         return picture
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val live = moves()
-        val now = SystemClock.uptimeMillis()
-        val settled = now - scrolledAt >= SETTLE_MS
-        // A flip that has begun is always finished, so a pause never leaves a tape half way.
-        val going = (live || flipping) && settled && isShown
-        val passed = if (going && last != 0L) min((now - last) / 1000f, 0.05f) else 0f
-        last = if (going) now else 0L
-        if (live) angle = (angle + passed * 150f) % 360f
-        time += passed
-        if (flipping && time >= FLIP) {
-            flipping = false
-            time = 0f
-            if (tapes.isNotEmpty()) turns = (turns + 1) % tapes.size
-        } else if (!flipping && live && tapes.size > 1 && time >= HOLD) {
-            flipping = true
-            time = 0f
-            // The tapes are pictured again, with their reels where they have just stopped.
-            for (made in pictured.values) made.fresh = false
-        }
-
-        well(canvas)
-        canvas.save()
-        canvas.clipRect(bay)
-        rack(canvas)
-        canvas.restore()
-        rim(canvas)
-
-        when {
-            !isShown -> Unit
-            !settled -> postInvalidateDelayed(SETTLE_MS)
-            live || flipping -> postInvalidateOnAnimation()
-            // Paused: look again now and then, as a cover may only just have been read.
-            else -> postInvalidateDelayed(600L)
-        }
-    }
-
-    private fun rack(c: Canvas) {
-        val count = tapes.size
-        if (count == 0) return
-        fun tape(place: Int) = tapes[(turns + place) % count]
-        if (!flipping) {
-            for (place in count - 1 downTo 0) {
-                val shine = if (place == 0 && time < SHEEN) time / SHEEN else -1f
-                draw(c, tape(place), place.toFloat(), 0f, 0f, if (place == 0) angle else 30f, shine)
-            }
-            return
-        }
-        val p = (time / FLIP).coerceIn(0f, 1f)
-        // The front tape tips over until it is edge on, and only then moves to the back, so nothing pops through.
-        val falling = p < TIP
-        if (!falling) {
-            val v = smooth((p - TIP) / (1f - TIP))
-            draw(c, tape(0), (count - 1).toFloat(), 86f * (1f - v), -12f * d * (1f - v), 30f, -1f)
-        }
-        // The others step forward together, going a little past their places and settling back.
-        val u = ((p - 0.24f) / 0.62f).coerceIn(0f, 1f) - 1f
-        val step = 1f + u * u * (2.2f * u + 1.2f)
-        for (place in count - 1 downTo 1) draw(c, tape(place), place - step, 0f, 0f, if (place == 1) angle else 30f, -1f)
-        if (falling) {
-            val v = p / TIP
-            draw(c, tape(0), 0f, 86f * v * v, -6f * d * sin(v * PI.toFloat() / 2f), angle, -1f)
-        }
-    }
-
-    /**
-     * One tape, [place] steps from the front, tipped [lean] degrees about its lower edge and raised by [lift].
-     * [shine] from 0 to 1 carries a band of light across it.
-     */
-    private fun draw(c: Canvas, tape: Tape, place: Float, lean: Float, lift: Float, turn: Float, shine: Float) {
-        val size = 1f - place * 0.075f
-        val w = tapeW * size
-        val h = tapeH * size
-        val bottom = floor - place * STEP * d + lift
-        c.save()
-        if (lean != 0f) {
-            camera.save()
-            camera.setLocation(0f, 0f, -9f * d)
-            camera.rotateX(lean)
-            camera.getMatrix(tilt)
-            camera.restore()
-            tilt.preTranslate(-centre, -bottom)
-            tilt.postTranslate(centre, bottom)
-            c.concat(tilt)
-        }
-        // The tapes behind stand a little askew, so that each cover shows.
-        c.rotate(askew(place), centre, bottom - h / 2f)
-        c.translate(centre - w / 2f, bottom - h)
-        c.scale(w / 1000f, w / 1000f)
-
-        paint.shader = null
-        paint.style = Paint.Style.FILL
-        for (i in 1..5) {
-            paint.color = 0x1A000000
-            box.set(-i * 5f, -i * 4f + 18f, 1000f + i * 5f, 640f + i * 6f)
-            c.drawRoundRect(box, 44f + i * 5f, 44f + i * 5f, paint)
-        }
-
-        val made = painted(tape)
-        paint.shader = null
-        paint.color = Color.WHITE
-        box.set(0f, 0f, 1000f, 640f)
-        if (place == 0f && lean == 0f) {
-            // Smaller than on the player, so the hubs are drawn a little bigger for their turning to be seen.
-            cassetteWindow(c, paint, clip, 68f, 0.42f, turn)
-            paint.shader = null
-            paint.color = Color.WHITE
-            box.set(0f, 0f, 1000f, 640f)
-            c.drawBitmap(made.face, null, box, paint)
-        } else {
-            c.drawBitmap(whole(made, turn), null, box, paint)
-        }
-
-        // Tapes further back stand in the shade of the bay.
-        val shade = (place.coerceAtLeast(0f) * 40f).toInt().coerceIn(0, 120)
-        if (shade > 0) {
-            paint.color = Color.argb(shade, 8, 7, 8)
-            box.set(2f, 2f, 998f, 638f)
-            c.drawRoundRect(box, 34f, 34f, paint)
-        }
-        if (shine >= 0f) {
-            val x = -420f + 1840f * smooth(shine)
-            paint.color = Color.WHITE
-            paint.shader = LinearGradient(x - 200f, 0f, x + 200f, 120f,
-                intArrayOf(0, 0x30FFF4DE, 0x8CFFFFFF.toInt(), 0x30FFF4DE, 0), floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f),
-                Shader.TileMode.CLAMP)
-            box.set(2f, 2f, 998f, 638f)
-            c.drawRoundRect(box, 34f, 34f, paint)
-            paint.shader = null
-        }
-        c.restore()
-    }
-
-    /** Degrees a tape leans sideways at [place]: none at the front, then one way and the other. */
-    private fun askew(place: Float): Float {
-        val at = place.coerceIn(0f, (LEAN.size - 1).toFloat())
-        val i = at.toInt().coerceAtMost(LEAN.size - 2)
-        return LEAN[i] + (LEAN[i + 1] - LEAN[i]) * (at - i)
-    }
-
     private fun printLabel(c: Canvas, tape: Tape, picture: Drawable?) {
         val bitmap = (picture as? BitmapDrawable)?.bitmap
         c.save()
@@ -297,51 +391,195 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         c.restore()
     }
 
-    /** The bay the tapes stand in: dark inside, shaded under its upper edge. */
-    private fun well(c: Canvas) {
-        paint.style = Paint.Style.FILL
-        paint.color = Color.BLACK
-        paint.shader = LinearGradient(0f, bay.top, 0f, bay.bottom,
-            intArrayOf(0xFF070708.toInt(), 0xFF1B1A1C.toInt(), 0xFF2A282A.toInt()), floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP)
-        c.drawRoundRect(bay, 14f * d, 14f * d, paint)
-        paint.shader = null
+    private companion object {
+        /** The fewest places on the drum. */
+        const val PLACES = 6
+        const val HOLD = 2.4f
+        const val TRAVEL = 1.15f
+        const val SHEEN = 0.9f
+        /** Where the light lies on the faceplate when nothing moves. */
+        const val REST = 0.3f
+        const val SETTLE_MS = 180L
     }
+}
 
-    private fun rim(c: Canvas) {
+/** [colour] taken [t] of the way to white, or below nought, that far towards black. */
+private fun shade(colour: Int, t: Float): Int {
+    val to = if (t > 0f) 255 else 0
+    val k = abs(t)
+    fun mix(from: Int) = (from + (to - from) * k).toInt()
+    return Color.rgb(mix(Color.red(colour)), mix(Color.green(colour)), mix(Color.blue(colour)))
+}
+
+/**
+ * Brushed metal for the deck's face: bands of reflected light, the grain of the brush, a moving
+ * highlight, a polished bevel, a thick lower edge it sinks onto when pressed, and four slotted screws.
+ */
+internal class DeckPlate(private val colour: Int, private val d: Float) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val face = RectF()
+    private val grain = Paint().apply { shader = BitmapShader(brushed(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
+    private var down = false
+
+    /** Where the highlight lies, as a share of the width. */
+    var light = 0.3f
+        set(value) {
+            if (field != value) { field = value; invalidateSelf() }
+        }
+
+    private fun tone(t: Float) = shade(colour, t)
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val r = 20f * d
+        val sink = if (down) 3f * d else 0f
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        canvas.save()
+        canvas.translate(b.left.toFloat(), b.top.toFloat())
+
+        // The block's thickness, seen along its lower edge.
         paint.style = Paint.Style.FILL
         paint.color = Color.BLACK
-        paint.shader = LinearGradient(0f, bay.top, 0f, bay.top + 16f * d, 0xB0000000.toInt(), 0, Shader.TileMode.CLAMP)
-        c.save()
-        clip.rewind()
-        clip.addRoundRect(bay, 14f * d, 14f * d, Path.Direction.CW)
-        c.clipPath(clip)
-        c.drawRect(bay.left, bay.top, bay.right, bay.top + 16f * d, paint)
-        c.restore()
-        // Dark where the cut starts, bright where its lower lip meets the light.
+        paint.shader = LinearGradient(0f, h - 20f * d, 0f, h, tone(-0.45f), tone(-0.72f), Shader.TileMode.CLAMP)
+        face.set(0f, 6f * d, w, h)
+        canvas.drawRoundRect(face, r, r, paint)
+
+        face.set(0f, sink, w, h - 6f * d + sink)
+        paint.shader = LinearGradient(0f, face.top, w * 0.10f, face.bottom,
+            intArrayOf(tone(0.80f), tone(0.12f), tone(-0.26f), tone(0.22f), tone(0.62f), tone(-0.10f), tone(0.40f),
+                tone(0.20f), tone(-0.30f)),
+            floatArrayOf(0f, 0.09f, 0.27f, 0.43f, 0.50f, 0.66f, 0.79f, 0.90f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(face, r, r, paint)
+        canvas.drawRoundRect(face, r, r, grain)
+
+        val x = w * (light * 1.5f - 0.2f)
+        paint.shader = LinearGradient(x - w * 0.22f, 0f, x + w * 0.22f, h * 0.22f,
+            intArrayOf(0, 0x22FFFFFF, 0xA0FFFFFF.toInt(), 0x22FFFFFF, 0), floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f),
+            Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(face, r, r, paint)
+
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.5f * d
-        paint.shader = LinearGradient(0f, bay.top, 0f, bay.bottom,
-            intArrayOf(0xE0000000.toInt(), 0x60000000, 0xC0FFFFFF.toInt()), floatArrayOf(0f, 0.6f, 1f),
-            Shader.TileMode.CLAMP)
-        c.drawRoundRect(bay, 14f * d, 14f * d, paint)
+        paint.strokeWidth = 2.6f * d
+        paint.shader = LinearGradient(0f, face.top, 0f, face.bottom,
+            intArrayOf(0xFFFFFFFF.toInt(), 0x66FFFFFF, 0x22000000, 0xB0FFFFFF.toInt()),
+            floatArrayOf(0f, 0.2f, 0.75f, 1f), Shader.TileMode.CLAMP)
+        face.inset(1.3f * d, 1.3f * d)
+        canvas.drawRoundRect(face, r - 1.3f * d, r - 1.3f * d, paint)
+        paint.strokeWidth = d
         paint.shader = null
+        paint.color = 0x55000000
+        face.inset(2f * d, 2f * d)
+        canvas.drawRoundRect(face, r - 3.3f * d, r - 3.3f * d, paint)
         paint.style = Paint.Style.FILL
+
+        val inset = 13f * d
+        screw(canvas, inset, sink + inset, 35f)
+        screw(canvas, w - inset, sink + inset, -20f)
+        screw(canvas, inset, h - 6f * d + sink - inset, -55f)
+        screw(canvas, w - inset, h - 6f * d + sink - inset, 15f)
+        canvas.restore()
     }
 
-    private fun smooth(t: Float) = t * t * (3f - 2f * t)
+    private fun screw(c: Canvas, x: Float, y: Float, turn: Float) {
+        val r = 5f * d
+        paint.color = 0x66000000
+        paint.shader = null
+        c.drawCircle(x, y + 0.6f * d, r + 1.2f * d, paint)
+        paint.color = Color.BLACK
+        paint.shader = SweepGradient(x, y, intArrayOf(0xFFF5F6F8.toInt(), 0xFF6E727A.toInt(), 0xFFD9DCE1.toInt(),
+            0xFF555961.toInt(), 0xFFF5F6F8.toInt()), null)
+        c.drawCircle(x, y, r, paint)
+        paint.shader = null
+        c.save()
+        c.rotate(turn, x, y)
+        paint.color = 0xFF26272B.toInt()
+        c.drawRoundRect(x - r * 0.72f, y - 0.9f * d, x + r * 0.72f, y + 0.9f * d, d, d, paint)
+        c.restore()
+    }
+
+    override fun isStateful() = true
+    override fun onStateChange(state: IntArray): Boolean {
+        val now = state.contains(android.R.attr.state_pressed)
+        if (now == down) return false
+        down = now
+        invalidateSelf()
+        return true
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(filter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     private companion object {
-        /** How far each tape stands above the one in front, in dp. */
-        const val STEP = 22f
-        const val HOLD = 2.6f
-        const val FLIP = 1.15f
-        const val SHEEN = 0.9f
-        /** The part of a flip spent tipping the front tape over. */
-        const val TIP = 0.42f
-        const val SETTLE_MS = 180L
-        val LEAN = floatArrayOf(0f, -5f, 4.5f)
+        private var kept: Bitmap? = null
+
+        /** Fine lines of light and shade running across, as a wire brush leaves them; made once. */
+        fun brushed(): Bitmap = kept ?: run {
+            val w = 512
+            val h = 256
+            val random = java.util.Random(11)
+            val pixels = IntArray(w * h)
+            for (y in 0 until h) {
+                val line = random.nextFloat() - 0.5f
+                var drift = 0f
+                for (x in 0 until w) {
+                    drift = drift * 0.93f + (random.nextFloat() - 0.5f) * 0.22f
+                    val v = (line * 0.75f + drift).coerceIn(-0.6f, 0.6f)
+                    val a = (abs(v) * 120f).toInt()
+                    pixels[y * w + x] = if (v > 0f) Color.argb(a, 255, 255, 255) else Color.argb(a, 12, 16, 24)
+                }
+            }
+            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888).also { kept = it }
+        }
     }
+}
+
+/** The Play key: an anodised bar in [colour] on a dark edge, going down with the card under the finger. */
+internal class AccentKey(private val colour: Int, private val d: Float) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val face = RectF()
+    private var down = false
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val r = 12f * d
+        val sink = if (down) 2.5f * d else 0f
+        paint.style = Paint.Style.FILL
+        paint.shader = null
+        paint.color = shade(colour, -0.70f)
+        face.set(b.left.toFloat(), b.top + 4f * d, b.right.toFloat(), b.bottom.toFloat())
+        canvas.drawRoundRect(face, r, r, paint)
+        face.set(b.left.toFloat(), b.top + sink, b.right.toFloat(), b.bottom - 4f * d + sink)
+        paint.color = Color.BLACK
+        paint.shader = LinearGradient(0f, face.top, 0f, face.bottom,
+            intArrayOf(shade(colour, 0.62f), shade(colour, 0.22f), shade(colour, -0.22f), colour,
+                shade(colour, 0.38f)),
+            floatArrayOf(0f, 0.42f, 0.52f, 0.74f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(face, r, r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = d
+        paint.shader = null
+        paint.color = 0x99FFFFFF.toInt()
+        face.inset(1.2f * d, 1.2f * d)
+        canvas.drawRoundRect(face, r - d, r - d, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    override fun isStateful() = true
+    override fun onStateChange(state: IntArray): Boolean {
+        val now = state.contains(android.R.attr.state_pressed)
+        if (now == down) return false
+        down = now
+        invalidateSelf()
+        return true
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(filter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 /**

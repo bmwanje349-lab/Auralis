@@ -51,7 +51,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         refresh()
         scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
             swing.scrolled()
-            changer?.scrolled()
+            changer?.scrolled(y)
             followScroll(y, y - oldY)
         }
         return FrameLayout(app).apply {
@@ -281,42 +281,42 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         setOnClickListener { app.shuffle(data.tracks) }
     }
 
-    /** The three albums shown on the shuffle card; another three each day. */
-    private fun todaysCovers(data: LibraryData) = data.tracks.distinctBy { it.albumId }.let { list ->
-        if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
+    /** The albums shown on the shuffle card; others each day. */
+    private fun todaysCovers(data: LibraryData, count: Int = 3) = data.tracks.distinctBy { it.albumId }.let { list ->
+        if (list.size <= count) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(count)
     }
 
     /**
-     * Cassette: the shuffle card as the face of a tape deck, a block of orange metal with the covers standing as
-     * tapes in a bay cut into it, and a steel Play key.
+     * Cassette: the shuffle card as the face of a tape deck, a block of brushed orange metal with the covers on a
+     * drum of tapes behind a chrome window, and a chrome Play key under it.
      */
-    private fun metalHero(data: LibraryData): View = app.row {
-        val ink = 0xFF17181C.toInt()
-        minimumHeight = app.dp(188)
-        setPadding(dp(18), dp(16), dp(14), dp(20))
-        add(app.column {
-            add(View(app).apply { background = ShuffleDial() }, dp(36), dp(36))
-            add(app.text("Shuffle my music", 20f, ink, 780, 2), top = 10)
-            add(app.text(songCount(data.tracks.size), 13f, ink, 700, 1), top = 4)
-            space()
-            add(app.row {
-                setPadding(dp(13), dp(6), dp(17), dp(10))
-                minimumHeight = dp(44)
-                background = MetalBlock(app, METAL_STEEL)
-                // The key goes down with the card under the finger.
-                isDuplicateParentStateEnabled = true
-                add(app.icon(R.drawable.ic_play, ink), dp(17), dp(17), right = 6)
-                add(app.text("Play", 14f, ink, 780, 1), WRAP, WRAP)
-            }, WRAP, WRAP, top = 10)
-        }, 0, MATCH, 0.8f, right = 8)
-        val tapes = todaysCovers(data).map { Tape(app.cover(it, 180, 0), it.title) }
-        val rack = TapeChanger(app, tapes) { app.isPlaying() && !app.nowPlayingOpen() }
+    private fun metalHero(data: LibraryData): View = app.column {
+        val ink = 0xFF15171C.toInt()
+        val d = resources.displayMetrics.density
+        val face = DeckPlate(0xFFBCC1C9.toInt(), d)
+        setPadding(dp(14), dp(14), dp(14), dp(22))
+        val tapes = todaysCovers(data, 6).map { Tape(app.cover(it, 200, 0), it.title) }
+        val rack = TapeChanger(app, tapes, { app.isPlaying() && !app.nowPlayingOpen() }) { face.light = it }
         changer = rack
-        add(rack, 0, MATCH, 1.3f)
-        // The steel block with the theme's orange laid into the metal; its corners and screws keep their shape.
-        val face = MetalBlock(app, METAL_STEEL).apply { anodise(Theme.c.accent) }
+        add(rack, MATCH, dp(196))
+        add(app.row {
+            gravity = Gravity.CENTER_VERTICAL
+            add(View(app).apply { background = ShuffleDial() }, dp(42), dp(42), right = 10)
+            add(app.column {
+                add(app.text("Shuffle my music", 19f, ink, 780, 2))
+                add(app.text(songCount(data.tracks.size), 12.5f, ink, 700, 1), top = 2)
+            }, 0, WRAP, 1f, right = 8)
+            add(app.row {
+                gravity = Gravity.CENTER
+                setPadding(dp(15), dp(6), dp(18), dp(10))
+                minimumHeight = dp(46)
+                background = AccentKey(Theme.c.accent, d)
+                add(app.icon(R.drawable.ic_play, ink), dp(16), dp(16), right = 6)
+                add(app.text("Play", 14.5f, ink, 780, 1), WRAP, WRAP)
+            }, WRAP, WRAP)
+        }, top = 14)
         contentDescription = "Shuffle all songs"
-        pressable(face, 14) { app.shuffle(data.tracks) }
+        pressable(face, 20) { app.shuffle(data.tracks) }
     }
 
     private fun metal(res: Int) = BitmapDrawable(app.resources, Art.get(app, res))
