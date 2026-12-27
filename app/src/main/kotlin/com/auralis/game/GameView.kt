@@ -254,6 +254,7 @@ internal class GameView(context: Context) : View(context) {
         judged = 0
         failIndex = -1
         clearedFor = 0f
+        afterDone = 0f
         nowMs = 0.0
         fever = 0f
         kick = 0f
@@ -290,6 +291,8 @@ internal class GameView(context: Context) : View(context) {
     /** Every tile has been hit, so the round is won even if the song stops before the bar fills. */
     val cleared: Boolean get() = count > 0 && head >= count
     private var clearedFor = 0f
+    /** Seconds since the round was won, so scenery can finish what it was doing. */
+    private var afterDone = 0f
 
     private fun layoutMetrics() {
         if (w == 0 || h == 0) return
@@ -467,6 +470,7 @@ internal class GameView(context: Context) : View(context) {
             sideSparks(laneColor[lane], laneBright[lane], 1)
         }
 
+        if (phase == DONE) afterDone += dt
         if (phase != PLAY) return
         // A tile that went past its window untouched ends the round.
         while (head < count && state[head].toInt() != 0) head++
@@ -497,7 +501,8 @@ internal class GameView(context: Context) : View(context) {
 
     private fun drawBackdrop(canvas: Canvas) {
         if (skin != GameSkin.CLASSIC) {
-            painter.backdrop(canvas, skin, w.toFloat(), h.toFloat(), clockTime, kick)
+            val length = if (lastTile > 0) (lastTile + 1400) / 1000f else 0f
+            painter.backdrop(canvas, skin, w.toFloat(), h.toFloat(), clockTime, kick, (nowMs / 1000.0).toFloat() + afterDone, length)
             return
         }
         fill.shader = null
@@ -526,7 +531,8 @@ internal class GameView(context: Context) : View(context) {
 
     private fun drawLanes(canvas: Canvas) {
         for (i in 0..3) {
-            val strength = (0.16f + energy * 0.22f + laneFlash[i] * 0.7f + fever * 0.12f).coerceIn(0f, 1f)
+            val ambient = if (skin == GameSkin.FLAP) 0.02f + energy * 0.05f else 0.16f + energy * 0.22f
+            val strength = (ambient + laneFlash[i] * 0.7f + fever * 0.12f).coerceIn(0f, 1f)
             fill.shader = beamShader[i]
             fill.alpha = (strength * 255).toInt()
             canvas.drawRect(laneW * i + 1f, 0f, laneW * (i + 1) - 1f, hitY + tileH * 0.5f, fill)
