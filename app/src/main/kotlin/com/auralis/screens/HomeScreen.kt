@@ -3,6 +3,7 @@ package com.auralis
 import android.graphics.drawable.BitmapDrawable
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.LightingColorFilter
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
@@ -159,7 +160,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
 
         search = searchBox().also { body.add(it, MATCH, app.dp(52), left = 20, right = 20, top = 12) }
 
-        body.add(hero(data), MATCH, WRAP, left = 20, right = 20, top = 16)
+        body.add(if (Theme.tape) metalHero(data) else hero(data), MATCH, WRAP, left = 20, right = 20, top = 16)
 
         val favourites = favouriteCount(data)
         val tall = app.dp(if (Theme.tape) 128 else 112)
@@ -238,7 +239,7 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         val covers = data.tracks.distinctBy { it.albumId }.let { list ->
             if (list.size <= 3) list else list.shuffled(java.util.Random(Calendar.getInstance().get(Calendar.DAY_OF_YEAR).toLong())).take(3)
         }
-        addView(View(app).apply { background = if (Theme.tape) context.pillFill(true, 37) else if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
+        addView(View(app).apply { background = if (Theme.aurum) app.box(Theme.c.raised, 28) else app.gradient(Theme.c.accent, Theme.c.accent2, 28) },
             FrameLayout.LayoutParams(MATCH, MATCH))
         // A little fan of covers from the listener's own music, on a layer of its own under the words.
         val deck = FrameLayout(app)
@@ -255,20 +256,42 @@ internal class HomeScreen(app: MainActivity) : Screen(app) {
         addView(deck, FrameLayout.LayoutParams(MATCH, MATCH))
         addView(app.column {
             setPadding(dp(20), dp(18), dp(20), dp(18))
-            add(app.text("Shuffle my music", 20f, pillInk(Color.WHITE), 780, 2), dp(160), WRAP)
-            add(app.text(songCount(data.tracks.size), 13f, pillInk(Color.argb(215, 255, 255, 255)), 600, 1), top = 6)
+            add(app.text("Shuffle my music", 20f, Color.WHITE, 780, 2), dp(160), WRAP)
+            add(app.text(songCount(data.tracks.size), 13f, Color.argb(215, 255, 255, 255), 600, 1), top = 6)
             space()
             add(app.row {
                 setPadding(dp(14), dp(6), dp(18), dp(6))
                 minimumHeight = dp(42)
-                background = if (Theme.tape) context.pillFill(false, 21) else context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
-                add(app.icon(R.drawable.ic_play, pillInk(Theme.c.accent)), dp(18), dp(18), right = 7)
+                background = context.box(if (Theme.aurum) Theme.c.accent else Color.WHITE, 21)
+                add(app.icon(R.drawable.ic_play, Theme.c.accent), dp(18), dp(18), right = 7)
                 add(app.text("Play", 14f, 0xFF1B1429.toInt(), 780, 1), WRAP, WRAP)
             }, WRAP, WRAP)
         }, FrameLayout.LayoutParams(MATCH, MATCH))
         contentDescription = "Shuffle all songs"
         foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), null, app.box(Color.WHITE, 28))
         setOnClickListener { app.shuffle(data.tracks) }
+    }
+
+    /** Cassette: shuffle as one more block of brushed metal, built like the shortcuts under it, in orange. */
+    private fun metalHero(data: LibraryData): LinearLayout = app.column {
+        gravity = Gravity.CENTER_HORIZONTAL
+        minimumHeight = app.dp(148)
+        setPadding(dp(8), dp(22), dp(8), dp(30))
+        val ink = 0xFF17181C.toInt()
+        val lip = 0xA0FFFFFF.toInt()
+        add(FrameLayout(app).apply {
+            addView(app.icon(R.drawable.ic_shuffle, lip).apply { translationY = app.dpf(1.2f) })
+            addView(app.icon(R.drawable.ic_shuffle, ink))
+        }, dp(40), dp(40))
+        space()
+        add(app.text("Shuffle my music", 20f, ink, 780, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) }, WRAP, WRAP, top = 10)
+        add(app.text(songCount(data.tracks.size), 13f, ink, 700, 1).apply { setShadowLayer(app.dpf(0.6f), 0f, app.dpf(1f), lip) }, WRAP, WRAP, top = 4)
+        // The steel block with the theme's orange laid into the metal, so its brushing and highlights stay.
+        val face = metal(R.drawable.metal_steel).apply {
+            colorFilter = LightingColorFilter(Theme.c.accent and 0xFFFFFF, 0x1C1208)
+        }
+        contentDescription = "Shuffle all songs"
+        pressable(face, 14) { app.shuffle(data.tracks) }
     }
 
     private fun metal(res: Int) = BitmapDrawable(app.resources, Art.get(app, res))
