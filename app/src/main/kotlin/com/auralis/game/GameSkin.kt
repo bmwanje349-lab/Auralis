@@ -38,6 +38,7 @@ internal enum class GameSkin(val title: String, val price: Int, val base: Int, v
 internal class SkinPainter(private val res: Resources) {
     private val scenes = ScenePainter(res)
     private val moving = LivePainter()
+    private val flight = FlightPainter(res)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val add = PorterDuffXfermode(PorterDuff.Mode.ADD)
     private val path = Path()
@@ -277,8 +278,10 @@ internal class SkinPainter(private val res: Resources) {
         }
     }
 
-    fun backdrop(c: Canvas, s: GameSkin, width: Float, height: Float, time: Float, beat: Float) {
+    /** [song] and [length] are seconds into the round and its full length; only the Departures flight follows them. */
+    fun backdrop(c: Canvas, s: GameSkin, width: Float, height: Float, time: Float, beat: Float, song: Float = 0f, length: Float = 0f) {
         if (s == GameSkin.CLASSIC || width < 1f || height < 1f) return
+        if (s == GameSkin.FLAP) { flight.backdrop(c, width, height, time, beat, song, length); return }
         if (s.live) { moving.backdrop(c, s, width, height, time, beat); return }
         if (s.painted) { scenes.backdrop(c, s, width, height, time, beat); return }
         prepare(s)
