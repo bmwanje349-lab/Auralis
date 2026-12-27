@@ -46,7 +46,7 @@ internal object Theme {
     var aurum = false
         private set
     private val gold = Palette(false, 0xFF100A06.toInt(), 0xFF22170E.toInt(), 0xFF332314.toInt(), 0xFF4A361F.toInt(),
-        0xFFF7EEDC.toInt(), 0xFFB9A88B.toInt(), 0xFFDDB366.toInt(), 0xFFB07C32.toInt(), 0xFF2A1B06.toInt())
+        0xFFEBDFC6.toInt(), 0xFFB9A88B.toInt(), 0xFFDDB366.toInt(), 0xFFB07C32.toInt(), 0xFF2A1B06.toInt())
     var tape = false
         private set
     private val deck = Palette(false, 0xFF161719.toInt(), 0xFF222428.toInt(), 0xFF303338.toInt(), 0xFF3D4046.toInt(),

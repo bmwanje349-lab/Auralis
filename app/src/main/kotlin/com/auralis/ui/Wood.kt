@@ -109,15 +109,33 @@ internal class WoodIcon(context: Context, res: Int) : Drawable() {
 private fun woodStain(color: Int): Int =
     if (Color.luminance(color) < 0.12f) 0x6E431F else blend(color, 0xFFFFE4B4.toInt(), 0.45f) and 0xFFFFFF
 
+/** The stain a letter takes: aged ivory and honey, softer than the icons; dark coffee on the pale blocks. */
+private fun letterStain(color: Int): Int =
+    if (Color.luminance(color) < 0.12f) 0x3A2210 else blend(color, 0xFFCB9F66.toInt(), 0.5f) and 0xFFFFFF
+
+/** The maple grain, softened around [stain] so it never breaks up the shape of a letter. */
+private fun grainTint(stain: Int): ColorMatrixColorFilter {
+    val k = 0.6f
+    val r = Color.red(stain).toFloat()
+    val g = Color.green(stain).toFloat()
+    val b = Color.blue(stain).toFloat()
+    // 222, 181, 123 is the average colour of wood_grain.
+    return ColorMatrixColorFilter(floatArrayOf(
+        k * r / 222f, 0f, 0f, 0f, (1f - k) * r,
+        0f, k * g / 181f, 0f, 0f, (1f - k) * g,
+        0f, 0f, k * b / 123f, 0f, (1f - k) * b,
+        0f, 0f, 0f, 1f, 0f))
+}
+
 /**
- * Letters sawn from a block and stood up off the board: end-grain sides under a grained face, casting a shadow.
- * The text's own colour stains the face, so chosen words and highlights still change.
+ * Letters inlaid on the board: a low end-grain side, a fine wood-burnt line round each letter to lift it off the
+ * grain behind, and a soft ivory face. The text's own colour stains the face, so highlights still change.
  */
 internal class WoodText(context: Context) : TextView(context) {
     private val grain = BitmapShader(Art.get(context, R.drawable.wood_grain), Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
 
-    /** How far the block stands out, growing with the size of the letters. */
-    private val depth get() = (textSize * 0.11f).coerceIn(dpf(1.2f), dpf(3.5f))
+    /** How far the letters stand out, growing with their size. */
+    private val depth get() = (textSize * 0.09f).coerceIn(dpf(1.1f), dpf(2.8f))
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -127,27 +145,32 @@ internal class WoodText(context: Context) : TextView(context) {
 
     override fun onDraw(canvas: Canvas) {
         val color = currentTextColor
-        val face = woodStain(color)
-        // Dark letters sit on pale blocks, so their sides are darker still.
-        val side = if (Color.luminance(color) < 0.12f) 0x2A1404 else 0x70431F
-        val layers = (depth / dpf(0.6f)).toInt().coerceIn(2, 6)
-        paint.shader = grain
-        paint.colorFilter = LightingColorFilter(side, 0)
+        val dark = Color.luminance(color) < 0.12f
+        // Dark letters are burnt into pale blocks, so their edge is a warm light rather than more shadow.
+        val side = if (dark) 0xD9B77F else 0x54321A
+        val layers = (depth / dpf(0.6f)).toInt().coerceIn(2, 4)
+        paint.shader = null
+        paint.colorFilter = LightingColorFilter(0, side)
         for (i in layers downTo 1) {
-            if (i == layers) paint.setShadowLayer(depth, depth * 0.3f, depth * 0.8f, 0xF0080300.toInt())
+            if (i == layers && !dark) paint.setShadowLayer(depth * 1.3f, 0f, depth * 0.6f, 0xD0080300.toInt())
             else paint.clearShadowLayer()
             canvas.save()
-            canvas.translate(depth * 0.25f * i / layers, depth * i / layers)
+            canvas.translate(depth * 0.15f * i / layers, depth * i / layers)
             super.onDraw(canvas)
             canvas.restore()
         }
         paint.clearShadowLayer()
-        // A bright arris along the top of each letter, then the face over it.
-        paint.shader = null
-        paint.colorFilter = LightingColorFilter(0, 0xFFF0C8)
-        canvas.save(); canvas.translate(0f, -dpf(0.6f)); super.onDraw(canvas); canvas.restore()
+        if (!dark) {
+            // The burnt line: what keeps thin strokes clear of the grain.
+            paint.style = Paint.Style.STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = (textSize * 0.075f).coerceIn(dpf(1.1f), dpf(2.2f))
+            paint.colorFilter = LightingColorFilter(0, 0x231104)
+            super.onDraw(canvas)
+            paint.style = Paint.Style.FILL
+        }
         paint.shader = grain
-        paint.colorFilter = LightingColorFilter(face, 0)
+        paint.colorFilter = grainTint(letterStain(color))
         super.onDraw(canvas)
     }
 }
