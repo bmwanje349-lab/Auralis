@@ -1,0 +1,1 @@
+      state=PlaybackState {state=PLAYING(3), position=0, buffered position=0, speed=1.0, updated=705727, actions=822, custom actions=[Action:mName='Favourite, mIcon=2131034192, mExtras=null, Action:mName='Close, mIcon=2131034181, mExtras=null, Action:mName='Shuffle off, mIcon=2131034220, mExtras=null], active item id=-1, error=null}
