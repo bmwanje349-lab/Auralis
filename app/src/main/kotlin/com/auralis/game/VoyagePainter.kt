@@ -7,8 +7,9 @@ import com.auralis.VoyagePlan.Stage
 import kotlin.math.*
 
 /**
- * The Orrery theme: one rocket voyage per song. The rocket, the worlds and the far places are pictures rendered by
- * tools/theme-art/voyage.py for phones that cannot draw [SpaceRenderer]'s space; this flies past them as the song goes (see [VoyagePlan]).
+ * The Orrery theme: one rocket voyage per song. The rocket, the worlds, the far places and the clouds are pictures
+ * rendered by tools/theme-art/voyage.py and layers.py; this flies the one rocket past them as the song goes (see
+ * [VoyagePlan]). Depth is parallax: the farther a thing is, the smaller it is and the slower it moves.
  */
 internal class VoyagePainter(private val res: Resources) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -21,10 +22,10 @@ internal class VoyagePainter(private val res: Resources) {
     private var h = 0f
     private var sample = 1
     private var fetched: Stage? = null
-    /** How solid the place being drawn is, and whether it is drawn in depth (so nothing may be skipped as off screen). */
-    private var veil = 1f
-    private var deep = false
-    private var puffs: Array<Bitmap>? = null
+    /** The black hole's place on screen and how far round it starlight is bent; no bending when the reach is 0. */
+    private var lensX = 0f
+    private var lensY = 0f
+    private var lensR = 0f
 
     private fun frac(v: Float) = v - floor(v)
     private fun hash(i: Int) = frac(sin(i * 127.1f) * 43758.547f)
@@ -41,7 +42,7 @@ internal class VoyagePainter(private val res: Resources) {
     private fun line(color: Int, width: Float) = fill(color).apply { style = Style.STROKE; strokeWidth = width; strokeCap = Paint.Cap.ROUND }
 
     private fun glow(c: Canvas, color: Int, x: Float, y: Float, r: Float, strength: Int) {
-        val a = (strength * veil).toInt()
+        val a = strength
         if (a <= 0 || r <= 0f) return
         val g = glows.getOrPut(color) {
             Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
@@ -58,14 +59,17 @@ internal class VoyagePainter(private val res: Resources) {
         p.xfermode = null
     }
 
-    private fun picture(id: Int) = ScenePainter.picture(res, id, sample)
+    private fun picture(id: Int) = ScenePainter.picture(res, id, if (id in PUFFS) 1 else sample)
+
+    private fun puff(c: Canvas, id: Int, x: Float, y: Float, size: Float, alpha: Float, turn: Float = 0f, light: Boolean = false) =
+        image(c, id, x, y, size, size, (alpha * 255f).toInt().coerceIn(0, 255), turn, light)
 
     /** A picture centred on ([x], [y]), [wide] across, turned by [turn] degrees. */
     private fun image(c: Canvas, id: Int, x: Float, y: Float, wide: Float, tall: Float, alpha: Int = 255, turn: Float = 0f, light: Boolean = false) {
-        val solid = (alpha * veil).toInt()
+        val solid = alpha
         if (solid <= 0) return
         val reach = if (turn == 0f) 0f else max(wide, tall) * 0.25f
-        if (!deep && (y - tall / 2f - reach >= h || y + tall / 2f + reach <= 0f || x - wide / 2f - reach >= w || x + wide / 2f + reach <= 0f)) return
+        if ((y - tall / 2f - reach >= h || y + tall / 2f + reach <= 0f || x - wide / 2f - reach >= w || x + wide / 2f + reach <= 0f)) return
         if (turn != 0f) { c.save(); c.rotate(turn, x, y) }
         fill(-1).alpha = solid.coerceAtMost(255)
         if (light) p.xfermode = add
@@ -75,17 +79,7 @@ internal class VoyagePainter(private val res: Resources) {
         if (turn != 0f) c.restore()
     }
 
-    /**
-     * Where scenery that is [half] tall sits after passing [q] of its way down the screen. It slows in the middle so
-     * there is time to take it in.
-     */
-    private fun fall(q: Float, half: Float): Float {
-        val s = q + 0.3f * sin(q * 6.2832f) / 6.2832f
-        return lerp(-half, h + half, s)
-    }
-
     private fun showing(q: Float) = q > 0f && q < 1f
-    private fun fade(q: Float) = (255 * ease(min(q, 1f - q) * 7f)).toInt()
 
     /**
      * [at] is the song position and [end] its length in seconds. With no length (the theme picker) a short voyage
@@ -101,6 +95,12 @@ internal class VoyagePainter(private val res: Resources) {
         val lift = plan.lift(t)
         val land = plan.land(t)
         val gone = plan.travel(t)
+        val hole = plan.passing(Stage.BLACKHOLE, t)
+        lensR = 0f
+        if (showing(hole)) {
+            val k = approach(hole)
+            lensX = holeX(k); lensY = holeY(k); lensR = w * 0.36f * min(k, 1.4f)
+        }
 
         c.save()
         c.clipRect(0f, 0f, w, h)
@@ -108,28 +108,45 @@ internal class VoyagePainter(private val res: Resources) {
         c.drawRect(0f, 0f, w, h, fill(rgb(0x03040C)))
         sky(c, gone, time)
         air(c, t)
+        stars(c, gone, time)
         sun(c)
         warp(c, gone, plan.speed(t), time)
-        tunnel(c, gone)
+        drift(c, gone)
         for (s in Stage.values().reversed()) {
             val q = plan.passing(s, t)
-            if (!showing(q)) continue
-            if (s == Stage.NEBULA) nebula(c, q, time, beat, gone) else scene(c, s, q, time, beat)
+            if (!showing(q) || s == Stage.WORMHOLE) continue
+            when (s) {
+                Stage.NEBULA -> nebula(c, q, time, beat, false)
+                Stage.SUPERNOVA -> supernova(c, q, time, beat, false)
+                Stage.BLACKHOLE -> blackHole(c, q, time, beat)
+                else -> scene(c, s, q, time, beat)
+            }
         }
-        if (t < plan.cruise + 4f) homeward(c, t, lift)
-        if (t > plan.descent - 2f) newWorld(c, t, time, land)
+        if (t < plan.cruise + plan.span(Stage.EARTH) * 1.3f) homeward(c, t, lift)
+        if (t < plan.cruise) launchClouds(c, lift, false)
+        val through = passage(t)
+        if (through > 0f && t < plan.descent) wormhole(c, through, time)
+        if (t >= plan.descent) newWorld(c, t, time, land)
         ship(c, t, time, beat, lift, land)
-        if (t < plan.cruise) pad(c, t, time, lift, true)
-        for (s in Stage.values()) if (s == Stage.BELT) {
-            val q = plan.passing(s, t)
-            if (showing(q)) rocks(c, q, time, true)
+        if (t < plan.cruise) {
+            pad(c, t, time, lift, true)
+            launchClouds(c, lift, true)
         }
+        val belt = plan.passing(Stage.BELT, t)
+        if (showing(belt)) rocks(c, belt, time, true)
         val cloud = plan.passing(Stage.NEBULA, t)
-        if (showing(cloud)) wisps(c, cloud, gone, 4, 1.7f, 70)
-        wormholeFlash(c, t)
+        if (showing(cloud)) nebula(c, cloud, time, beat, true)
+        val blast = plan.passing(Stage.SUPERNOVA, t)
+        if (showing(blast)) supernova(c, blast, time, beat, true)
         arrival(c, t)
         caption(c, t)
         c.restore()
+    }
+
+    /** How far through the wormhole, 0 to 1, ending exactly as the descent begins. */
+    private fun passage(t: Float): Float {
+        val from = plan.start(Stage.WORMHOLE) - plan.span(Stage.WORMHOLE) * 0.2f
+        return ((t - from) / (plan.descent - from)).coerceIn(0f, 1f)
     }
 
     /**
@@ -178,9 +195,9 @@ internal class VoyagePainter(private val res: Resources) {
         if (fetched == now) return
         fetched = now
         val next = Stage.values().getOrNull(now.ordinal + 1)
-        val ids = if (next == null) intArrayOf(R.drawable.voyage_world, R.drawable.voyage_galaxy) else pictures(next)
+        val ids = if (next == null) intArrayOf(R.drawable.voyage_world, R.drawable.voyage_saturn) else pictures(next)
         val size = sample
-        Thread { for (id in ids) ScenePainter.picture(res, id, size) }.start()
+        Thread { for (id in ids) ScenePainter.picture(res, id, if (id in PUFFS) 1 else size) }.start()
     }
 
     private fun pictures(s: Stage) = when (s) {
@@ -191,25 +208,68 @@ internal class VoyagePainter(private val res: Resources) {
         Stage.JUPITER -> intArrayOf(R.drawable.voyage_jupiter)
         Stage.SATURN -> intArrayOf(R.drawable.voyage_saturn)
         Stage.COMET -> intArrayOf(R.drawable.voyage_comet)
-        Stage.NEBULA -> intArrayOf(R.drawable.voyage_nebula)
-        Stage.SUPERNOVA -> intArrayOf(R.drawable.voyage_supernova)
+        Stage.NEBULA -> intArrayOf(R.drawable.voyage_pillars, R.drawable.voyage_puff_teal, R.drawable.voyage_puff_rose,
+            R.drawable.voyage_puff_gold, R.drawable.voyage_puff_dust)
+        Stage.SUPERNOVA -> intArrayOf(R.drawable.voyage_supernova, R.drawable.voyage_puff_fire, R.drawable.voyage_puff_ice)
         Stage.BLACKHOLE -> intArrayOf(R.drawable.voyage_blackhole)
         Stage.WORMHOLE -> intArrayOf(R.drawable.voyage_wormhole)
     }
 
     // The sky ------------------------------------------------------------------------
 
+    /** The farthest layer: deep space, which repeats from top to bottom and barely moves. */
     private fun sky(c: Canvas, gone: Float, time: Float) {
-        val wide = max(w, h * 9f / 16f) * 1.18f
-        image(c, R.drawable.voyage_nebula, w / 2f + sin(time * 0.05f) * w * 0.06f, h / 2f + sin(gone * 0.04f) * h * 0.07f,
-            wide, wide * 16f / 9f)
-        image(c, R.drawable.voyage_galaxy, w * 0.2f, h * (0.3f + 0.04f * sin(gone * 0.06f)), w * 0.62f, w * 0.4f, 170, -14f, true)
+        val wide = max(w, h * 540f / 1170f) * 1.1f
+        val tall = wide * 1170f / 540f
+        val x = w / 2f + sin(time * 0.05f) * w * 0.04f
+        val down = frac(gone * 0.006f) * tall
+        image(c, R.drawable.voyage_deep, x, down - tall / 2f, wide, tall + 1f)
+        image(c, R.drawable.voyage_deep, x, down + tall / 2f, wide, tall + 1f)
+        image(c, R.drawable.voyage_deep, x, down + tall * 1.5f, wide, tall + 1f)
+        // A far galaxy, sliding down the sky over the length of the voyage.
+        val far = frac(gone * 0.0045f + 0.42f) * (h + w) - w * 0.3f
+        image(c, R.drawable.voyage_galaxy, w * 0.2f, far, w * 0.55f, w * 0.36f, 190, -14f, true)
+    }
+
+    /** Three fields of stars, each nearer one bigger and faster: the parallax of flight. */
+    private fun stars(c: Canvas, gone: Float, time: Float) {
+        for (layer in 0..2) {
+            val pace = when (layer) { 0 -> 0.014f; 1 -> 0.038f; else -> 0.095f }
+            val size = w * when (layer) { 0 -> 0.0013f; 1 -> 0.0022f; else -> 0.0036f }
+            for (i in 0 until 90 - layer * 30) {
+                val seed = i + layer * 211
+                var x = hash(seed + 1000) * w
+                var y = frac(hash(seed + 1301) + gone * pace) * h * 1.04f - h * 0.02f
+                if (lensR > 0f) {
+                    // Light passing the black hole is bent outward round it.
+                    val dx = x - lensX
+                    val dy = y - lensY
+                    val d = max(dx * dx + dy * dy, 1f)
+                    val push = 1f + lensR * lensR / d
+                    if (push < 6f) { x = lensX + dx * push; y = lensY + dy * push }
+                }
+                val twinkle = 0.65f + 0.35f * sin(time * (1f + hash(seed) * 3f) + seed)
+                c.drawCircle(x, y, size * (0.6f + hash(seed + 7) * 0.8f),
+                    fill(tint(rgb(when (i % 5) { 0 -> 0xFFE2BC; 1 -> 0xBFD8FF; else -> 0xFFFFFF }), (230 * twinkle).toInt())))
+            }
+        }
+    }
+
+    /** Thin gas in the middle distance, always drifting by, so that empty space still has depth. */
+    private fun drift(c: Canvas, gone: Float) {
+        for (i in 0 until 6) {
+            val size = w * (0.7f + 0.22f * (i % 3))
+            val f = frac(hash(i + 60) + gone * (0.022f + 0.012f * (i % 3)))
+            puff(c, if (i % 2 == 0) R.drawable.voyage_puff_teal else R.drawable.voyage_puff_rose,
+                if (i % 2 == 0) w * (0.02f + 0.2f * hash(i + 61)) else w * (0.78f + 0.2f * hash(i + 61)),
+                f * (h + size) - size / 2f, size, 0.22f, i * 67f)
+        }
     }
 
     /** Stars born at the point far ahead and streaming out past the ship: the sense of flying in. */
     private fun warp(c: Canvas, gone: Float, speed: Float, time: Float) {
         val fast = (speed - 1f).coerceAtLeast(0f)
-        for (i in 0 until 170) {
+        for (i in 0 until 80 + (fast * 30f).toInt().coerceAtMost(110)) {
             val f = frac(hash(i + 900) + gone * 0.09f)
             val k = 0.09f / (1.04f - f)
             val back = 0.09f / (1.04f - f + 0.008f * speed + 0.025f * fast)
@@ -222,22 +282,6 @@ internal class VoyagePainter(private val res: Resources) {
             c.drawLine(w * 0.5f + dx * back, h * FAR + dy * back, x, y,
                 line(tint(color, (240 * ease(f * 3f)).toInt()), w * (0.0015f + 0.006f * f * f)))
             if (i % 9 == 0 && f > 0.5f) glow(c, color, x, y, w * 0.03f * f, (200 * f * (0.7f + 0.3f * sin(time * 4f + i))).toInt())
-        }
-    }
-
-    /** Banks of coloured cloud that open out as they come near, a tunnel to fly through. */
-    private fun tunnel(c: Canvas, gone: Float) {
-        val banks = clouds()
-        for (i in 0 until 12) {
-            val f = frac(hash(i + 40) + gone * 0.06f)
-            val k = 0.12f / (1.05f - f)
-            val turn = hash(i + 41) * 6.2832f
-            val x = w * 0.5f + cos(turn) * w * 0.55f * k
-            val y = h * FAR + sin(turn) * h * 0.3f * k
-            val r = w * 0.28f * k
-            fill(-1).alpha = (95 * ease(f * 3f) * ease((1f - f) * 4f)).toInt().coerceIn(0, 255)
-            box.set(x - r, y - r, x + r, y + r)
-            c.drawBitmap(banks[i % 3], null, box, p)
         }
     }
 
@@ -262,12 +306,21 @@ internal class VoyagePainter(private val res: Resources) {
         c.drawArc(box, 140f, 170f, false, line(tint(air, a * 3 / 4), r * 0.03f))
     }
 
+    /** How near a thing met head on has come: a speck at 0, then swelling ever faster. */
+    private fun approach(q: Float) = 0.05f * exp(4f * q)
+
+    /** Sideways from the line of flight: gently at first, then well clear, so that nothing has to fade away. */
+    private fun aside(k: Float, side: Float) = w * (0.5f + side * k * (1f + 0.35f * k * k))
+
+    private fun holeX(k: Float) = aside(k, 0.40f)
+    private fun holeY(k: Float) = h * (FAR + 0.2f * k)
+
     /** A world met head on: a speck far ahead that swells and sweeps past one side. */
     private fun world(c: Canvas, s: Stage, q: Float, time: Float) {
         val side = if (s == Stage.MOON || s == Stage.JUPITER) -0.4f else 0.4f
-        val k = 0.05f * exp(4f * q)
-        val a = (255 * ease(q * 6f) * ease((1f - q) * 8f)).toInt()
-        val x = w * (0.5f + side * k)
+        val k = approach(q)
+        val a = (255 * ease(q * 6f)).toInt()
+        val x = aside(k, side)
         val y = h * (FAR + 0.2f * k)
         val size = when (s) { Stage.JUPITER -> 1.15f; Stage.SATURN -> 1.5f; Stage.MARS -> 0.75f; else -> 0.68f }
         val d = w * size * k
@@ -317,61 +370,47 @@ internal class VoyagePainter(private val res: Resources) {
         c.drawRect(0f, 0f, w, h, p)
     }
 
-    private fun clouds(): Array<Bitmap> = puffs ?: Array(3) { n ->
-        val color = rgb(longArrayOf(0x2FC6C0, 0xC4488E, 0xE89A5C)[n])
-        Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888).also { b ->
-            val on = Canvas(b)
-            val soft = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (i in 0 until 46) {
-                val a = hash(n * 97 + i) * 6.2832f
-                val d = hash(n * 97 + i + 50) * 46f
-                val x = 80f + cos(a) * d; val y = 80f + sin(a) * d * 0.75f
-                val r = 10f + hash(n * 97 + i + 100) * 22f
-                soft.shader = RadialGradient(x, y, r, tint(color, 46), tint(color, 0), Shader.TileMode.CLAMP)
-                on.drawCircle(x, y, r, soft)
-            }
-        }
-    }.also { puffs = it }
-
-    /** Banks of cloud rushing out of the distance and past the ship. */
-    private fun wisps(c: Canvas, q: Float, gone: Float, count: Int, size: Float, strength: Int) {
-        val banks = clouds()
-        val here = ease(q * 4f) * ease((1f - q) * 4f)
-        for (i in 0 until count) {
-            val seed = i + count * 31
-            val f = frac(hash(seed + 500) + gone * 0.13f)
-            val side = (if (i % 2 == 0) 1f else -1f) * (0.15f + hash(seed + 501) * 0.6f)
-            val x = w / 2f + side * w * (0.2f + f * f * 1.3f)
-            val y = h * 0.14f + f * f * h
-            val r = w * (0.08f + f * f * 0.85f) * size
-            fill(-1).alpha = (strength * here * sin(f * 3.1416f)).toInt().coerceIn(0, 255)
-            box.set(x - r, y - r, x + r, y + r)
-            c.drawBitmap(banks[i % 3], null, box, p)
-        }
-    }
-
-    /** Flying into the nebula: it opens up from ahead until it is all around, with lightning deep inside. */
-    private fun nebula(c: Canvas, q: Float, time: Float, beat: Float, gone: Float) {
-        val here = ease(q * 3.5f) * ease((1f - q) * 3.5f)
-        val zoom = 0.35f + 0.75f * ease(q * 2.5f) + q * q * 0.9f
-        val tall = max(h, w * 16f / 9f) * 1.15f
-        c.save()
-        c.scale(zoom, zoom, w / 2f, h * 0.3f)
-        deep = true
-        image(c, R.drawable.voyage_nebula, w / 2f, h * 0.45f, tall * 9f / 16f, tall, (235 * here).toInt())
-        deep = false
-        c.restore()
-        wisps(c, q, gone, 16, 1f, 200)
+    /**
+     * The nebula: clouds standing at many depths, with the great pillars among them. It shows first as a small glow far
+     * ahead, then opens as the ship comes, and its banks go by on every side; [front] draws the nearest over the ship.
+     */
+    private fun nebula(c: Canvas, q: Float, time: Float, beat: Float, front: Boolean) {
+        val cam = lerp(-7f, 11.5f, q)
         val strike = (time / 1.7f).toInt()
         val since = time / 1.7f - strike
         val flash = max(beat * 0.7f, if (since < 0.25f) 1f - since * 4f else 0f)
-        glow(c, rgb(0xE6D4FF), w * (0.15f + hash(strike + 40) * 0.7f), h * (0.1f + hash(strike + 41) * 0.4f),
-            w * 0.55f, (170 * flash * here).toInt())
-        // Young stars lighting up as they come near.
-        for (i in 0 until 22) {
-            val f = frac(hash(i + 130) + gone * 0.17f)
-            val x = w / 2f + (hash(i + 131) - 0.5f) * w * (0.3f + f * f * 2f)
-            glow(c, rgb(0xFFF0D0), x, h * 0.14f + f * f * h, w * (0.006f + f * f * 0.05f), (240 * here * sin(f * 3.1416f)).toInt())
+        var pillars = front
+        for (i in CLOUDS - 1 downTo 0) {
+            // Clouds are numbered nearest first, so this draws from the back.
+            val z = 1f + 9f * (i + hash(i + 140)) / CLOUDS
+            if (!pillars && z < 7.4f) {
+                pillars = true
+                val d = 7.4f - cam
+                if (d > 0.5f) {
+                    val k = 1.6f / d
+                    val wide = w * 2.3f * k
+                    val seen = ease((11f - d) / 5f) * ease((d - 1.1f) / 1.6f)
+                    image(c, R.drawable.voyage_pillars, w * 0.5f - w * 0.25f * k, h * (FAR + 0.03f) + h * 0.22f * k, wide, wide * 16f / 9f, (235 * seen).toInt())
+                }
+            }
+            val d = z - cam
+            if (d < 0.22f || d > 12f || (d < 1.25f) != front) continue
+            val k = 1.6f / d
+            val side = if (i % 2 == 0) 1f else -1f
+            val x = w * 0.5f + side * (0.18f + hash(i + 141) * 1.0f) * w * k
+            val y = h * (FAR + 0.05f) + (hash(i + 142) - 0.4f) * h * 0.95f * k
+            val size = w * (0.85f + hash(i + 143) * 0.6f) * k
+            if (x + size / 2f < 0f || x - size / 2f > w || y + size / 2f < 0f || y - size / 2f > h) continue
+            var a = ease((12f - d) / 6f) * ease((d - 0.22f) / 0.7f) * ease((w * 2.5f - size) / (w * 0.8f))
+            if (front) a *= 0.6f
+            val id = if (i % 7 == 3) R.drawable.voyage_puff_dust else when ((i / 2 + i / 9) % 3) {
+                0 -> R.drawable.voyage_puff_teal; 1 -> R.drawable.voyage_puff_rose; else -> R.drawable.voyage_puff_gold }
+            puff(c, id, x, y, size, a, hash(i + 144) * 360f)
+            // Young stars buried in the clouds light them from inside.
+            if (i % 5 == 0) {
+                glow(c, rgb(0xFFF0D0), x, y, size * 0.14f, (220 * a).toInt())
+                glow(c, rgb(0xE6D4FF), x, y, size * 0.6f, (130 * a * if ((strike + i) % 3 == 0) flash else 0f).toInt())
+            }
         }
     }
 
@@ -406,14 +445,7 @@ internal class VoyagePainter(private val res: Resources) {
     private fun scene(c: Canvas, s: Stage, q: Float, time: Float, beat: Float) {
         when (s) {
             Stage.EARTH -> {
-                // Home, huge below, falling away; then the station slides by.
-                val wide = w * lerp(2.3f, 1.5f, q)
-                val top = lerp(h * 0.6f, h * 1.04f, ease(q))
-                val x = w * lerp(0.5f, 0.2f, q)
-                val seen = ease((q - 0.05f) * 7f)
-                if (seen > 0f) c.drawCircle(x, top + wide * 0.466f, wide * 0.474f, line(tint(rgb(0x66C8FF), (90 * seen).toInt()), w * 0.05f))
-                image(c, R.drawable.voyage_earth, x, top + wide * 0.458f, wide, wide, (255 * seen).toInt())
-                if (seen > 0f) c.drawCircle(x, top + wide * 0.458f, wide * 0.466f, line(tint(rgb(0xA8E4FF), (170 * seen).toInt()), w * 0.01f))
+                // The station slides by; home itself is drawn with the launch, see [homeward].
                 val sx = w * lerp(1.45f, -0.45f, q)
                 val sy = h * lerp(0.2f, 0.34f, q)
                 image(c, R.drawable.voyage_station, sx, sy, w * 0.56f, w * 0.56f * 420f / 620f, 255, sin(time * 0.3f) * 6f - 8f)
@@ -424,79 +456,20 @@ internal class VoyagePainter(private val res: Resources) {
             Stage.JUPITER, Stage.SATURN -> world(c, s, q, time)
             Stage.COMET -> {
                 val wide = w * 1.2f
-                val x = w * lerp(1.35f, -0.25f, q)
-                val y = h * lerp(-0.18f, 0.9f, q)
-                image(c, R.drawable.voyage_comet, x, y, wide, wide * 2f, fade(q))
+                val x = w * lerp(1.9f, -0.9f, q)
+                val y = h * lerp(-0.55f, 1.25f, q)
+                image(c, R.drawable.voyage_comet, x, y, wide, wide * 2f)
                 // Grains shed from the head.
                 val hx = x - wide * (350f - 180f) / 700f
                 val hy = y + wide * (1130f - 700f) / 700f
                 for (i in 0 until 40) {
                     val f = frac(hash(i + 70) + time * (0.3f + hash(i) * 0.4f))
                     glow(c, rgb(0xAEEBFF), hx + f * w * 0.3f + (hash(i + 71) - 0.5f) * w * 0.2f * f, hy - f * h * 0.3f,
-                        w * 0.012f * (1f - f), (230 * (1f - f) * fade(q) / 255f).toInt())
+                        w * 0.012f * (1f - f), (230 * (1f - f)).toInt())
                 }
-                glow(c, rgb(0xCFFFF8), hx, hy, w * (0.22f + beat * 0.06f), fade(q) * 2 / 3)
+                glow(c, rgb(0xCFFFF8), hx, hy, w * (0.22f + beat * 0.06f), 170)
             }
-            Stage.NEBULA -> {} // Flown through, not passed: see [nebula].
-            Stage.SUPERNOVA -> {
-                val wide = w * (0.12f + 2f * q * q)
-                val x = w * 0.5f
-                val y = lerp(h * FAR, h * 0.45f, q)
-                val a = fade(q)
-                glow(c, rgb(0x5A2A80), x, y, wide * 0.8f, a / 2)
-                image(c, R.drawable.voyage_supernova, x, y, wide, wide, a, time * 3f)
-                image(c, R.drawable.voyage_supernova, x, y, wide * 0.72f, wide * 0.72f, a / 3, -time * 5f + 90f, true)
-                // The dead star left at its heart sweeps two beams round.
-                val turn = time * 2.2f
-                for (side in 0..1) {
-                    val d = turn + side * 3.1416f
-                    path.rewind(); path.moveTo(x, y)
-                    path.lineTo(x + cos(d - 0.07f) * w * 0.8f, y + sin(d - 0.07f) * w * 0.8f)
-                    path.lineTo(x + cos(d + 0.07f) * w * 0.8f, y + sin(d + 0.07f) * w * 0.8f)
-                    path.close()
-                    fill(-1).shader = RadialGradient(x, y, w * 0.8f, intArrayOf(tint(rgb(0xD8F4FF), a * 3 / 4), 0x0080C8FF), null, Shader.TileMode.CLAMP)
-                    p.xfermode = add
-                    c.drawPath(path, p)
-                    p.xfermode = null
-                }
-                glow(c, Color.WHITE, x, y, w * (0.1f + beat * 0.14f), a)
-            }
-            Stage.BLACKHOLE -> {
-                val wide = w * (0.1f + 1.9f * q * q)
-                val x = w * 0.5f
-                val y = lerp(h * FAR, h * 0.42f, ease(q))
-                val a = fade(q)
-                glow(c, rgb(0x6A2A08), x, y, wide * 0.75f, a / 2)
-                image(c, R.drawable.voyage_blackhole, x, y, wide, wide, a, sin(time * 0.4f) * 4f)
-                // Matter winding in.
-                for (i in 0 until 70) {
-                    val f = frac(hash(i + 210) + time * (0.07f + hash(i) * 0.08f))
-                    val r = wide * (0.52f - 0.36f * f)
-                    val turn = hash(i + 211) * 6.2832f + f * f * 7f + time * 0.3f
-                    fun px(g: Float) = x + cos(g) * r
-                    fun py(g: Float) = y + sin(g) * r * 0.34f - cos(g) * r * 0.06f
-                    c.drawLine(px(turn - 0.14f), py(turn - 0.14f), px(turn), py(turn),
-                        line(tint(if (i % 3 == 0) rgb(0xFFE7B8) else rgb(0xFF8A2E), (a * sin(f * 3.1416f) * 0.8f).toInt()), w * 0.004f))
-                }
-                if (beat > 0.02f) {
-                    val r = wide * (0.14f + (1f - beat) * 0.55f)
-                    c.drawCircle(x, y, r, line(tint(rgb(0xFFD9A0), (beat * a * 0.5f).toInt()), w * 0.008f * beat))
-                }
-            }
-            Stage.WORMHOLE -> {
-                // A tunnel that opens ahead and swallows the screen.
-                val open = ease(q * 2f)
-                val a = (255 * ease(q * 5f) * ease((1f - q) * 4f)).toInt()
-                val x = w * 0.5f
-                val y = lerp(h * 0.24f, h * 0.45f, open)
-                val wide = lerp(w * 0.5f, h * 1.55f, open)
-                image(c, R.drawable.voyage_wormhole, x, y, wide, wide, a * 6 / 10, time * 40f)
-                for (i in 0..2) {
-                    val f = frac(time * 0.55f + i / 3f)
-                    val d = wide * (0.25f + f * f * 1.5f)
-                    image(c, R.drawable.voyage_wormhole, x, y, d, d, (a * sin(f * 3.1416f) * 0.22f).toInt(), -time * 25f + i * 120f, true)
-                }
-            }
+            Stage.NEBULA, Stage.SUPERNOVA, Stage.BLACKHOLE, Stage.WORMHOLE -> {} // Flown through: drawn on their own.
         }
     }
 
@@ -511,39 +484,279 @@ internal class VoyagePainter(private val res: Resources) {
                 val y = h * 0.5f + (q - 0.25f - i * 0.23f) * h * 5.7f
                 image(c, ROCKS[seed % 4], w * (if (i % 2 == 0) 0.02f else 0.98f), y, size, size, 255, turn)
             } else {
-                val f = frac(hash(seed + 1) + q * 1.7f)
+                val f = q * 2f - hash(seed + 1)
+                if (f <= 0f || f >= 1.03f) continue
                 val k = 0.1f / (1.06f - f)
                 val size = w * (0.04f + near * 0.1f) * k
-                val a = (255 * ease(f * 4f) * ease(q * 6f) * ease((1f - q) * 6f)).toInt()
+                val a = (255 * ease(f * 4f)).toInt()
                 image(c, ROCKS[seed % 4], w * 0.5f + (hash(seed + 2) - 0.5f) * w * 1.6f * k,
                     h * FAR + (hash(seed + 4) - 0.4f) * h * 0.7f * k, size, size, a, turn)
             }
         }
     }
 
-    private fun wormholeFlash(c: Canvas, t: Float) {
-        val exit = plan.start(Stage.WORMHOLE) + plan.span(Stage.WORMHOLE)
-        val f = 1f - abs(t - exit) / 0.8f
-        if (f > 0f) c.drawRect(0f, 0f, w, h, fill(tint(rgb(0xEAF4FF), (ease(f) * 130).toInt())))
+    /**
+     * A star at the end of its life, ahead and to one side: it swells, bursts, and throws out a ball of burning gas with
+     * real depth, the far side small and dim, the near side rushing past; [front] draws what is nearer than the ship.
+     */
+    private fun supernova(c: Canvas, q: Float, time: Float, beat: Float, front: Boolean) {
+        val k = approach(q)
+        val x = aside(k, -0.16f)
+        val y = h * (FAR + 0.11f * k)
+        val burst = 0.3f
+        val e = ((q - burst) / (1f - burst)).coerceIn(0f, 1f)
+        if (q < burst) {
+            if (front) return
+            // The swelling, shuddering star.
+            val swell = ease(q / burst)
+            val r = w * (0.012f + 0.07f * swell * swell) * (1f + 0.12f * sin(time * (8f + 14f * swell)) * swell)
+            val a = (255 * ease(q * 8f)).toInt()
+            glow(c, rgb(0xFF4A20), x, y, r * 6f, a * 3 / 4)
+            glow(c, rgb(0xFFB060), x, y, r * 2.4f, a)
+            c.drawCircle(x, y, r * 0.8f, fill(tint(rgb(0xFFF2D8), a)))
+            return
+        }
+        val out = 1f - (1f - e) * (1f - e) * (1f - e)
+        val grow = 0.25f + 1.05f * out
+        val scale = w * (0.3f + 0.85f * min(k, 1.6f))
+        val last = ease((1f - q) * 3.5f)
+        if (!front) {
+            glow(c, rgb(0x6A2A90), x, y, scale * grow * 1.1f, (170 * last).toInt())
+            // Far half, then the glowing remnant at its heart.
+            shell(c, x, y, scale, grow, time, last, false)
+            val heart = scale * grow * 1.05f
+            image(c, R.drawable.voyage_supernova, x, y, heart, heart, (235 * last).toInt(), time * 3f)
+            image(c, R.drawable.voyage_supernova, x, y, heart * 0.62f, heart * 0.62f, (120 * last).toInt(), -time * 5f + 90f, true)
+            // The dead star left behind sweeps two beams round.
+            val turn = time * 2.2f
+            for (side in 0..1) {
+                val d = turn + side * 3.1416f
+                path.rewind(); path.moveTo(x, y)
+                path.lineTo(x + cos(d - 0.06f) * scale * 0.8f, y + sin(d - 0.06f) * scale * 0.8f)
+                path.lineTo(x + cos(d + 0.06f) * scale * 0.8f, y + sin(d + 0.06f) * scale * 0.8f)
+                path.close()
+                fill(-1).shader = RadialGradient(x, y, scale * 0.8f, intArrayOf(tint(rgb(0xD8F4FF), (170 * last).toInt()), 0x0080C8FF), null, Shader.TileMode.CLAMP)
+                p.xfermode = add
+                c.drawPath(path, p)
+                p.xfermode = null
+            }
+            glow(c, Color.WHITE, x, y, w * (0.09f + beat * 0.1f), (255 * last).toInt())
+            // The shock wave runs out ahead of the gas.
+            val ring = scale * (0.2f + 1.5f * out)
+            box.set(x - ring, y - ring * 0.42f, x + ring, y + ring * 0.42f)
+            c.drawOval(box, line(tint(rgb(0xBFE4FF), (200 * (1f - out) * last).toInt()), w * 0.012f * (1f - out) + 1f))
+        } else {
+            shell(c, x, y, scale, grow, time, last, true)
+        }
+        // Burning fragments flung out, the nearer ones longer and faster.
+        for (i in 0 until 70) {
+            val near = hash(i + 517)
+            if ((near > 0.6f) != front) continue
+            val turn = hash(i + 511) * 6.2832f
+            val far = scale * out * (0.35f + 1.1f * near)
+            val tail = far * (1f - 0.22f * (0.4f + near))
+            c.drawLine(x + cos(turn) * tail, y + sin(turn) * tail * 0.85f, x + cos(turn) * far, y + sin(turn) * far * 0.85f,
+                line(tint(rgb(if (i % 3 == 0) 0xBFE4FF else 0xFFC878), (230 * (1f - e * 0.7f) * last).toInt()), w * (0.002f + 0.006f * near)))
+        }
+        if (front) {
+            val flash = 1f - abs(q - burst - 0.025f) / 0.05f
+            if (flash > 0f) c.drawRect(0f, 0f, w, h, fill(tint(rgb(0xFFF4E0), (ease(flash) * 110).toInt())))
+        }
+    }
+
+    private fun shell(c: Canvas, x: Float, y: Float, scale: Float, grow: Float, time: Float, last: Float, front: Boolean) {
+        val turn = time * 0.12f
+        for (i in 0 until SHELL) {
+            // Spread evenly over a ball.
+            val up = 1f - 2f * (i + 0.5f) / SHELL
+            val round = sqrt(1f - up * up)
+            val angle = i * 2.39996f + turn
+            val depth = sin(angle) * round
+            if ((depth > 0.25f) != front) continue
+            val reach = grow * (0.82f + 0.36f * hash(i + 450))
+            val near = 1f / (1f - 0.42f * depth * min(reach, 1.3f))
+            val px = x + cos(angle) * round * reach * scale * 0.55f * near
+            val py = y + up * reach * scale * 0.55f * near
+            val size = scale * (0.13f + 0.15f * grow) * near * near * (0.7f + 0.7f * hash(i + 451))
+            val a = last * (0.62f + 0.33f * depth) * (if (front) 0.8f else 1f) * ease((w * 1.9f - size) / w)
+            puff(c, if (i % 4 == 0) R.drawable.voyage_puff_ice else R.drawable.voyage_puff_fire, px, py, size, a, i * 47f + time * 4f)
+        }
+    }
+
+    /**
+     * The black hole, met like a world: a speck of light ahead that swells and goes by on the right, dragging matter in
+     * and bending the stars behind it (see [stars]).
+     */
+    private fun blackHole(c: Canvas, q: Float, time: Float, beat: Float) {
+        val k = approach(q)
+        val x = holeX(k)
+        val y = holeY(k)
+        val wide = w * (0.03f + 1.35f * k)
+        val a = (255 * ease(q * 6f)).toInt()
+        glow(c, rgb(0x6A2A08), x, y, wide * 0.8f, a / 2)
+        image(c, R.drawable.voyage_blackhole, x, y, wide, wide, a, sin(time * 0.4f) * 4f - 6f)
+        // Matter winding in: the far side of each orbit is hidden where the hole stands in front of it.
+        for (i in 0 until 90) {
+            val f = frac(hash(i + 210) + time * (0.07f + hash(i) * 0.08f))
+            val r = wide * (0.72f - 0.54f * f)
+            val turn = hash(i + 211) * 6.2832f + f * f * 7f + time * 0.3f
+            if (sin(turn) < 0f && r < wide * 0.3f) continue
+            fun px(g: Float) = x + cos(g) * r
+            fun py(g: Float) = y + sin(g) * r * 0.3f - cos(g) * r * 0.1f
+            c.drawLine(px(turn - 0.22f), py(turn - 0.22f), px(turn), py(turn),
+                line(tint(if (i % 3 == 0) rgb(0xFFE7B8) else rgb(0xFF8A2E), (a * sin(f * 3.1416f) * 0.85f).toInt()),
+                    w * 0.002f + wide * 0.003f * (1f + sin(turn))))
+        }
+        if (beat > 0.02f) {
+            val r = wide * (0.14f + (1f - beat) * 0.5f)
+            c.drawCircle(x, y, r, line(tint(rgb(0xFFD9A0), (beat * a * 0.4f).toInt()), w * 0.008f * beat))
+        }
+    }
+
+    /**
+     * Into the wormhole and out the other side: its mouth opens ahead, the ship flies in, walls of light rush past round
+     * a bending tunnel, and the new world's sky opens at the far end. [u] runs from 0 to 1.
+     */
+    private fun wormhole(c: Canvas, u: Float, time: Float) {
+        val mx = w * 0.5f
+        val my = h * 0.36f
+        val opening = ease(u / 0.34f)
+        val swallow = ease((u - 0.3f) / 0.16f)
+        val mouth = w * 0.34f * opening * opening + h * 1.25f * swallow * swallow
+        if (mouth < 1f) return
+        // Space wound round the mouth.
+        if (swallow < 1f) {
+            val round = mouth * 3.3f
+            image(c, R.drawable.voyage_wormhole, mx, my, round, round, (230 * opening).toInt(), time * 40f)
+            glow(c, rgb(0x6AA8FF), mx, my, mouth * 1.8f, (200 * opening).toInt())
+        }
+        c.save()
+        path.rewind()
+        circle(path, mx, my, mouth)
+        c.clipPath(path)
+        tunnel(c, mx, my, time)
+        val leaving = ((u - 0.72f) / 0.28f).coerceIn(0f, 1f)
+        if (leaving > 0f) {
+            val far = w * 0.015f + h * 1.3f * leaving.pow(3f)
+            val ex = mx + sin(time * 1.3f) * w * 0.1f * (1f - leaving)
+            glow(c, rgb(0xCFF2FF), ex, my, far * 1.6f + w * 0.12f, (255 * (1f - leaving * 0.6f)).toInt())
+            c.save()
+            path.rewind()
+            circle(path, ex, my, far)
+            c.clipPath(path)
+            newSky(c, time)
+            c.restore()
+            c.drawCircle(ex, my, far, line(tint(rgb(0xD8F6FF), (255 * (1f - leaving)).toInt()), w * 0.03f * (1f - leaving) + 1f))
+        }
+        c.restore()
+        if (swallow < 1f) {
+            c.drawCircle(mx, my, mouth, line(tint(rgb(0x9FD8FF), (230 * opening * (1f - swallow)).toInt()), w * 0.02f))
+            c.drawCircle(mx, my, mouth * 1.05f, line(tint(rgb(0xC88CFF), (150 * opening * (1f - swallow)).toInt()), w * 0.035f))
+        }
+    }
+
+    private fun circle(to: Path, x: Float, y: Float, r: Float) {
+        val k = r * 0.5523f
+        to.moveTo(x + r, y)
+        to.cubicTo(x + r, y + k, x + k, y + r, x, y + r)
+        to.cubicTo(x - k, y + r, x - r, y + k, x - r, y)
+        to.cubicTo(x - r, y - k, x - k, y - r, x, y - r)
+        to.cubicTo(x + k, y - r, x + r, y - k, x + r, y)
+        to.close()
+    }
+
+    private fun tunnel(c: Canvas, mx: Float, my: Float, time: Float) {
+        // The far end wanders, so the tunnel bends; near rings stay round the ship.
+        val bx = sin(time * 1.3f) * w * 0.14f
+        val by = cos(time * 0.9f) * h * 0.04f
+        c.drawRect(0f, 0f, w, h, fill(rgb(0x060A30)))
+        image(c, R.drawable.voyage_wormhole, mx + bx, my + by, h * 2.3f, h * 2.3f, 135, time * 55f)
+        for (i in 0 until 16) {
+            // Sorted from the far end forward.
+            val f = (i + frac(time * 9.6f)) / 16f
+            val z = 1f - f
+            val k = 0.07f / (z + 0.05f)
+            val x = mx + bx * z
+            val y = my + by * z
+            val r = h * 0.62f * k
+            val born = i - floor(time * 9.6f).toInt()
+            val wall = if (born.mod(2) == 0) R.drawable.voyage_puff_ice else R.drawable.voyage_puff_rose
+            for (j in 0 until 3) {
+                val turn = born * 0.9f + j * 2.0944f + time * 0.7f
+                val size = r * 1.35f
+                puff(c, wall, x + cos(turn) * r, y + sin(turn) * r, size, ease(f * 4f) * ease(z * 6f) * 0.6f * ease((w * 2.2f - size) / w), turn * 57.3f)
+            }
+            box.set(x - r, y - r, x + r, y + r)
+            val col = rgb(when (born.mod(3)) { 0 -> 0x6FD8FF; 1 -> 0x7A7CFF; else -> 0xD58CFF })
+            for (j in 0 until 5) {
+                val from = born * 23f + j * 72f + time * 60f
+                c.drawArc(box, from, 46f, false, line(tint(col, (210 * ease(f * 3f) * ease(z * 9f)).toInt()), w * 0.004f + w * 0.02f * k))
+            }
+        }
+        // Light racing by along the walls.
+        for (i in 0 until 46) {
+            val f = frac(hash(i + 970) + time * (0.8f + hash(i + 971) * 0.6f))
+            val turn = hash(i + 972) * 6.2832f + time * 0.5f
+            val near = f * f * h * 0.95f
+            val tail = near * 0.72f
+            c.drawLine(mx + bx * (1f - f) + cos(turn) * tail, my + by * (1f - f) + sin(turn) * tail,
+                mx + bx * (1f - f) + cos(turn) * near, my + by * (1f - f) + sin(turn) * near,
+                line(tint(rgb(0xE8F8FF), (220 * f).toInt()), w * 0.001f + w * 0.006f * f))
+        }
+        glow(c, rgb(0xBFE8FF), mx + bx, my + by, w * 0.24f, 230)
     }
 
     // Leaving and arriving --------------------------------------------------------------
 
-    /** The day sky of home, thinning to black as the rocket climbs. */
+    /**
+     * Home, seen all the way up: the day sky thins to black, the pad and hills drop out of sight below, cloud goes by,
+     * and the ground is then a great globe under the ship that curves and falls away. Nothing is swapped on the way.
+     */
     private fun homeward(c: Canvas, t: Float, lift: Float) {
-        val air = 1f - ease(lift * 1.25f)
-        if (air <= 0f) return
-        fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(rgb(0x07102E), rgb(0x21417E), rgb(0xE88A62)),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        p.alpha = (air * 255).toInt()
-        c.drawRect(0f, 0f, w, h, p)
-        glow(c, rgb(0xFFB36A), w * 0.82f, h * (0.74f + lift * 0.4f), w * 0.8f, (air * 210).toInt())
-        pad(c, t, 0f, lift, false)
+        val air = 1f - ease(lift * 1.2f)
+        if (air > 0f) {
+            fill(-1).shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(rgb(0x07102E), rgb(0x21417E), rgb(0xE88A62)),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            p.alpha = (air * 255).toInt()
+            c.drawRect(0f, 0f, w, h, p)
+            glow(c, rgb(0xFFB36A), w * 0.82f, h * (0.74f + lift * 0.4f), w * 0.8f, (air * 210).toInt())
+        }
+        val seen = ease((lift - 0.3f) * 3.5f)
+        if (seen > 0f) {
+            val u = ((t - plan.cruise) / (plan.span(Stage.EARTH) * 1.2f)).coerceIn(0f, 1f)
+            val climb = ease((lift - 0.3f) / 0.7f)
+            val wide = if (u > 0f) w * lerp(2.3f, 1.3f, u) else w * lerp(4.6f, 2.3f, climb)
+            val top = if (u > 0f) h * lerp(0.70f, 1.14f, ease(u)) else h * lerp(0.64f, 0.70f, climb)
+            val x = w * (0.5f - 0.22f * ease(u))
+            val middle = top + wide * 0.466f
+            c.drawCircle(x, middle, wide * 0.478f, line(tint(rgb(0x66C8FF), (110 * seen).toInt()), w * 0.055f))
+            image(c, R.drawable.voyage_earth, x, middle - wide * 0.008f, wide, wide, (255 * seen).toInt(), 105f)
+            c.drawCircle(x, middle - wide * 0.008f, wide * 0.466f, line(tint(rgb(0xA8E4FF), (200 * seen).toInt()), w * 0.011f))
+        }
+        if (lift < 0.6f) pad(c, t, 0f, lift, false)
+    }
+
+    /** The cloud layer climbed through: the nearer banks bigger and faster, some of them over the ship. */
+    private fun launchClouds(c: Canvas, lift: Float, front: Boolean) {
+        if (lift <= 0f || lift >= 1f) return
+        for (i in 0 until 26) {
+            val pace = 1.8f + hash(i + 660) * 3.4f
+            if ((pace > 3.9f) != front) continue
+            // The height at which this bank is level with the ship.
+            val at = 0.2f + 0.45f * hash(i + 661)
+            val size = w * (0.45f + (pace - 1.8f) * 0.3f)
+            val y = h * 0.55f + (lift - at) * h * pace * 1.5f
+            if (y + size / 2f < 0f || y - size / 2f > h) continue
+            val x = w * (hash(i + 662) * 1.3f - 0.15f)
+            val a = ease((lift - 0.04f) * 8f) * ease((0.92f - lift) * 5f)
+            puff(c, R.drawable.voyage_puff_white, x, y, size, a * if (front) 0.34f else 0.46f, hash(i + 663) * 360f)
+        }
     }
 
     /** The launch pad, and in front of it the clouds of smoke off the flame trench. */
     private fun pad(c: Canvas, t: Float, time: Float, lift: Float, smoke: Boolean) {
-        val drop = lift * lift * h * 1.3f
+        val low = lift / 0.45f
+        val drop = low * low * h * 0.55f
         val ground = h * GROUND + drop
         val tall = w * 760f / 1080f
         if (!smoke) {
@@ -555,35 +768,39 @@ internal class VoyagePainter(private val res: Resources) {
         }
         val since = t - plan.ignition
         if (since <= 0f) return
-        val thick = ease(since * 1.4f) * (1f - ease(lift * 1.5f - 0.3f))
-        for (i in 0 until 40) {
-            val f = frac(hash(i + 400) + time * (0.25f + hash(i) * 0.25f))
+        val thick = ease(since * 1.4f) * (1f - ease(lift * 3f - 0.3f))
+        if (thick <= 0f) return
+        glow(c, rgb(0xFF9A3C), w / 2f, ground, w * 0.55f, (220 * thick).toInt())
+        for (i in 0 until 30) {
+            val f = frac(hash(i + 400) + time * (0.22f + hash(i) * 0.22f))
             val side = if (i % 2 == 0) 1f else -1f
-            val x = w / 2f + side * f * w * (0.2f + hash(i + 401) * 0.5f)
-            val y = ground + h * 0.02f - f * h * 0.05f * hash(i + 402)
-            val r = w * (0.03f + f * 0.13f)
-            val a = (110 * thick * (1f - f * 0.7f)).toInt()
-            c.drawCircle(x, y, r, fill(tint(rgb(0xC9BFC4), a)))
-            c.drawCircle(x - r * 0.2f, y - r * 0.3f, r * 0.62f, fill(tint(rgb(0xF5E6DC), a)))
+            val x = w / 2f + side * f * w * (0.2f + hash(i + 401) * 0.55f)
+            val y = ground + h * 0.015f - f * h * 0.07f * hash(i + 402)
+            puff(c, R.drawable.voyage_puff_white, x, y, w * (0.12f + f * 0.45f), thick * (1f - f * f) * 0.95f, i * 71f + time * side * 12f)
         }
-        glow(c, rgb(0xFF9A3C), w / 2f, ground, w * 0.5f, (200 * thick).toInt())
+        glow(c, rgb(0xFFC070), w / 2f, ground - h * 0.01f, w * 0.3f, (150 * thick).toInt())
     }
 
-    private fun newWorld(c: Canvas, t: Float, time: Float, land: Float) {
-        val seen = ease((t - (plan.descent - 2f)) / 4f)
+    /** The sky of the world at the journey's end, also seen from inside the wormhole as its far end opens. */
+    private fun newSky(c: Canvas, time: Float) {
         fill(-1).shader = LinearGradient(0f, 0f, 0f, h * 0.86f, intArrayOf(rgb(0x050418), rgb(0x1B1450), rgb(0x3D8E9E)),
             floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        p.alpha = (seen * 235).toInt()
         c.drawRect(0f, 0f, w, h, p)
         for (i in 0 until 90) {
             val tw = 0.6f + 0.4f * sin(time * (1f + hash(i) * 3f) + i)
             c.drawCircle(hash(i + 3) * w, hash(i + 71) * h * 0.55f, w * (0.0008f + hash(i + 9).pow(5) * 0.003f),
-                fill(tint(Color.WHITE, (seen * tw * 230).toInt())))
+                fill(tint(Color.WHITE, (tw * 230).toInt())))
         }
-        image(c, R.drawable.voyage_galaxy, w * 0.74f, h * 0.27f, w * 0.92f, w * 0.6f, (seen * 255).toInt(), -14f, true)
+        image(c, R.drawable.voyage_galaxy, w * 0.74f, h * 0.27f, w * 0.92f, w * 0.6f, 255, -14f, true)
+        for (i in 0 until 5) puff(c, if (i % 2 == 0) R.drawable.voyage_puff_teal else R.drawable.voyage_puff_rose,
+            w * (0.1f + 0.2f * i), h * (0.46f + 0.07f * ((i * 3) % 5)), w * 0.8f, 0.3f, i * 73f)
         // A ringed giant and a small moon hang in this sky.
-        image(c, R.drawable.voyage_saturn, w * 0.14f, h * 0.36f, w * 0.62f, w * 0.62f * 900f / 1400f, (seen * 215).toInt(), 8f)
-        image(c, R.drawable.voyage_moon, w * 0.36f, h * 0.2f, w * 0.1f, w * 0.1f, (seen * 230).toInt())
+        image(c, R.drawable.voyage_saturn, w * 0.14f, h * 0.36f, w * 0.62f, w * 0.62f * 900f / 1400f, 215, 8f)
+        image(c, R.drawable.voyage_moon, w * 0.36f, h * 0.2f, w * 0.1f, w * 0.1f, 230)
+    }
+
+    private fun newWorld(c: Canvas, t: Float, time: Float, land: Float) {
+        newSky(c, time)
         // The ground comes up to meet the ship.
         val rise = 1f - land
         val tall = w * 900f / 1080f
@@ -594,7 +811,7 @@ internal class VoyagePainter(private val res: Resources) {
             val f = frac(hash(i + 610) + time * (0.03f + hash(i) * 0.05f))
             val y = top + tall * 0.95f - f * h * 0.3f
             glow(c, if (i % 3 == 0) rgb(0xFF9AE0) else rgb(0x7FF6FF), hash(i + 600) * w + sin(time + i) * w * 0.02f, y,
-                w * 0.014f, (220 * seen * sin(f * 3.1416f) * land).toInt())
+                w * 0.014f, (220 * sin(f * 3.1416f) * land).toInt())
         }
     }
 
@@ -610,34 +827,40 @@ internal class VoyagePainter(private val res: Resources) {
         val top = if (land > 0f) lerp(flying, ground, land) else lerp(standing, flying, ease(lift))
         val free = lift * (1f - land)
         var x = w / 2f + sin(time * 0.7f) * w * 0.025f * free
-        var lean = sin(time * 0.7f + 1.2f) * 3.5f * free
-        // In the belt it weaves; by the black hole it has to fight the pull.
+        // It tips into its climb and straightens again above the air.
+        var lean = sin(time * 0.7f + 1.2f) * 3.5f * free + sin(lift * 3.1416f) * 7f * (1f - land)
+        // In the belt it weaves; the black hole drags at it.
         val belt = plan.passing(Stage.BELT, t)
         if (showing(belt)) {
             val k = sin(belt * 3.1416f)
             x += sin(belt * 18f) * w * 0.09f * k
             lean += cos(belt * 18f) * 9f * k
         }
-        val hole = plan.passing(Stage.BLACKHOLE, t)
         var shake = 0f
-        if (showing(hole)) shake = sin(hole * 3.1416f) * w * 0.004f
-        val warp = plan.passing(Stage.WORMHOLE, t)
-        if (showing(warp)) shake = sin(warp * 3.1416f) * w * 0.006f
+        val hole = plan.passing(Stage.BLACKHOLE, t)
+        if (showing(hole)) {
+            val pull = sin(hole * 3.1416f).pow(2)
+            x += w * 0.07f * pull
+            lean += 13f * pull
+            shake = w * 0.004f * pull
+        }
+        // Into the mouth of the wormhole, growing small with distance, and back as the view follows it in.
+        val through = passage(t)
+        val enter = if (t < plan.descent) ease((through - 0.18f) / 0.2f) * (1f - ease((through - 0.46f) / 0.3f)) else 0f
+        if (through > 0.3f && through < 0.95f) shake = w * 0.005f
         if (t > plan.ignition && t < plan.cruise) shake = w * 0.004f * (1f - lift)
         x += sin(time * 47f) * shake
-        val y = top + sin(time * 1.3f) * h * 0.005f * free + cos(time * 53f) * shake
+        val y = top + sin(time * 1.3f) * h * 0.005f * free + cos(time * 53f) * shake - h * 0.13f * enter
 
-        // Upright to leave the pad and to land; in between it has tipped over and is seen from behind.
-        val turn = ease((lift - 0.55f) / 0.45f) * (1f - ease(land * 3f))
-        if (turn < 1f) {
-        val side = if (turn > 0f) c.saveLayerAlpha(0f, 0f, w, h, (255 * (1f - turn)).toInt()) else c.save()
-        c.scale(1f, 1f - 0.4f * turn, x, y + tall)
+        val outer = c.save()
+        val size = 1f - 0.08f * free - 0.42f * enter
+        c.scale(size, size, x, y + tall * 0.5f)
         c.rotate(lean, x, y + tall * 0.5f)
         val thrust = plan.thrust(t)
         val away = t - (plan.liftOff + (plan.cruise - plan.liftOff) * 0.72f)
         val boosterTall = tall * 0.6f
         val boosterWide = boosterTall * 90f / 640f
-        // The two boosters burn alongside, then are let go and tumble behind.
+        // The two boosters burn alongside, then are let go and tumble away toward home.
         if (away < 3.5f) for (side in floatArrayOf(-1f, 1f)) {
             val g = away.coerceAtLeast(0f)
             val bx = x + side * (wide * 0.17f + g * g * w * 0.05f)
@@ -645,6 +868,17 @@ internal class VoyagePainter(private val res: Resources) {
             if (away <= 0f) flame(c, bx, y + nozzle, boosterWide * 0.55f, tall * 0.3f * thrust, time, beat, (side + 2).toInt())
             image(c, R.drawable.voyage_booster, bx, by, boosterWide, boosterTall, 255, side * g * 26f)
             if (away > 0f && away < 0.5f) glow(c, rgb(0xFFF0D0), x + side * wide * 0.15f, y + nozzle - boosterTall * 0.6f, w * 0.1f, (255 * (1f - away * 2f)).toInt())
+        }
+        // With no air to hold it in, the exhaust spreads wide and blue.
+        val vacuum = ease((lift - 0.45f) * 2.2f) * (1f - ease(land * 3f))
+        if (vacuum > 0f && thrust > 0f) {
+            val flick = 1f + 0.06f * sin(time * 41f) + 0.1f * beat
+            val long = tall * 0.75f * thrust * flick
+            for (i in 0..7) {
+                val f = i / 7f
+                glow(c, rgb(if (i < 3) 0x8FD0FF else 0x5A78FF), x, y + nozzle + long * f, wide * (0.2f + 0.5f * f),
+                    (105f * (1f - f * 0.85f) * vacuum).toInt())
+            }
         }
         flame(c, x, y + nozzle, wide * 0.17f, tall * (0.54f + 0.12f * beat) * thrust, time, beat, 0)
         image(c, R.drawable.voyage_rocket, x, y + tall / 2f, wide, tall)
@@ -654,13 +888,7 @@ internal class VoyagePainter(private val res: Resources) {
             if (f < 0.09f) glow(c, rgb(0xDDEBFF), x + (i * 2 - 1) * wide * 0.17f, y + tall * 0.3f, w * 0.035f, (200 * (1f - f / 0.09f)).toInt())
         }
         if (frac(time) < 0.1f) glow(c, rgb(0xFF4A4A), x, y + tall * 0.02f, w * 0.022f, 255)
-        c.restoreToCount(side)
-        }
-        if (turn > 0f) {
-            val rear = if (turn < 1f) c.saveLayerAlpha(0f, 0f, w, h, (255 * turn).toInt()) else c.save()
-            astern(c, x - w / 2f, sin(time * 1.3f) * h * 0.006f, lean, time, beat, max(plan.thrust(t), 0.6f))
-            c.restoreToCount(rear)
-        }
+        c.restoreToCount(outer)
 
         // Dust thrown out as it settles.
         if (land > 0.8f && t < plan.stop + 2f) {
@@ -668,97 +896,13 @@ internal class VoyagePainter(private val res: Resources) {
             for (i in 0 until 26) {
                 val f = frac(hash(i + 800) + time * (0.3f + hash(i) * 0.3f))
                 val side = if (i % 2 == 0) 1f else -1f
-                c.drawCircle(x + side * f * w * 0.45f, ground + nozzle - f * h * 0.03f * hash(i + 801), w * (0.02f + f * 0.08f),
-                    fill(tint(rgb(0x9C88C4), (90 * settle * (1f - f)).toInt())))
+                puff(c, R.drawable.voyage_puff_white, x + side * f * w * 0.45f, ground + nozzle - f * h * 0.03f * hash(i + 801),
+                    w * (0.07f + f * 0.26f), 0.5f * settle * (1f - f), i * 71f)
             }
         }
     }
 
     /** An exhaust plume [half] wide at the nozzle and [long] downwards, with the bright knots of a real one. */
-    /** The ship from behind and a little above, nose toward the far point, so that it flies into the picture. */
-    private fun astern(c: Canvas, sway: Float, bob: Float, lean: Float, time: Float, beat: Float, thrust: Float) {
-        val r = w * 0.115f
-        val tx = w * 0.5f + sway
-        val ty = h * 0.69f + bob
-        // The nose is farther off, so it moves less than the tail.
-        val nx = w * 0.5f + sway * 0.35f
-        val ny = h * 0.47f + bob * 0.5f
-        val len = ty - ny
-        fun cx(f: Float) = lerp(tx, nx, f)
-        fun cy(f: Float) = lerp(ty, ny, f)
-
-        // Rings of hot gas widening as they come back toward the player.
-        for (i in 0 until 5) {
-            val f = frac(time * 1.3f + i / 5f)
-            val rr = r * (0.5f + f * 1.7f)
-            val y = ty + f * h * 0.2f
-            box.set(tx - rr, y - rr * 0.35f, tx + rr, y + rr * 0.35f)
-            c.drawOval(box, line(tint(rgb(0x8FD8FF), (160 * (1f - f) * thrust).toInt().coerceIn(0, 255)), r * 0.08f * (1f - f) + 1f))
-        }
-        glow(c, rgb(0xFF8A30), tx, ty + r * 0.4f, r * (2.7f + beat), (190 * thrust).toInt())
-
-        c.save()
-        c.rotate(lean * 1.6f, tx, ty)
-        for (s in floatArrayOf(-1f, 1f)) {
-            path.rewind()
-            path.moveTo(cx(0.55f) + s * r * 0.55f, cy(0.55f))
-            path.lineTo(tx + s * r * 2.2f, ty + len * 0.06f)
-            path.lineTo(tx + s * r * 2.05f, ty + len * 0.17f)
-            path.lineTo(tx + s * r * 0.75f, ty)
-            path.close()
-            fill(-1).shader = LinearGradient(tx, 0f, tx + s * r * 2.2f, 0f, rgb(0xC9D2EA), rgb(0x46527E), Shader.TileMode.CLAMP)
-            c.drawPath(path, p)
-            c.drawLine(cx(0.55f) + s * r * 0.55f, cy(0.55f), tx + s * r * 2.2f, ty + len * 0.06f, line(rgb(0xFF5A48), r * 0.09f))
-            glow(c, rgb(if (s < 0f) 0xFF4A4A else 0x4AFF9A), tx + s * r * 2.15f, ty + len * 0.11f, r * 0.3f, 230)
-        }
-        path.rewind()
-        path.moveTo(tx - r, ty)
-        path.cubicTo(tx - r * 1.05f, cy(0.45f), nx - r * 0.45f, cy(0.85f), nx, ny)
-        path.cubicTo(nx + r * 0.45f, cy(0.85f), tx + r * 1.05f, cy(0.45f), tx + r, ty)
-        path.close()
-        fill(-1).shader = LinearGradient(tx - r, 0f, tx + r, 0f,
-            intArrayOf(rgb(0x8C9BC4), Color.WHITE, rgb(0xC9D2EA), rgb(0x343E66)),
-            floatArrayOf(0f, 0.3f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawPath(path, p)
-        // Bands arch round the hull, closer together and narrower the farther they are.
-        for ((i, f) in floatArrayOf(0.16f, 0.34f, 0.5f, 0.63f, 0.84f).withIndex()) {
-            val half = r * (1f - 0.7f * f * f)
-            box.set(cx(f) - half, cy(f) - half * 0.42f, cx(f) + half, cy(f) + half * 0.42f)
-            val red = i == 1 || i == 4
-            c.drawArc(box, 184f, 172f, false, line(if (red) rgb(0xE8432F) else 0x66303A60, r * if (red) 0.13f else 0.025f))
-        }
-        // The cockpit, lit from within.
-        val glassY = cy(0.71f) - r * 0.16f
-        glow(c, rgb(0x5FE8FF), cx(0.71f), glassY, r * 0.55f, 170)
-        box.set(cx(0.71f) - r * 0.22f, glassY - r * 0.27f, cx(0.71f) + r * 0.22f, glassY + r * 0.2f)
-        c.drawOval(box, fill(rgb(0x1E6E9E)))
-        c.drawCircle(cx(0.71f) - r * 0.08f, glassY - r * 0.1f, r * 0.06f, fill(Color.WHITE))
-        // The upright tail fin.
-        path.rewind()
-        path.moveTo(cx(0.48f), cy(0.48f) - r * 0.3f)
-        path.lineTo(tx - r * 0.07f, ty - r * 1.35f)
-        path.lineTo(tx + r * 0.09f, ty - r * 1.3f)
-        path.lineTo(tx + r * 0.13f, ty - r * 0.3f)
-        path.close()
-        fill(-1).shader = LinearGradient(tx - r * 0.1f, 0f, tx + r * 0.13f, 0f, rgb(0xFF7A5A), rgb(0x8A1E22), Shader.TileMode.CLAMP)
-        c.drawPath(path, p)
-        // The engine end, facing the player, with its three bells burning.
-        box.set(tx - r, ty - r * 0.5f, tx + r, ty + r * 0.5f)
-        c.drawOval(box, fill(rgb(0x1A2038)))
-        c.drawOval(box, line(rgb(0xAEBBE0), r * 0.08f))
-        val bells = floatArrayOf(-0.48f, 0.07f, 0.48f, 0.07f, 0f, -0.17f)
-        for (i in 0..2) {
-            val bx = tx + bells[i * 2] * r
-            val by = ty + bells[i * 2 + 1] * r
-            box.set(bx - r * 0.29f, by - r * 0.2f, bx + r * 0.29f, by + r * 0.2f)
-            c.drawOval(box, fill(rgb(0x39435F)))
-            c.drawOval(box, line(rgb(0xD5DEF5), r * 0.04f))
-            flame(c, bx, by, r * 0.17f, h * 0.12f * thrust * (1f + 0.2f * beat), time, beat, i)
-            glow(c, rgb(0xFFE9B0), bx, by, r * 0.34f, 255)
-        }
-        c.restore()
-    }
-
     private fun flame(c: Canvas, x: Float, y: Float, half: Float, long: Float, time: Float, beat: Float, seed: Int) {
         if (long <= 1f) return
         val flicker = 0.9f + 0.1f * sin(time * 37f + seed * 2f) + 0.05f * sin(time * 61f)
@@ -802,6 +946,10 @@ internal class VoyagePainter(private val res: Resources) {
         const val GROUND = 0.86f
         /** How far down the screen the point the ship flies toward lies. */
         const val FAR = 0.24f
+        const val CLOUDS = 46
+        const val SHELL = 44
+        val PUFFS = intArrayOf(R.drawable.voyage_puff_teal, R.drawable.voyage_puff_rose, R.drawable.voyage_puff_gold,
+            R.drawable.voyage_puff_dust, R.drawable.voyage_puff_white, R.drawable.voyage_puff_fire, R.drawable.voyage_puff_ice)
         val ROCKS = intArrayOf(R.drawable.voyage_rock_0, R.drawable.voyage_rock_1, R.drawable.voyage_rock_2, R.drawable.voyage_rock_3)
     }
 }
