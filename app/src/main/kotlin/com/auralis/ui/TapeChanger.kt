@@ -17,11 +17,10 @@ import kotlin.math.*
 internal class Tape(val art: ImageView, val title: String)
 
 /**
- * Cassette: the covers on the shuffle card, as tapes on a drum behind a chrome-framed window. The front tape faces
- * the listener with its reels turning; the others stand turned in towards it, all mirrored in a polished floor.
- * While music plays the drum moves round one tape at a time. When nothing plays it stands still.
+ * Cassette: the covers on the shuffle card, as a stack of tapes behind a chrome-framed window. While music plays
+ * the front tape's reels turn; every so often it tips away and the next one comes forward from behind.
  *
- * [light] is told where the light on the deck's faceplate should be, so that it runs across as the drum turns.
+ * [light] is told where the light on the deck's faceplate should be.
  */
 internal class TapeChanger(context: Context, private val tapes: List<Tape>, private val playing: () -> Boolean,
     private val light: (Float) -> Unit) : View(context) {
@@ -38,11 +37,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     private val seen = Rect()
     private val d = resources.displayMetrics.density
 
-    /** Places on the drum: the tapes over again until there are enough that none is seen jumping round the back. */
-    private val places = if (tapes.isEmpty()) 0 else tapes.size * ((PLACES + tapes.size - 1) / tapes.size)
-    private val order = IntArray(places)
-
-    /** The place at the front. */
+    /** The tape at the front. */
     private var front = 0
     /** Seconds since the front tape arrived, or since the drum began to move. */
     private var time = SHEEN
@@ -94,9 +89,9 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         frame.set(0f, 0f, w.toFloat(), h.toFloat())
         well.set(frame)
         well.inset(9f * d, 9f * d)
-        tapeH = min(well.height() * 0.68f, well.width() * 0.57f * 0.64f).coerceAtLeast(1f)
+        tapeH = min(well.height() * 0.62f, well.width() * 0.57f * 0.64f).coerceAtLeast(1f)
         tapeW = tapeH / 0.64f
-        floor = well.top + well.height() * 0.80f
+        floor = well.top + well.height() * 0.82f
         wallShade = LinearGradient(0f, well.top, 0f, floor,
             intArrayOf(0xFF030304.toInt(), 0xFF141318.toInt(), 0xFF2B2830.toInt()), floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP)
@@ -128,7 +123,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         if (moving && time >= TRAVEL) {
             moving = false
             time = 0f
-            if (places > 0) front = (front + 1) % places
+            if (tapes.isNotEmpty()) front = (front + 1) % tapes.size
             light(REST + scrollLight)
         } else if (!moving && live && tapes.size > 1 && time >= HOLD) {
             moving = true
@@ -136,10 +131,8 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         }
         var along = 0f
         if (moving) {
-            // One unbroken motion: speed and acceleration both start and end at nothing.
-            val t = (time / TRAVEL).coerceIn(0f, 1f)
-            along = t * t * t * (t * (t * 6f - 15f) + 10f)
-        } else if (live && places > 0) {
+            along = (time / TRAVEL).coerceIn(0f, 1f)
+        } else if (live && tapes.isNotEmpty()) {
             // Only the tape at the front is playing. The fuller reel turns more slowly.
             pictured[tapes[front % tapes.size]]?.let {
                 val run = passed * (time / SPIN_UP).coerceIn(0f, 1f) * TAPE_SPEED
@@ -152,7 +145,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         deck(canvas)
         canvas.save()
         canvas.clipRect(well)
-        drum(canvas, front + along)
+        drum(canvas, along)
         canvas.restore()
         glass(canvas)
 
@@ -165,84 +158,74 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         }
     }
 
-    /** How far round the drum [place] is from the front: 0 at the front, negative to the left. */
-    private fun offset(place: Int, at: Float): Float {
-        var o = (place - at) % places
-        if (o > places / 2f) o -= places
-        if (o < -places / 2f) o += places
-        return o
-    }
+    /** The stack: the playing tape in front, the next ones standing behind it, each a step higher. */
+    private fun drum(c: Canvas, t: Float) {
+        val count = tapes.size
+        if (count == 0) return
+        fun tape(i: Int) = tapes[(front + i) % count]
+        val changing = moving
+        // The tapes behind come forward in one motion, starting once the front one is on its way.
+        val come = if (changing) ease((t - 0.22f) / 0.78f) else 0f
+        // The front tape tips towards the listener as a weight would: slowly, then faster.
+        val fall = if (changing) (t / 0.66f).coerceIn(0f, 1f) else 0f
+        val tip = 1.5f * fall * fall * (1.6f - 0.6f * fall)
+        val gone = if (changing) ((t - 0.56f) / 0.26f).coerceIn(0f, 1f) else 0f
 
-    private fun drum(c: Canvas, at: Float) {
-        if (places == 0) return
-        // Furthest first, so that each tape covers the ones behind it.
-        for (i in 0 until places) {
-            var j = i
-            while (j > 0 && abs(offset(order[j - 1], at)) < abs(offset(i, at))) {
-                order[j] = order[j - 1]
-                j--
-            }
-            order[j] = i
-        }
-        for (place in order) draw(c, tapes[place % tapes.size], offset(place, at), true)
+        if (!changing) draw(c, tape(0), 0f, 0f, 0f, 1f, true)
+        else if (gone < 1f) draw(c, tape(0), 0f, tip, gone, 1f - gone, true)
+        paint.shader = floorShade
         paint.style = Paint.Style.FILL
         paint.color = Color.BLACK
-        paint.shader = floorShade
         c.drawRect(well.left, floor, well.right, well.bottom, paint)
-        // The edge of the floor catches the light.
-        paint.shader = LinearGradient(well.left, 0f, well.right, 0f, intArrayOf(0, 0x80FFD9A8.toInt(), 0), null,
-            Shader.TileMode.CLAMP)
-        c.drawRect(well.left, floor, well.right, floor + d, paint)
         paint.shader = null
-        for (place in order) {
-            val o = offset(place, at)
-            shadow(c, o)
-            draw(c, tapes[place % tapes.size], o, false)
+
+        // Furthest first, so that each tape covers the ones behind it.
+        for (i in SHOWN downTo if (changing) 1 else 0) {
+            val place = i - come
+            val alpha = (SHOWN - place).coerceIn(0f, 1f)
+            if (alpha <= 0f) continue
+            if (place < 0.5f) shadow(c, place)
+            draw(c, tape(i), place, 0f, 0f, alpha, false)
         }
+        // The falling tape is in front of all the rest.
+        if (changing && gone < 1f) draw(c, tape(0), 0f, tip, gone, 1f - gone, false)
     }
 
     /**
-     * Sets [turned] to show a cassette's 1000 by 640 face, [o] places round the carousel and [depth] behind its
-     * front, in true perspective. A mirrored one is the same solid seen under the floor.
+     * Sets [turned] to show a cassette's 1000 by 640 face, [place] steps back in the stack, tipped [tip] radians
+     * forward on its lower edge, slid [slide] of the way out, and [depth] behind its front, in true perspective.
      */
-    private fun pose(o: Float, depth: Float, mirrored: Boolean) {
-        val turn = o * STEP
-        val sine = sin(turn)
-        val cosine = cos(turn)
+    private fun pose(place: Float, tip: Float, slide: Float, depth: Float, mirrored: Boolean) {
         for (i in 0 until 4) {
             val u = (flat[i * 2] / 1000f - 0.5f) * tapeW
             val high = (1f - flat[i * 2 + 1] / 640f) * tapeH
-            project(u, if (mirrored) -high else high, depth, sine, cosine, i)
+            val up = high * cos(tip) + depth * sin(tip) + place * RISE * d - slide * slide * 14f * d
+            val back = place * tapeW * GAP - high * sin(tip) + depth * cos(tip) - slide * tapeW * 0.12f
+            project(u, if (mirrored) -up else up, back, i)
         }
         turned.setPolyToPoly(flat, 0, corners, 0, 4)
     }
 
-    private fun project(u: Float, high: Float, depth: Float, sine: Float, cosine: Float, i: Int) {
-        val radius = well.width() * 0.56f
-        val x = radius * sine + u * cosine - depth * sine
-        val z = radius * (1f - cosine) + u * sine + depth * cosine
+    private fun project(u: Float, high: Float, back: Float, i: Int) {
         val far = well.width() * 2.2f
-        val scale = far / (far + z)
+        val scale = far / (far + back)
         val eye = floor - tapeH * 1.15f
-        corners[i * 2] = well.centerX() + x * scale
+        corners[i * 2] = well.centerX() + u * scale
         corners[i * 2 + 1] = eye + (floor - high - eye) * scale
     }
 
-    /** The soft dark patch where a tape stands on the floor. */
-    private fun shadow(c: Canvas, o: Float) {
-        val alpha = ((1.3f - abs(o)) / 0.15f).coerceIn(0f, 1f)
-        if (alpha <= 0f) return
-        val sine = sin(o * STEP)
-        val cosine = cos(o * STEP)
+    /** The soft dark patch where the front tape stands on the floor. */
+    private fun shadow(c: Canvas, place: Float) {
+        val alpha = (1f - place * 2f).coerceIn(0f, 1f)
         val thick = tapeW * THICK
         paint.shader = null
         paint.style = Paint.Style.FILL
         for (ring in 3 downTo 1) {
             val spread = ring * 2.5f * d
-            project(-tapeW / 2f - spread, 0f, -spread, sine, cosine, 0)
-            project(tapeW / 2f + spread, 0f, -spread, sine, cosine, 1)
-            project(tapeW / 2f + spread, 0f, thick + spread, sine, cosine, 2)
-            project(-tapeW / 2f - spread, 0f, thick + spread, sine, cosine, 3)
+            project(-tapeW / 2f - spread, 0f, -spread, 0)
+            project(tapeW / 2f + spread, 0f, -spread, 1)
+            project(tapeW / 2f + spread, 0f, thick + spread, 2)
+            project(-tapeW / 2f - spread, 0f, thick + spread, 3)
             clip.rewind()
             clip.moveTo(corners[0], corners[1])
             for (i in 1 until 4) clip.lineTo(corners[i * 2], corners[i * 2 + 1])
@@ -254,26 +237,30 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         paint.alpha = 255
     }
 
-    /** One tape [o] places from the front, or its image in the floor. */
-    private fun draw(c: Canvas, tape: Tape, o: Float, mirrored: Boolean) {
-        val away = abs(o)
-        // A tape further round than this has its back to the listener.
-        val alpha = ((1.3f - away) / 0.15f).coerceIn(0f, 1f)
-        if (alpha <= 0f) return
-        val near = min(away, 1f)
-        val far = (away - 1f).coerceIn(0f, 1f)
-        val atRest = o == 0f && !moving
+    private fun draw(c: Canvas, tape: Tape, place: Float, tip: Float, slide: Float, alpha: Float, mirrored: Boolean) {
         val made = painted(tape)
-        // Tapes further round stand in shadow.
-        val lit = (255 - 60f * near - 70f * far).toInt().coerceIn(0, 255)
-        val strength = alpha * if (mirrored) 0.6f else 1f
-
-        // The plastic body, built up from the back face to the front; its last edge catches the light.
+        // Further back, and as it tips away from the lamp, a tape is darker.
+        val lit = (255 - 42f * place - 70f * sin(tip)).toInt().coerceIn(0, 255)
+        val strength = alpha * if (mirrored) 0.5f else 1f
         paint.style = Paint.Style.FILL
         paint.shader = null
         box.set(0f, 0f, 1000f, 640f)
+
+        // The shade it casts on whatever stands behind it.
+        if (!mirrored) {
+            pose(place, tip, slide, 0f, false)
+            c.save()
+            c.translate(0f, -4f * d)
+            c.concat(turned)
+            paint.color = Color.BLACK
+            paint.alpha = (90 * strength).toInt()
+            c.drawRoundRect(box, 36f, 36f, paint)
+            c.restore()
+        }
+
+        // The plastic body, built up from the back face to the front; its last edge catches the light.
         for (slice in SLICES downTo 1) {
-            pose(o, tapeW * THICK * slice / SLICES, mirrored)
+            pose(place, tip, slide, tapeW * THICK * slice / SLICES, mirrored)
             val tone = (if (slice == 1) 112 else 30 + (SLICES - slice) * 7) * lit / 255
             paint.color = Color.rgb(tone, tone, tone + 5)
             paint.alpha = (255 * strength).toInt()
@@ -283,7 +270,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
             c.restore()
         }
 
-        pose(o, 0f, mirrored)
+        pose(place, tip, slide, 0f, mirrored)
         c.save()
         c.concat(turned)
         paint.color = Color.WHITE
@@ -293,8 +280,8 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         paint.colorFilter = null
         paint.alpha = 255
 
-        if (atRest && !mirrored && time < SHEEN) {
-            val at = -420f + 1840f * smooth(time / SHEEN)
+        if (place == 0f && !moving && !mirrored && time < SHEEN) {
+            val at = -420f + 1840f * ease(time / SHEEN)
             paint.color = Color.WHITE
             paint.shader = LinearGradient(at - 220f, 0f, at + 220f, 140f,
                 intArrayOf(0, 0x20FFF4DE, 0x66FFFFFF, 0x20FFF4DE, 0),
@@ -304,6 +291,12 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
             paint.shader = null
         }
         c.restore()
+    }
+
+    /** Speed and acceleration both start and end at nothing. */
+    private fun ease(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * x * (x * (x * 6f - 15f) + 10f)
     }
 
     private fun radius(share: Float) = sqrt(HUB * HUB + (190f * 190f - HUB * HUB) * share)
@@ -497,13 +490,14 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     }
 
     private companion object {
-        /** The fewest places on the drum. */
-        const val PLACES = 6
         const val HOLD = 2.4f
-        const val TRAVEL = 1.5f
+        const val TRAVEL = 1.35f
         const val SHEEN = 0.9f
-        /** How far the carousel turns from one tape to the next, in radians. */
-        const val STEP = 1.0472f
+        /** How many tapes stand behind the front one. */
+        const val SHOWN = 4
+        /** The step back from one tape to the next, as a share of a tape's width, and the step up in dp. */
+        const val GAP = 0.3f
+        const val RISE = 12f
         /** A cassette's thickness as a share of its width. */
         const val THICK = 0.12f
         const val SLICES = 7
