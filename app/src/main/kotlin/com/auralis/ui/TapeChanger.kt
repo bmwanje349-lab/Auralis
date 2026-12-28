@@ -42,7 +42,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     /** The tape at the front. */
     private var front = 0
     /** Seconds since the front tape arrived, or since the drum began to move. */
-    private var time = SHEEN
+    private var time = 0f
     private var moving = false
     private var last = 0L
     private var scrolledAt = 0L
@@ -79,7 +79,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     /** Stops at once, the front tape squarely in its place. */
     fun rest() {
         moving = false
-        time = SHEEN
+        time = 0f
         last = 0L
         light(REST + scrollLight)
         invalidate()
@@ -109,7 +109,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
             intArrayOf(shade(accent, 0.72f), shade(accent, 0.08f), shade(accent, -0.45f), shade(accent, 0.30f),
                 accent, shade(accent, -0.40f), shade(accent, 0.55f)),
             floatArrayOf(0f, 0.12f, 0.34f, 0.52f, 0.66f, 0.86f, 1f), Shader.TileMode.CLAMP)
-        time = SHEEN
+        time = 0f
         pictured.clear()
     }
 
@@ -335,15 +335,21 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         paint.colorFilter = null
         paint.alpha = 255
 
-        if (spot.o == 0f && !moving && !mirrored && time < SHEEN) {
-            val at = -420f + 1840f * ease(time / SHEEN)
+        // The lamp glances off a tape only while it is turned partway: the glare slides over the face as the tape
+        // turns and dies away as it comes square, so there is nothing to switch on or off.
+        val turned = min(away, 1f)
+        if (!mirrored && turned > 0f && turned < 1f) {
+            val glare = sin(turned * PI.toFloat())
+            val at = 500f + sign(spot.o) * (turned - 0.5f) * 1500f
             paint.color = Color.WHITE
-            paint.shader = LinearGradient(at - 220f, 0f, at + 220f, 140f,
-                intArrayOf(0, 0x18FFF4DE, 0x50FFFFFF, 0x18FFF4DE, 0),
-                floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f), Shader.TileMode.CLAMP)
+            paint.alpha = (255 * glare * glare * spot.alpha).toInt()
+            paint.shader = LinearGradient(at - 420f, 0f, at + 420f, 260f,
+                intArrayOf(0, 0x0CFFF4DE, 0x30FFF8EC, 0x0CFFF4DE, 0),
+                floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f), Shader.TileMode.CLAMP)
             box.set(2f, 2f, 998f, 638f)
             c.drawRoundRect(box, 32f, 32f, paint)
             paint.shader = null
+            paint.alpha = 255
         }
         c.restore()
     }
@@ -525,7 +531,6 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     private companion object {
         const val HOLD = 2.4f
         const val TRAVEL = 1.6f
-        const val SHEEN = 0.9f
         /** How far the tapes at the sides are turned in, in radians. */
         const val SIDE_ANGLE = 0.75f
         /** A cassette's thickness as a share of its width. */
