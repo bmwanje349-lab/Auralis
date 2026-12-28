@@ -18,7 +18,8 @@ internal class Tape(val art: ImageView, val title: String)
 
 /**
  * Cassette: the covers on the shuffle card, as tapes side by side behind a chrome-framed window. While music plays
- * the middle tape's reels turn; every so often the next one slides in and takes its place.
+ * the middle tape's reels turn; every so often it is lifted out and set back to one side, and the next is picked up
+ * and put down in its place, each with the weight of a thing that stands on the floor.
  *
  * [light] is told where the light on the deck's faceplate should be.
  */
@@ -160,34 +161,90 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     }
 
     /**
-     * The tapes side by side: the one playing in the middle, the others turned in towards it. At a change the
-     * middle one draws back and aside while the next slides in front of it to take its place.
+     * The tapes side by side: the one playing in the middle, the others turned in towards it. At a change the middle
+     * tape is picked up and carried back to the side; the next leaves the floor a moment later, comes across in front,
+     * and is set down where the first stood. The rest shuffle up after them, one behind another.
      */
     private fun drum(c: Canvas, t: Float) {
         val count = tapes.size
         if (count == 0) return
-        val leave = if (moving) ease(t / 0.85f) else 0f
-        val come = if (moving) ease((t - 0.15f) / 0.85f) else 0f
-        val places = (-2..3).map { i ->
-            val o = i - if (i <= 0) leave else come
-            val extra = if (i == 0) well.width() * 0.28f * sin(leave * PI.toFloat()) else 0f
-            Spot(tapes[((front + i) % count + count) % count], o, depthOf(o) + extra)
-        }.sortedByDescending { it.back }
+        val places = (-2..3).map { i -> spot(tapes[((front + i) % count + count) % count], i, t) }
+            .sortedByDescending { it.back }
         for (spot in places) draw(c, spot, true)
         paint.style = Paint.Style.FILL
         paint.color = Color.BLACK
         paint.shader = floorShade
         c.drawRect(well.left, floor, well.right, well.bottom, paint)
         paint.shader = null
+        for (spot in places) shadow(c, spot)
         // Furthest first, so that each tape covers the ones behind it.
-        for (spot in places) {
-            shadow(c, spot)
-            draw(c, spot, false)
+        for (spot in places) draw(c, spot, false)
+    }
+
+    /** Where the tape [i] places from the middle is, [t] of the way through a change. */
+    private fun spot(tape: Tape, i: Int, t: Float): Spot {
+        if (!moving) return Spot(tape, i.toFloat(), depthOf(i.toFloat()), 0f, 0f)
+        val wide = well.width()
+        return when (i) {
+            // Off first: up, away behind, and down again.
+            0 -> {
+                val go = carry(t, 0.07f, 0.70f)
+                val o = -go
+                Spot(tape, o, depthOf(o) + wide * 0.30f * sin(go * PI.toFloat()),
+                    height(t, 0f, 0.20f, 0.56f, 0.74f, 0.085f), lean(t, 0.07f, 0.70f, 0.74f, 0.9f))
+            }
+            // The one it makes room for.
+            1 -> {
+                val go = carry(t, 0.20f, 0.80f)
+                val o = 1f - go
+                Spot(tape, o, depthOf(o) - wide * 0.08f * sin(go * PI.toFloat()),
+                    height(t, 0.14f, 0.34f, 0.66f, 0.82f, 0.13f), lean(t, 0.20f, 0.80f, 0.82f, 1f))
+            }
+            // Those at the sides only slide along the floor, the nearer ones starting sooner.
+            else -> {
+                val from = if (i < 0) 0.16f - 0.04f * (-i - 1) else 0.30f + 0.06f * (i - 2)
+                val o = i - carry(t, from, from + 0.54f)
+                Spot(tape, o, depthOf(o), 0f, lean(t, from, from + 0.54f, from + 0.54f, 0.35f))
+            }
         }
     }
 
-    /** One tape on show: how far it is from the middle, in places, and how far back it stands. */
-    private class Spot(val tape: Tape, val o: Float, val back: Float) {
+    /** How far along a move from [from] to [to]: a gentle start, and a longer, softer arrival. */
+    private fun carry(t: Float, from: Float, to: Float): Float {
+        val x = ((t - from) / (to - from)).coerceIn(0f, 1f)
+        return ease(x.pow(0.85f))
+    }
+
+    /**
+     * Height off the floor, as a share of the tape's own: lifted between [up] and [held], let fall from [drop] to
+     * [down] gathering speed as a weight does, then one small hop as it lands.
+     */
+    private fun height(t: Float, up: Float, held: Float, drop: Float, down: Float, high: Float): Float {
+        if (t < down) {
+            val rise = smooth(((t - up) / (held - up)).coerceIn(0f, 1f))
+            val fall = ((t - drop) / (down - drop)).coerceIn(0f, 1f)
+            return high * rise * (1f - fall * fall)
+        }
+        val after = (t - down) / 0.09f
+        return if (after < 1f) high * 0.16f * sin(after * PI.toFloat()) else 0f
+    }
+
+    /**
+     * The tilt of a tape being moved, in radians: its top trails behind as it sets off, and after it lands it rocks
+     * once from one lower corner to the other and stands still.
+     */
+    private fun lean(t: Float, from: Float, to: Float, down: Float, weight: Float): Float {
+        val x = ((t - from) / (to - from)).coerceIn(0f, 1f)
+        var tilt = -0.075f * sin(x * PI.toFloat()) * (1f - 0.45f * x)
+        if (t > down) {
+            val after = ((t - down) / (1f - down).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            tilt += 0.028f * sin(after * 2f * PI.toFloat()) * (1f - after)
+        }
+        return tilt * weight
+    }
+
+    /** One tape on show: how far it is from the middle, in places, how far back, how high, and how tilted. */
+    private class Spot(val tape: Tape, val o: Float, val back: Float, val lift: Float, val tilt: Float) {
         val alpha = ((2.8f - abs(o)) / 0.8f).coerceIn(0f, 1f)
     }
 
@@ -199,7 +256,11 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         for (i in 0 until 4) {
             val u = (flat[i * 2] / 1000f - 0.5f) * tapeW
             val high = (1f - flat[i * 2 + 1] / 640f) * tapeH
-            project(spot, u, if (mirrored) -high else high, depth, i)
+            // Tilted about the middle of the foot, and raised enough that the low corner never sinks into the floor.
+            val across = u * cos(spot.tilt) - high * sin(spot.tilt)
+            val up = u * sin(spot.tilt) + high * cos(spot.tilt) +
+                abs(sin(spot.tilt)) * tapeW / 2f + spot.lift * tapeH
+            project(spot, across, if (mirrored) -up else up, depth, i)
         }
         turned.setPolyToPoly(flat, 0, corners, 0, 4)
     }
@@ -220,10 +281,12 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     /** The soft dark patch where a tape stands on the floor. */
     private fun shadow(c: Canvas, spot: Spot) {
         val thick = tapeW * THICK
+        // Wider and fainter the higher the tape is off the floor.
+        val off = (spot.lift / 0.13f).coerceIn(0f, 1f)
         paint.shader = null
         paint.style = Paint.Style.FILL
         for (ring in 3 downTo 1) {
-            val spread = ring * 2.5f * d
+            val spread = ring * 2.5f * d * (1f + 2.2f * off)
             project(spot, -tapeW / 2f - spread, 0f, -spread, 0)
             project(spot, tapeW / 2f + spread, 0f, -spread, 1)
             project(spot, tapeW / 2f + spread, 0f, thick + spread, 2)
@@ -233,7 +296,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
             for (i in 1 until 4) clip.lineTo(corners[i * 2], corners[i * 2 + 1])
             clip.close()
             paint.color = Color.BLACK
-            paint.alpha = (55 * spot.alpha).toInt()
+            paint.alpha = (55 * spot.alpha * (1f - 0.55f * off)).toInt()
             c.drawPath(clip, paint)
         }
         paint.alpha = 255
@@ -461,7 +524,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
 
     private companion object {
         const val HOLD = 2.4f
-        const val TRAVEL = 1.25f
+        const val TRAVEL = 1.6f
         const val SHEEN = 0.9f
         /** How far the tapes at the sides are turned in, in radians. */
         const val SIDE_ANGLE = 0.75f
