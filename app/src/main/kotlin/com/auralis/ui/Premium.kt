@@ -232,7 +232,7 @@ private fun cassetteReel(c: Canvas, paint: Paint, x: Float, tape: Float, hub: Fl
 }
 
 /** The window behind the shell, with both reels; [done] is how much of the tape has wound across. */
-internal fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, done: Float, turn: Float) {
+internal fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, done: Float, turn: Float, turnRight: Float = turn) {
     val box = RectF(228f, 254f, 772f, 418f)
     paint.shader = null
     paint.style = Paint.Style.FILL
@@ -242,7 +242,7 @@ internal fun cassetteWindow(c: Canvas, paint: Paint, clip: Path, hub: Float, don
     clip.rewind(); clip.addRoundRect(box, 80f, 80f, Path.Direction.CW); c.clipPath(clip)
     val core = hub * hub
     cassetteReel(c, paint, 340f, sqrt(core + (150f * 150f - core) * (1f - done)), hub, turn)
-    cassetteReel(c, paint, 660f, sqrt(core + (150f * 150f - core) * done), hub, turn)
+    cassetteReel(c, paint, 660f, sqrt(core + (150f * 150f - core) * done), hub, turnRight)
     c.restore()
 }
 
