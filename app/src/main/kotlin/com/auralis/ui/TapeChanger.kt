@@ -26,9 +26,6 @@ internal class Tape(val art: ImageView, val title: String)
 internal class TapeChanger(context: Context, private val tapes: List<Tape>, private val playing: () -> Boolean,
     private val light: (Float) -> Unit) : View(context) {
 
-    private val shell = Art.get(context, R.drawable.cassette_shell)
-    private val gloss = Art.get(context, R.drawable.cassette_gloss)
-    private val label = cassetteLabel()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
@@ -50,22 +47,15 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     /** Seconds since the front tape arrived, or since the drum began to move. */
     private var time = SHEEN
     private var moving = false
-    /** The two reels: the fuller one turns more slowly, as the tape passes both at one speed. */
-    private var angle = 0f
-    private var takeUp = 0f
     private var last = 0L
     private var scrolledAt = 0L
     private var scrollLight = 0f
 
-    /**
-     * A tape painted into pictures of its own, in ordinary memory: [face] is the shell and label with the reel
-     * window left open, [whole] has the reels in it too. Only the front tape at rest is drawn part by part, so that
-     * its reels can turn; a tape that is turned or travelling is one flat picture, which every phone can bend safely.
-     */
+    /** A tape's face with its window cut out, the whole tape with its reels, and where those reels stand. */
     private class Painted(val picture: Drawable?, val face: Bitmap) {
         var whole: Bitmap? = null
-        /** Whether [whole] shows the reels where they are now. */
-        var fresh = false
+        var left = 0f
+        var right = 0f
     }
 
     private val pictured = HashMap<Tape, Painted>()
@@ -131,17 +121,9 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         val now = SystemClock.uptimeMillis()
         val settled = now - scrolledAt >= SETTLE_MS
         // A turn that has begun is always finished, so a pause never leaves the drum between two tapes.
-        val going = (live || moving) && settled && isShown
+        val going = (moving || (live && settled)) && isShown
         val passed = if (going && last != 0L) min((now - last) / 1000f, 0.05f) else 0f
         last = if (going) now else 0L
-        if (live) {
-            if (!moving) {
-                // The motor takes a moment to come up to speed once a tape has landed.
-                val run = passed * (time / SPIN_UP).coerceIn(0f, 1f) * TAPE_SPEED
-                angle = (angle + run / radius(1f - WOUND)) % 360f
-                takeUp = (takeUp + run / radius(WOUND)) % 360f
-            }
-        }
         time += passed
         if (moving && time >= TRAVEL) {
             moving = false
@@ -151,17 +133,20 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         } else if (!moving && live && tapes.size > 1 && time >= HOLD) {
             moving = true
             time = 0f
-            // The tapes are pictured again, with their reels where they have just stopped.
-            for (made in pictured.values) made.fresh = false
         }
         var along = 0f
         if (moving) {
+            // One unbroken motion: speed and acceleration both start and end at nothing.
             val t = (time / TRAVEL).coerceIn(0f, 1f)
-            // A weighted carousel: gathers speed, slows, clicks just past its stop and settles back.
-            val settle = ((t - 0.8f) / 0.2f).coerceIn(0f, 1f)
-            along = smooth((t / 0.8f).coerceAtMost(1f)) + 0.03f * sin(settle * 2f * PI.toFloat()) * (1f - settle)
-            val run = smooth(t) * 2f
-            light((if (run <= 1f) REST + run else REST + run - 2f) + scrollLight)
+            along = t * t * t * (t * (t * 6f - 15f) + 10f)
+        } else if (live && places > 0) {
+            // Only the tape at the front is playing. The fuller reel turns more slowly.
+            pictured[tapes[front % tapes.size]]?.let {
+                val run = passed * (time / SPIN_UP).coerceIn(0f, 1f) * TAPE_SPEED
+                it.left = (it.left + run / radius(1f - WOUND)) % 360f
+                it.right = (it.right + run / radius(WOUND)) % 360f
+                it.whole?.let { old -> compose(it, old) }
+            }
         }
 
         deck(canvas)
@@ -173,8 +158,8 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
 
         when {
             !isShown -> Unit
+            moving || (live && settled) -> postInvalidateOnAnimation()
             !settled -> postInvalidateDelayed(SETTLE_MS)
-            live || moving -> postInvalidateOnAnimation()
             // Paused: look again now and then, as a cover may only just have been read.
             else -> postInvalidateDelayed(600L)
         }
@@ -233,7 +218,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     }
 
     private fun project(u: Float, high: Float, depth: Float, sine: Float, cosine: Float, i: Int) {
-        val radius = well.width() * 0.52f
+        val radius = well.width() * 0.56f
         val x = radius * sine + u * cosine - depth * sine
         val z = radius * (1f - cosine) + u * sine + depth * cosine
         val far = well.width() * 2.2f
@@ -245,7 +230,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
 
     /** The soft dark patch where a tape stands on the floor. */
     private fun shadow(c: Canvas, o: Float) {
-        val alpha = (2.2f - abs(o)).coerceIn(0f, 1f)
+        val alpha = ((1.3f - abs(o)) / 0.15f).coerceIn(0f, 1f)
         if (alpha <= 0f) return
         val sine = sin(o * STEP)
         val cosine = cos(o * STEP)
@@ -272,11 +257,12 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     /** One tape [o] places from the front, or its image in the floor. */
     private fun draw(c: Canvas, tape: Tape, o: Float, mirrored: Boolean) {
         val away = abs(o)
-        val alpha = (2.2f - away).coerceIn(0f, 1f)
+        // A tape further round than this has its back to the listener.
+        val alpha = ((1.3f - away) / 0.15f).coerceIn(0f, 1f)
         if (alpha <= 0f) return
         val near = min(away, 1f)
         val far = (away - 1f).coerceIn(0f, 1f)
-        val atRest = o == 0f
+        val atRest = o == 0f && !moving
         val made = painted(tape)
         // Tapes further round stand in shadow.
         val lit = (255 - 60f * near - 70f * far).toInt().coerceIn(0, 255)
@@ -303,16 +289,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         paint.color = Color.WHITE
         paint.alpha = (255 * strength).toInt()
         paint.colorFilter = if (lit < 255) LightingColorFilter(Color.rgb(lit, lit, lit), 0) else null
-        if (atRest && !mirrored) {
-            // Smaller than on the player, so the hubs are drawn a little bigger for their turning to be seen.
-            cassetteWindow(c, paint, clip, HUB, WOUND, angle, takeUp)
-            paint.shader = null
-            paint.color = Color.WHITE
-            box.set(0f, 0f, 1000f, 640f)
-            c.drawBitmap(made.face, null, box, paint)
-        } else {
-            c.drawBitmap(whole(made), null, box, paint)
-        }
+        c.drawBitmap(made.whole ?: compose(made, null), null, box, paint)
         paint.colorFilter = null
         paint.alpha = 255
 
@@ -329,7 +306,7 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         c.restore()
     }
 
-    private fun radius(share: Float) = sqrt(HUB * HUB + (150f * 150f - HUB * HUB) * share)
+    private fun radius(share: Float) = sqrt(HUB * HUB + (190f * 190f - HUB * HUB) * share)
 
     /** The window's chrome frame and the dark room behind it, lit from the middle. */
     private fun deck(c: Canvas) {
@@ -384,52 +361,60 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
     private fun painted(tape: Tape): Painted {
         var picture: Drawable? = tape.art.drawable
         if (picture is TransitionDrawable) picture = picture.getDrawable(picture.numberOfLayers - 1)
-        pictured[tape]?.let { if (it.picture === picture) return it }
+        val before = pictured[tape]
+        if (before != null && before.picture === picture) return before
         val face = Bitmap.createBitmap(tapeW.roundToInt().coerceAtLeast(1), tapeH.roundToInt().coerceAtLeast(1),
             Bitmap.Config.ARGB_8888)
         val c = Canvas(face)
         c.scale(face.width / 1000f, face.width / 1000f)
+        shell(c, tape, picture)
+        return Painted(picture, face).also {
+            if (before != null) { it.left = before.left; it.right = before.right }
+            pictured[tape] = it
+        }
+    }
+
+    private fun fill(c: Canvas, l: Float, t: Float, r: Float, b: Float, round: Float, colour: Int) {
         paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
-        box.set(0f, 0f, 1000f, 640f)
-        c.drawBitmap(shell, null, box, paint)
-        printLabel(c, tape, picture)
-        paint.color = Color.WHITE
-        box.set(0f, 0f, 1000f, 640f)
-        c.drawBitmap(gloss, null, box, paint)
-        return Painted(picture, face).also { pictured[tape] = it }
+        paint.color = colour
+        box.set(l, t, r, b)
+        c.drawRoundRect(box, round, round, paint)
     }
 
-    /** The reels as they stand at [turn], with the tape's face over them. */
-    private fun whole(tape: Painted): Bitmap {
-        val kept = tape.whole
-        if (kept != null && tape.fresh) return kept
-        // Painted over the old picture, so that turning the rack asks for no new memory.
-        val picture = kept ?: Bitmap.createBitmap(tape.face.width, tape.face.height, Bitmap.Config.ARGB_8888)
-        val c = Canvas(picture)
-        picture.eraseColor(Color.TRANSPARENT)
-        c.scale(picture.width / 1000f, picture.width / 1000f)
-        c.save()
-        cassetteWindow(c, paint, clip, HUB, WOUND, angle, takeUp)
-        c.restore()
+    private fun dot(c: Canvas, x: Float, y: Float, r: Float, colour: Int) {
         paint.shader = null
-        paint.color = Color.WHITE
-        box.set(0f, 0f, 1000f, 640f)
-        c.drawBitmap(tape.face, null, box, paint)
-        tape.whole = picture
-        tape.fresh = true
-        return picture
+        paint.style = Paint.Style.FILL
+        paint.color = colour
+        c.drawCircle(x, y, r, paint)
     }
 
-    private fun printLabel(c: Canvas, tape: Tape, picture: Drawable?) {
+    /** A compact cassette as it is made: moulded shell, paper label, window, head opening and five screws. */
+    private fun shell(c: Canvas, tape: Tape, picture: Drawable?) {
+        paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
+        paint.shader = LinearGradient(0f, 0f, 260f, 640f,
+            intArrayOf(0xFF4A4B50.toInt(), 0xFF232428.toInt(), 0xFF303136.toInt(), 0xFF151619.toInt()), null,
+            Shader.TileMode.CLAMP)
+        box.set(0f, 0f, 1000f, 640f)
+        c.drawRoundRect(box, 36f, 36f, paint)
+        // The paper label, stuck into a shallow recess.
+        fill(c, 46f, 36f, 954f, 486f, 24f, 0xFF0B0B0D.toInt())
+        fill(c, 52f, 42f, 948f, 480f, 20f, 0xFFF1EADA.toInt())
+        // Where the title is written.
+        ink.typeface = Theme.font(700)
+        ink.textSize = 52f
+        ink.textAlign = Paint.Align.LEFT
+        ink.color = 0xFF1D2433.toInt()
+        ink.clearShadowLayer()
+        c.drawText("A", 82f, 112f, ink)
+        c.drawText(TextUtils.ellipsize(tape.title, ink, 740f, TextUtils.TruncateAt.END).toString(), 150f, 112f, ink)
+        fill(c, 140f, 126f, 918f, 129f, 0f, 0x66304060)
+        // The cover, printed across the body of the label.
+        box.set(52f, 142f, 948f, 448f)
+        paint.color = (picture as? PlaceholderCover)?.plate ?: Theme.c.accent
         val bitmap = (picture as? BitmapDrawable)?.bitmap
-        c.save()
-        c.clipPath(label)
-        box.set(52f, 46f, 948f, 500f)
-        paint.shader = null
         if (bitmap != null) {
-            // The middle of the cover, cropped to the label's shape.
             val wide = min(bitmap.width.toFloat(), bitmap.height * box.width() / box.height())
             val tall = wide * box.height() / box.width()
             val l = ((bitmap.width - wide) / 2f).toInt()
@@ -437,15 +422,77 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
             paint.color = Color.WHITE
             c.drawBitmap(bitmap, Rect(l, t, l + wide.toInt(), t + tall.toInt()), box, paint)
         } else {
-            paint.color = (picture as? PlaceholderCover)?.plate ?: Theme.c.accent
             c.drawRect(box, paint)
-            ink.typeface = Theme.font(780)
-            ink.textSize = 76f
-            ink.textAlign = Paint.Align.CENTER
-            ink.color = 0xFFF8EFDC.toInt()
-            ink.setShadowLayer(6f, 0f, 3f, 0xB0000000.toInt())
-            c.drawText(TextUtils.ellipsize(tape.title, ink, 800f, TextUtils.TruncateAt.END).toString(), 500f, 165f, ink)
         }
+        // The window's surround, then the opening cut right through it.
+        fill(c, 162f, 190f, 838f, 402f, 106f, 0xFF18191C.toInt())
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        fill(c, 176f, 204f, 824f, 388f, 92f, Color.BLACK)
+        paint.xfermode = null
+        // The raised head end, with its capstan and guide holes.
+        clip.rewind()
+        clip.moveTo(178f, 640f); clip.lineTo(218f, 500f); clip.lineTo(782f, 500f); clip.lineTo(822f, 640f); clip.close()
+        paint.color = 0xFF2C2D32.toInt()
+        c.drawPath(clip, paint)
+        fill(c, 220f, 500f, 780f, 505f, 2f, 0x66FFFFFF)
+        for (x in floatArrayOf(262f, 738f)) dot(c, x, 590f, 25f, 0xFF050506.toInt())
+        for (x in floatArrayOf(352f, 648f)) fill(c, x - 20f, 556f, x + 20f, 592f, 8f, 0xFF050506.toInt())
+        // The tape across the heads, and the felt pad behind it.
+        fill(c, 408f, 582f, 592f, 640f, 6f, 0xFF050506.toInt())
+        fill(c, 462f, 594f, 538f, 620f, 4f, 0xFFB99A62.toInt())
+        fill(c, 408f, 620f, 592f, 634f, 0f, 0xFF3B2416.toInt())
+        for ((x, y) in listOf(26f to 26f, 974f to 26f, 26f to 614f, 974f to 614f, 500f to 530f)) {
+            dot(c, x, y, 17f, 0xFF0A0A0C.toInt())
+            dot(c, x, y, 13f, 0xFFB9BDC4.toInt())
+            fill(c, x - 9f, y - 2.5f, x + 9f, y + 2.5f, 2f, 0xFF45474D.toInt())
+            fill(c, x - 2.5f, y - 9f, x + 2.5f, y + 9f, 2f, 0xFF45474D.toInt())
+        }
+    }
+
+    /** Both reels as they stand, seen through the window of the face. */
+    private fun compose(tape: Painted, kept: Bitmap?): Bitmap {
+        val picture = kept ?: Bitmap.createBitmap(tape.face.width, tape.face.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(picture)
+        picture.eraseColor(Color.TRANSPARENT)
+        c.scale(picture.width / 1000f, picture.width / 1000f)
+        fill(c, 170f, 198f, 830f, 394f, 98f, 0xFF3A3D42.toInt())
+        c.save()
+        c.clipRect(170f, 198f, 830f, 394f)
+        reel(c, 287f, radius(1f - WOUND), tape.left)
+        reel(c, 713f, radius(WOUND), tape.right)
+        c.restore()
+        paint.color = Color.WHITE
+        box.set(0f, 0f, 1000f, 640f)
+        c.drawBitmap(tape.face, null, box, paint)
+        // The clear pane over the window.
+        paint.color = Color.BLACK
+        paint.shader = LinearGradient(330f, 204f, 520f, 388f, intArrayOf(0, 0x38FFFFFF, 0x0AFFFFFF, 0),
+            floatArrayOf(0.2f, 0.45f, 0.55f, 0.8f), Shader.TileMode.CLAMP)
+        box.set(176f, 204f, 824f, 388f)
+        c.drawRoundRect(box, 92f, 92f, paint)
+        paint.shader = null
+        tape.whole = picture
+        return picture
+    }
+
+    /** A wound pack of brown tape on a white toothed hub. */
+    private fun reel(c: Canvas, x: Float, pack: Float, turn: Float) {
+        val y = 296f
+        dot(c, x, y, pack, 0xFF2A170E.toInt())
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = 0x30C08A60
+        var ring = HUB + 9f
+        while (ring < pack) { c.drawCircle(x, y, ring, paint); ring += 11f }
+        dot(c, x, y, HUB, 0xFFE9E6DD.toInt())
+        dot(c, x, y, HUB * 0.62f, 0xFF101012.toInt())
+        c.save()
+        c.rotate(turn, x, y)
+        for (tooth in 0 until 6) {
+            fill(c, x - 7f, y - HUB * 0.66f, x + 7f, y - HUB * 0.36f, 3f, 0xFFE9E6DD.toInt())
+            c.rotate(60f, x, y)
+        }
+        dot(c, x, y - HUB * 0.81f, 6f, 0xFF77736A.toInt())
         c.restore()
     }
 
@@ -453,18 +500,18 @@ internal class TapeChanger(context: Context, private val tapes: List<Tape>, priv
         /** The fewest places on the drum. */
         const val PLACES = 6
         const val HOLD = 2.4f
-        const val TRAVEL = 1.15f
+        const val TRAVEL = 1.5f
         const val SHEEN = 0.9f
         /** How far the carousel turns from one tape to the next, in radians. */
-        const val STEP = 0.733f
+        const val STEP = 1.0472f
         /** A cassette's thickness as a share of its width. */
         const val THICK = 0.12f
         const val SLICES = 7
-        const val HUB = 68f
+        const val HUB = 88f
         /** How much of the front tape has wound across. */
         const val WOUND = 0.35f
         /** Degrees a second times reel radius. */
-        const val TAPE_SPEED = 15000f
+        const val TAPE_SPEED = 17000f
         const val SPIN_UP = 0.45f
         /** Where the light lies on the faceplate when nothing moves. */
         const val REST = 0.3f
